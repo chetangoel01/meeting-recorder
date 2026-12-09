@@ -21,7 +21,7 @@ final class NotchLayoutTests: XCTestCase {
         let narrow = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: narrowNotch)
         let wide = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: wideNotch)
 
-        XCTAssertEqual(narrow.width, 59 + 20 + 2 * 190)
+        XCTAssertEqual(narrow.width, 59 + 20 + 2 * 200)
         XCTAssertEqual(wide.width - narrow.width, 185 - 59)
     }
 
@@ -40,7 +40,7 @@ final class NotchLayoutTests: XCTestCase {
         let size = NotchLayout.size(for: .recording(session), collapsed: true, geometry: narrowNotch)
 
         // Clear of the capture indicator macOS draws around the pill.
-        XCTAssertEqual(size.width, NotchGeometry.captureIndicatorWidth + 20 + 2 * 62)
+        XCTAssertEqual(size.width, NotchGeometry.captureGap + 2 * 54)
         XCTAssertEqual(size.height, 43)
     }
 
@@ -102,8 +102,8 @@ final class NotchLayoutTests: XCTestCase {
 
     func testCaptureIndicatorGapOnlyAppliesToCameraPillWhileCapturing() {
         let session = RecordingSession(candidate: candidate, startedAt: .now)
-        XCTAssertEqual(narrowNotch.centerGap(for: .recording(session)), 140)
-        XCTAssertEqual(narrowNotch.centerGap(for: .preparing(candidate)), 140)
+        XCTAssertEqual(narrowNotch.centerGap(for: .recording(session)), 138)
+        XCTAssertEqual(narrowNotch.centerGap(for: .preparing(candidate)), 138)
         XCTAssertEqual(narrowNotch.centerGap(for: .prompt(candidate)), 79)
         XCTAssertEqual(wideNotch.centerGap(for: .recording(session)), 205)
     }

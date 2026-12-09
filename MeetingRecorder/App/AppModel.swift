@@ -117,6 +117,12 @@ final class AppModel: ObservableObject {
     // The capture being saved after Stop; nil once its job is queued.
     private var currentSession: RecordingSession?
 
+    // Live microphone level while it is part of the recording; 0 otherwise.
+    func microphoneLevel() -> Float {
+        guard phase.isRecording, microphoneIncluded else { return 0 }
+        return recorder.microphoneLevel
+    }
+
     // The meeting being captured or saved, for the notch's status line.
     var capturingSourceName: String? { currentSession?.candidate.appName }
     private var pendingCandidate: MeetingCandidate?

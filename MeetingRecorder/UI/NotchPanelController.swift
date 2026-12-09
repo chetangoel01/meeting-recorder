@@ -243,17 +243,19 @@ struct NotchGeometry: Equatable {
     // While audio is being captured, macOS 27 draws its screen-recording
     // indicator as a wider capsule around the OLED camera pill, above every
     // app. Content stays clear of it rather than sliding underneath.
-    static let captureIndicatorWidth: CGFloat = 120
+    // Measured on an M5 Pro: x 699.5–819 around a pill centred at 756, so
+    // up to 63 pt either side of centre, plus a little clearance.
+    static let captureIndicatorHalfWidth: CGFloat = 63
+    static let captureIndicatorClearance: CGFloat = 6
+    static var captureGap: CGFloat { 2 * (captureIndicatorHalfWidth + captureIndicatorClearance) }
 
     func centerGap(for phase: RecorderPhase) -> CGFloat {
         guard isCameraPill, phase.isCapturing else { return centerGap }
-        return max(centerGap, Self.captureIndicatorWidth + 2 * Self.housingClearance)
+        return max(centerGap, Self.captureGap)
     }
 
     var widestCenterGap: CGFloat {
-        isCameraPill
-            ? max(centerGap, Self.captureIndicatorWidth + 2 * Self.housingClearance)
-            : centerGap
+        isCameraPill ? max(centerGap, Self.captureGap) : centerGap
     }
 
     // The camera pill floats a little below the top edge. Shapes that rest
@@ -298,11 +300,11 @@ struct NotchLayout {
     // Each state is the measured centre gap plus a wing on either side, so
     // content always hugs the housing on whichever Mac this runs on.
     static func wingWidth(for phase: RecorderPhase, collapsed: Bool) -> CGFloat {
-        if collapsed, phase.isRecording { return 62 }
+        if collapsed, phase.isRecording { return 54 }
         if collapsed { return 22 }
         switch phase {
         case .idle: return 0
-        case .prompt: return 190
+        case .prompt: return 200
         case .recording: return 150
         case .preparing, .saving, .transcribing, .analyzing: return 112
         case .completed: return 160

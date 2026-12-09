@@ -11,21 +11,28 @@ struct NotchView: View {
     private var dragOffset: CGFloat = 0
     // The size the shape last settled at, to tell growing from shrinking.
     @State private var settledArea: CGFloat = 0
+    @State private var hasTuckedOnce = false
 
     // Pure black, so the panel and the camera housing read as one surface
     // instead of the housing showing through as a darker blob.
     private let surface = Color.black
-    private let elevated = Color(red: 0.13, green: 0.135, blue: 0.15)
-    private let primaryText = Color(red: 0.94, green: 0.94, blue: 0.96)
-    private let secondaryText = Color(red: 0.76, green: 0.77, blue: 0.81)
-    private let recordingColor = Color(red: 0.92, green: 0.20, blue: 0.22)
-    private let warningColor = Color(red: 0.98, green: 0.70, blue: 0.22)
-    private let actionColor = Color(red: 0.18, green: 0.58, blue: 0.88)
+    // System colours in their dark variants and white hierarchy levels, the
+    // way Dynamic Island is drawn, instead of hand-picked RGB values.
+    private let elevated = Color.white.opacity(0.14)
+    private let primaryText = Color.white
+    private let secondaryText = Color.white.opacity(0.65)
+    private let recordingColor = Color(nsColor: .systemRed)
+    private let warningColor = Color(nsColor: .systemYellow)
+    private let actionColor = Color(nsColor: .systemBlue)
+    private let successColor = Color(nsColor: .systemGreen)
 
     // A recording tucks down to the dot and timer once it has settled, and
     // opens again while the pointer rests on it.
+    // The first tuck waits until the recording has settled; after a peek
+    // the space is given back quickly.
     private static let autoTuckDelay: Duration = .seconds(5)
-    private static let hoverExpandDelay: Duration = .milliseconds(250)
+    private static let peekTuckDelay: Duration = .milliseconds(1500)
+    private static let hoverExpandDelay: Duration = .milliseconds(150)
 
     var body: some View {
         let target = targetSize
@@ -43,16 +50,11 @@ struct NotchView: View {
             // content fades in place instead of being squeezed by the morph.
             .frame(width: target.width, height: target.height)
             .id(contentKey)
-            .transition(contentTransition)
+            .transition(contentTransition(growing: isGrowing(to: target)))
         }
         .frame(width: target.width, height: target.height)
         .background(shape.fill(surface))
         .clipShape(shape)
-        .background(
-            shape
-                .fill(surface)
-                .shadow(color: .black.opacity(showsShadow ? 0.35 : 0), radius: 10, y: 4)
-        )
         .contentShape(shape)
         .offset(y: dragOffset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -61,6 +63,11 @@ struct NotchView: View {
             settledArea = newValue.width * newValue.height
         }
         .onAppear { settledArea = target.width * target.height }
+        // Haptics confirm what actually happened, not the button press.
+        .onChange(of: model.phase.isRecording) { _, isRecording in
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+            if isRecording { hasTuckedOnce = false }
+        }
         .task(id: TuckState(
             recording: model.phase.isRecording,
             collapsed: model.notchCollapsed,
@@ -80,18 +87,25 @@ struct NotchView: View {
     // shrinking is quicker and settles without bounce, because exits should
     // get out of the way. Springs retarget from their current velocity, so
     // hovering in and out mid-morph never stutters.
+    private func isGrowing(to target: CGSize) -> Bool {
+        target.width * target.height >= settledArea
+    }
+
     private func morphAnimation(to target: CGSize) -> Animation? {
-        if reduceMotion || settledArea == 0 { return nil }
-        let growing = target.width * target.height >= settledArea
-        return growing
-            ? .spring(duration: 0.45, bounce: 0.18)
-            : .spring(duration: 0.32, bounce: 0)
+        if settledArea == 0 { return nil }
+        // Reduced motion is gentler, not absent.
+        if reduceMotion { return .easeOut(duration: 0.15) }
+        // Only a hint of overshoot: nothing the user flicked carries
+        // momentum into these changes.
+        return isGrowing(to: target)
+            ? .spring(duration: 0.38, bounce: 0.1)
+            : .spring(duration: 0.28, bounce: 0)
     }
 
     // Outgoing content leaves fast with a light blur that hides the overlap;
     // incoming content waits a beat for the shape, then settles in from just
     // below full size. Nothing scales from zero. Reduce Motion crossfades.
-    private var contentTransition: AnyTransition {
+    private func contentTransition(growing: Bool) -> AnyTransition {
         if reduceMotion {
             return .opacity.animation(.easeOut(duration: 0.15))
         }
@@ -100,7 +114,9 @@ struct NotchView: View {
                 active: ContentEffect(opacity: 0, scale: 0.96, blur: 2),
                 identity: ContentEffect(opacity: 1, scale: 1, blur: 0)
             )
-            .animation(.spring(duration: 0.35, bounce: 0).delay(0.1)),
+            // Content never runs ahead of its container: when the shape
+            // grows, it waits until the shape is most of the way there.
+            .animation(.spring(duration: 0.25, bounce: 0).delay(growing ? 0.15 : 0)),
             removal: .modifier(
                 active: ContentEffect(opacity: 0, scale: 0.98, blur: 2),
                 identity: ContentEffect(opacity: 1, scale: 1, blur: 0)
@@ -127,10 +143,6 @@ struct NotchView: View {
         }
     }
 
-    private var showsShadow: Bool {
-        !model.phase.isIdle && !wrapsCameraPill
-    }
-
     private func surfaceShape(for target: CGSize) -> NotchShape {
         if wrapsCameraPill {
             // Idle shrinks exactly onto the pill; the tucked recording is a
@@ -153,7 +165,8 @@ struct NotchView: View {
 
     private var cornerRadius: CGFloat {
         if model.phase.isIdle { return 10 }
-        return model.notchCollapsed ? 12 : 18
+        // Concentric with the 26 pt controls inset 7 pt from the edge.
+        return model.notchCollapsed ? 12 : 20
     }
 
     @ViewBuilder
@@ -168,10 +181,10 @@ struct NotchView: View {
                     sourceIcon(candidate)
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Record this meeting?")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(primaryText)
                         Text(candidate.appName)
-                            .font(.system(size: 10))
+                            .font(.system(size: 11))
                             .foregroundStyle(secondaryText)
                             .lineLimit(1)
                     }
@@ -179,10 +192,11 @@ struct NotchView: View {
             } right: {
                 HStack(spacing: 6) {
                     actionButton("Not a meeting", action: model.dismissPrompt)
-                    primaryButton("Record", systemImage: "record.circle") {
-                        Self.tapHaptic()
-                        model.recordPromptedMeeting()
-                    }
+                    primaryButton(
+                        "Record",
+                        systemImage: "record.circle",
+                        action: model.recordPromptedMeeting
+                    )
                 }
             }
 
@@ -196,17 +210,17 @@ struct NotchView: View {
                     // dot and timer stay visible beside the camera.
                     Button(action: model.collapseOrDismissNotch) {
                         HStack(spacing: 6) {
-                            RecordingDot(color: recordingColor, size: 8, hitSize: 12)
+                            RecordingDot(color: recordingColor, size: 8, hitSize: 12, level: model.microphoneLevel)
                             VStack(alignment: .leading, spacing: 0) {
-                                elapsedText(since: session.startedAt, at: context.date, size: 12)
+                                elapsedText(since: session.startedAt, at: context.date, size: 13)
                                 if let warning = model.recordingWarning {
                                     Text(warning)
-                                        .font(.system(size: 10))
+                                        .font(.system(size: 11))
                                         .foregroundStyle(warningColor)
                                         .lineLimit(1)
                                 } else {
                                     Text(session.candidate.appName)
-                                        .font(.system(size: 10))
+                                        .font(.system(size: 11))
                                         .foregroundStyle(secondaryText)
                                         .lineLimit(1)
                                 }
@@ -258,13 +272,13 @@ struct NotchView: View {
         case let .completed(record):
             wingLayout {
                 HStack(spacing: 7) {
-                    SavedCheck(color: Color(red: 0.34, green: 0.78, blue: 0.52))
+                    SavedCheck(color: successColor)
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Transcript saved")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(primaryText)
                         Text(record.title)
-                            .font(.system(size: 10))
+                            .font(.system(size: 11))
                             .foregroundStyle(secondaryText)
                             .lineLimit(1)
                     }
@@ -284,12 +298,12 @@ struct NotchView: View {
                     let summary = Self.failureSummary(message)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(summary.title)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(primaryText)
                         // One short line that never pushes the panel wider;
                         // the full error is in the tooltip and the library.
                         Text(summary.detail)
-                            .font(.system(size: 10))
+                            .font(.system(size: 11))
                             .foregroundStyle(secondaryText)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -335,10 +349,10 @@ struct NotchView: View {
     private var compactRecordingContent: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             wingLayout {
-                RecordingDot(color: recordingColor, size: 8)
+                RecordingDot(color: recordingColor, size: 8, level: model.microphoneLevel)
             } right: {
                 if case let .recording(session) = model.phase {
-                    elapsedText(since: session.startedAt, at: context.date, size: 11)
+                    elapsedText(since: session.startedAt, at: context.date, size: 12)
                 }
             }
             .padding(.top, wrapsCameraPill ? Self.pillInset : 0)
@@ -383,8 +397,9 @@ struct NotchView: View {
         } else {
             // A warning stays open until it is read and the pointer leaves.
             guard !hover.isHovering, model.recordingWarning == nil else { return }
-            try? await Task.sleep(for: Self.autoTuckDelay)
+            try? await Task.sleep(for: hasTuckedOnce ? Self.peekTuckDelay : Self.autoTuckDelay)
             guard !Task.isCancelled, model.phase.isRecording, !model.notchCollapsed else { return }
+            hasTuckedOnce = true
             model.collapseOrDismissNotch()
         }
     }
@@ -425,7 +440,7 @@ struct NotchView: View {
             }
             .onEnded { value in
                 guard abs(value.translation.height) > abs(value.translation.width) else { return }
-                let flicked = value.velocity.height < -250
+                let flicked = value.velocity.height < -150
                 if value.translation.height < -16 || flicked {
                     model.collapseOrDismissNotch()
                 }
@@ -455,7 +470,7 @@ struct NotchView: View {
         Image(systemName: candidate.trigger == .browser ? "globe" : "video.fill")
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(actionColor)
-            .frame(width: 24, height: 24)
+            .frame(width: 26, height: 26)
             .background(elevated, in: Circle())
             .accessibilityHidden(true)
     }
@@ -468,13 +483,13 @@ struct NotchView: View {
                 ProgressRing(progress: progress, color: actionColor, track: elevated)
                     .frame(width: 13, height: 13)
                 Text(title)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(primaryText)
                     .lineLimit(1)
             }
         } right: {
             Text(detail)
-                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
                 .foregroundStyle(secondaryText)
                 .lineLimit(1)
                 .contentTransition(.numericText())
@@ -500,10 +515,10 @@ struct NotchView: View {
     ) -> some View {
         Button(action: action) {
             Label(label, systemImage: systemImage)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(primaryText)
                 .padding(.horizontal, 9)
-                .frame(height: 24)
+                .frame(height: 26)
                 .background(actionColor, in: Capsule())
         }
         .buttonStyle(PressableButtonStyle())
@@ -514,10 +529,10 @@ struct NotchView: View {
     private func actionButton(_ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(primaryText)
                 .padding(.horizontal, 8)
-                .frame(height: 24)
+                .frame(height: 26)
                 .background(elevated, in: Capsule())
                 .contentShape(Capsule())
         }
@@ -531,9 +546,9 @@ struct NotchView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(primaryText)
-                .frame(width: 24, height: 24)
+                .frame(width: 26, height: 26)
                 .background(elevated, in: Circle())
         }
         .buttonStyle(PressableButtonStyle())
@@ -549,11 +564,11 @@ struct NotchView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(isIncluded ? primaryText : secondaryText)
                 .contentTransition(.symbolEffect(.replace))
                 .animation(.snappy(duration: 0.2), value: isIncluded)
-                .frame(width: 24, height: 24)
+                .frame(width: 26, height: 26)
                 .background(elevated, in: Circle())
                 .overlay {
                     if !isIncluded {
@@ -567,24 +582,16 @@ struct NotchView: View {
     }
 
     private var stopButton: some View {
-        Button {
-            Self.tapHaptic()
-            model.stopRecording()
-        } label: {
+        Button(action: model.stopRecording) {
             Image(systemName: "stop.fill")
                 .font(.system(size: 8, weight: .bold))
                 .foregroundStyle(primaryText)
-                .frame(width: 24, height: 24)
+                .frame(width: 26, height: 26)
                 .background(recordingColor, in: Circle())
         }
         .buttonStyle(PressableButtonStyle())
         .help("Stop recording")
         .accessibilityLabel("Stop recording")
-    }
-
-    // A light trackpad tap confirms starting and stopping a recording.
-    private static func tapHaptic() {
-        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
     }
 
     private static func elapsedString(_ duration: TimeInterval) -> String {
@@ -599,34 +606,42 @@ struct NotchView: View {
     }
 }
 
-// The recording dot breathes slowly so the notch shows capture is live at a
-// glance; with Reduce Motion it stays solid.
+// The recording dot swells slightly with the microphone level, so the notch
+// shows that audio is coming in. It is solid otherwise: slow looping pulses
+// and glows are not a native idiom.
 private struct RecordingDot: View {
     let color: Color
     let size: CGFloat
-    var hitSize: CGFloat = 24
+    var hitSize: CGFloat = 26
+    var level: @MainActor () -> Float = { 0 }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var dimmed = false
     @State private var appeared = false
 
     var body: some View {
-        Circle()
-            .fill(color)
-            .frame(width: size, height: size)
-            .scaleEffect(appeared || reduceMotion ? 1 : 0.5)
-            .opacity(dimmed ? 0.4 : 1)
-            .shadow(color: color.opacity(dimmed ? 0 : 0.6), radius: dimmed ? 0 : 3)
-            .frame(width: hitSize, height: hitSize)
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.spring(duration: 0.4, bounce: 0.35)) {
-                    appeared = true
-                }
-                withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true).delay(0.4)) {
-                    dimmed = true
-                }
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion)) { _ in
+            let swell = reduceMotion ? 0 : Self.normalized(level())
+            Circle()
+                .fill(color)
+                .frame(width: size, height: size)
+                .scaleEffect((appeared || reduceMotion ? 1 : 0.8) * (1 + 0.15 * swell))
+                .opacity(appeared || reduceMotion ? 1 : 0)
+                .animation(.spring(duration: 0.15, bounce: 0), value: swell)
+        }
+        .frame(width: hitSize, height: hitSize)
+        .onAppear {
+            withAnimation(.spring(duration: 0.3, bounce: 0.15)) {
+                appeared = true
             }
-            .accessibilityHidden(true)
+        }
+        .accessibilityHidden(true)
+    }
+
+    // Speech RMS spans roughly −50 to −10 dBFS; quantised so the spring
+    // only retargets on visible changes.
+    private static func normalized(_ rms: Float) -> CGFloat {
+        let decibels = 20 * log10(max(rms, 0.000_01))
+        let value = min(1, max(0, (decibels + 50) / 40))
+        return (CGFloat(value) * 10).rounded() / 10
     }
 }
 
@@ -712,12 +727,12 @@ private struct PressableButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
             .brightness(configuration.isPressed ? -0.06 : 0)
             .animation(
                 configuration.isPressed
-                    ? .easeOut(duration: 0.12)
-                    : .spring(duration: 0.3, bounce: 0.2),
+                    ? .easeOut(duration: 0.1)
+                    : .spring(duration: 0.2, bounce: 0),
                 value: configuration.isPressed
             )
     }

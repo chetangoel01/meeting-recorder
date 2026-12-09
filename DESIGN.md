@@ -49,7 +49,7 @@ On the OLED camera-pill MacBook Pros the tucked recording is a capsule that floa
 
 ### Recording
 
-Expanded: a breathing red dot and the elapsed time with the meeting source on the left wing; microphone, call audio and stop on the right. Five seconds after it opens, the strip tucks to the dot and timer either side of the housing, and opens again while the pointer rests on it or on click. A capture warning keeps it open.
+Expanded: a red dot that swells slightly with the microphone level, and the elapsed time with the meeting source on the left wing; microphone, call audio and stop on the right. Five seconds after it opens (1.5 s after a hover peek), the strip tucks to the dot and timer either side of the housing, and opens again while the pointer rests on it or on click. A capture warning keeps it open.
 
 ### Idle notch
 
@@ -78,3 +78,7 @@ Shows whether the app is saving audio or transcribing. Processing may continue a
 ### Error state
 
 Explains the failed step in plain language and offers one relevant recovery action. Locally retained audio is stated explicitly. Capture-health and saved-duration failures take precedence over a misleading success state.
+
+### Motion
+
+The overlay is a fixed transparent canvas; the black shape morphs inside it. Growing uses a spring of 0.38 s with bounce 0.1, shrinking 0.28 s with none: nothing here carries the momentum of a flick, so overshoot stays a hint. Content leaves in 120 ms with a 2 pt blur and enters from 0.96 scale 150 ms after the shape starts growing, so it never runs ahead of its container. Buttons press to 0.97 in 100 ms. Colours are system colours with white hierarchy levels on pure black, and there is no shadow. Haptics fire when recording actually starts or stops. Reduce Motion keeps a 150 ms ease-out on size and crossfades content.
