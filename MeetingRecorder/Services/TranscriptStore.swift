@@ -20,8 +20,8 @@ struct MeetingNote: Sendable {
     func renderedNote() -> String {
         var frontmatter = [
             "id: \(id.uuidString)",
-            "title: \"\(title.replacingOccurrences(of: "\"", with: "'"))\"",
-            "source: \"\(sourceApplication.replacingOccurrences(of: "\"", with: "'"))\"",
+            "title: \(Self.yamlQuoted(title))",
+            "source: \(Self.yamlQuoted(sourceApplication))",
             "recorded: \(Self.isoString(from: startedAt))",
             "duration_seconds: \(Int(duration.rounded()))",
         ]
@@ -29,19 +29,19 @@ struct MeetingNote: Sendable {
             frontmatter.append(String(format: "openrouter_cost_usd: %.4f", cost))
         }
         if !attendees.isEmpty {
-            let joined = attendees
-                .map { $0.replacingOccurrences(of: "\"", with: "'") }
-                .joined(separator: ", ")
-            frontmatter.append("attendees: \"\(joined)\"")
+            // A YAML list, so names containing commas ("Doe, Jane") survive
+            // and Obsidian shows the property as a list.
+            frontmatter.append("attendees:")
+            frontmatter.append(contentsOf: attendees.map { "  - \(Self.yamlQuoted($0))" })
         }
         if let audioFilename {
-            frontmatter.append("audio: \"\(audioFilename)\"")
+            frontmatter.append("audio: \(Self.yamlQuoted(audioFilename))")
         }
         if let transcriptFilename {
-            frontmatter.append("transcript: \"\(transcriptFilename)\"")
+            frontmatter.append("transcript: \(Self.yamlQuoted(transcriptFilename))")
         }
 
-        var body = "# \(title)\n"
+        var body = "# \(Self.singleLine(title))\n"
         if let analysisMarkdown, !analysisMarkdown.isEmpty {
             body += "\n\(analysisMarkdown.trimmingCharacters(in: .whitespacesAndNewlines))\n"
         }
@@ -60,21 +60,33 @@ struct MeetingNote: Sendable {
 
     static func parse(_ text: String, fileURL: URL, fallbackDate: Date) -> MeetingNote {
         var fields: [String: String] = [:]
+        var lists: [String: [String]] = [:]
         var body = text
 
         if text.hasPrefix("---\n"),
            let closeRange = text.range(of: "\n---\n", range: text.index(text.startIndex, offsetBy: 4)..<text.endIndex) {
             let header = text[text.index(text.startIndex, offsetBy: 4)..<closeRange.lowerBound]
             body = String(text[closeRange.upperBound...])
+            var lastKey: String?
             for line in header.split(separator: "\n") {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix("- "), let key = lastKey {
+                    lists[key, default: []].append(Self.yamlUnquoted(String(trimmed.dropFirst(2))))
+                    continue
+                }
                 guard let colon = line.firstIndex(of: ":") else { continue }
                 let key = line[..<colon].trimmingCharacters(in: .whitespaces)
-                let value = line[line.index(after: colon)...]
-                    .trimmingCharacters(in: .whitespaces)
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-                fields[key] = value
+                let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                fields[key] = Self.yamlUnquoted(value)
+                lastKey = key
             }
         }
+
+        // Attendees are a YAML list now; notes from older versions stored one
+        // comma-joined string.
+        let attendees = lists["attendees"]
+            ?? fields["attendees"].map { $0.components(separatedBy: ", ").filter { !$0.isEmpty } }
+            ?? []
 
         let title = fields["title"]
             ?? body.split(separator: "\n").first { $0.hasPrefix("# ") }.map { String($0.dropFirst(2)) }
@@ -93,9 +105,43 @@ struct MeetingNote: Sendable {
             analysisMarkdown: analysis,
             transcriptMarkdown: inlineTranscript,
             transcriptFilename: fields["transcript"],
-            attendees: fields["attendees"]
-                .map { $0.components(separatedBy: ", ").filter { !$0.isEmpty } } ?? []
+            attendees: attendees
         )
+    }
+
+    // YAML double-quoted scalar. Newlines become spaces: a title is one line.
+    static func yamlQuoted(_ value: String) -> String {
+        let escaped = singleLine(value)
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return "\"\(escaped)\""
+    }
+
+    static func yamlUnquoted(_ value: String) -> String {
+        guard value.count >= 2, value.hasPrefix("\""), value.hasSuffix("\"") else {
+            return value.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+        }
+        var result = ""
+        var escaping = false
+        for character in value.dropFirst().dropLast() {
+            if escaping {
+                result.append(character)
+                escaping = false
+            } else if character == "\\" {
+                escaping = true
+            } else {
+                result.append(character)
+            }
+        }
+        if escaping { result.append("\\") }
+        return result
+    }
+
+    static func singleLine(_ value: String) -> String {
+        value.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
     }
 
     // Old flat notes carry no frontmatter id; hash the filename into a stable
@@ -107,25 +153,37 @@ struct MeetingNote: Sendable {
     }
 
     private static func splitBody(_ body: String, hasTranscriptSibling: Bool) -> (analysis: String?, transcript: String) {
+        if hasTranscriptSibling {
+            // Two-file notes hold only the title, the analysis, and a link to
+            // the transcript. Everything between the title and that link is
+            // analysis, whatever shape a customized prompt gave it — and an
+            // analysis heading such as "## Transcript highlights" is content,
+            // not a transcript boundary.
+            var lines = body.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
+            if lines.first?.hasPrefix("# ") == true { lines.removeFirst() }
+            let analysis = lines
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("[Transcript](") }
+                .joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return (analysis.isEmpty ? nil : analysis, "")
+        }
+
+        // Legacy single-file notes: the transcript follows a line that is
+        // exactly "## Transcript".
         var transcript = ""
         var head = body
-        if let transcriptRange = body.range(of: "## Transcript") {
-            transcript = body[transcriptRange.upperBound...]
+        let lines = body.components(separatedBy: "\n")
+        if let index = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "## Transcript" }) {
+            transcript = lines[(index + 1)...].joined(separator: "\n")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            head = String(body[..<transcriptRange.lowerBound])
+            head = lines[..<index].joined(separator: "\n")
         }
 
         head = head.trimmingCharacters(in: .whitespacesAndNewlines)
         if head.hasPrefix("# "), let newline = head.firstIndex(of: "\n") {
             head = String(head[head.index(after: newline)...])
-        }
-        if hasTranscriptSibling {
-            // Drop the trailing "[Transcript](...)" navigation link; it is
-            // rendering plumbing, not analysis content.
-            head = head
-                .components(separatedBy: "\n")
-                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("[Transcript](") }
-                .joined(separator: "\n")
+        } else if head.hasPrefix("# ") {
+            head = ""
         }
         // Old notes put "- Recorded:" metadata bullets here; they are covered
         // by frontmatter now, so only heading-led content counts as analysis.
@@ -432,13 +490,33 @@ struct TranscriptStore: Sendable {
             .trimmingCharacters(in: CharacterSet(charactersIn: "."))
     }
 
-    private static func safeFilename(_ value: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "- "))
-        let cleaned = value.unicodeScalars.map { allowed.contains($0) ? Character(String($0)) : "-" }
-        return String(cleaned)
-            .replacingOccurrences(of: " ", with: "-")
-            .replacingOccurrences(of: "--", with: "-")
-            .lowercased()
+    // APFS allows 255 bytes per name. The slug is capped well below that so
+    // the timestamp, a collision counter, and ".transcript.md" always fit —
+    // a calendar title can be long, and CJK letters are 3 bytes each.
+    static let maximumSlugBytes = 80
+
+    static func safeFilename(_ value: String) -> String {
+        let allowed = CharacterSet.alphanumerics
+        var slug = ""
+        var lastWasDash = false
+        for scalar in value.lowercased().unicodeScalars {
+            if allowed.contains(scalar) {
+                slug.unicodeScalars.append(scalar)
+                lastWasDash = false
+            } else if !lastWasDash {
+                slug.append("-")
+                lastWasDash = true
+            }
+        }
+        slug = slug.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+
+        var capped = ""
+        for character in slug {
+            guard capped.utf8.count + String(character).utf8.count <= maximumSlugBytes else { break }
+            capped.append(character)
+        }
+        capped = capped.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return capped.isEmpty ? "meeting" : capped
     }
 
     private static func filenameTimestamp(_ date: Date = .now) -> String {

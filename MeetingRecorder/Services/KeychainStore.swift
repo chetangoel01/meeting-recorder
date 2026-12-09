@@ -31,12 +31,17 @@ enum KeychainStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        let attributes: [String: Any] = [kSecValueData as String: data]
+        // Readable once the Mac has been unlocked after boot, so a recording
+        // that finishes while the screen is locked can still transcribe, and
+        // never migrated to another device through a backup.
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
 
         let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {
-            var insertion = query
-            insertion[kSecValueData as String] = data
+            let insertion = query.merging(attributes) { _, new in new }
             let insertStatus = SecItemAdd(insertion as CFDictionary, nil)
             guard insertStatus == errSecSuccess else {
                 throw KeychainError.status(insertStatus)

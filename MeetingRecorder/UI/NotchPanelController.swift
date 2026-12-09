@@ -158,7 +158,7 @@ final class NotchPanelController {
     }
 
     private static var preferredScreen: NSScreen? {
-        NSScreen.screens.first { $0.localizedName.localizedCaseInsensitiveContains("built-in") }
+        NSScreen.builtIn
             ?? NSScreen.main
             ?? NSScreen.screens.first
     }

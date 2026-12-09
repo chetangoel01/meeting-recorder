@@ -50,7 +50,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var microphoneIncluded = true
     @Published private(set) var systemAudioIncluded = true
     @Published private(set) var notchCollapsed = false
-    @Published var settingsPresented = false
+    // Bumped when Settings should open on its own (first launch, missing
+    // permissions). The menu bar label observes it and calls openSettings:
+    // SwiftUI removed the showSettingsWindow: action route in macOS 14.
+    @Published private(set) var settingsOpenRequest = 0
     @Published private(set) var regeneratingNoteIDs: Set<UUID> = []
     @Published var libraryAlert: String?
     @Published var noteTab: NoteTab = .notes
@@ -88,9 +91,14 @@ final class AppModel: ObservableObject {
     private var pendingCandidate: MeetingCandidate?
     private var started = false
 
-    private lazy var activityMonitor = MeetingActivityMonitor { [weak self] candidate in
-        Task { @MainActor in self?.offer(candidate) }
-    }
+    private lazy var activityMonitor = MeetingActivityMonitor(
+        handler: { [weak self] candidate in
+            Task { @MainActor in self?.offer(candidate) }
+        },
+        endedHandler: { [weak self] candidateID in
+            Task { @MainActor in self?.activityEnded(candidateID: candidateID) }
+        }
+    )
 
     private lazy var calendarMonitor = CalendarMeetingMonitor { [weak self] candidate in
         self?.offer(candidate)
@@ -144,12 +152,14 @@ final class AppModel: ObservableObject {
             Task { await enableCalendarBackup() }
         }
 
-        if !hasAPIKey
+        let isDemo = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--demo-") }
+        if !isDemo,
+           !hasAPIKey
             || !microphoneAuthorized
             || !screenAuthorized
             || (settings.calendarBackup && !calendarAuthorized)
         {
-            settingsPresented = true
+            settingsOpenRequest += 1
         }
 
 #if DEBUG
@@ -180,6 +190,15 @@ final class AppModel: ObservableObject {
             if pendingCandidate?.id != candidate.id {
                 pendingCandidate = candidate
             }
+        }
+    }
+
+    // A meeting that was queued behind a busy pipeline and has since ended is
+    // no longer worth a prompt: offering it after transcription finishes would
+    // ask about a call that is already over.
+    private func activityEnded(candidateID: String) {
+        if pendingCandidate?.id == candidateID {
+            pendingCandidate = nil
         }
     }
 
@@ -492,19 +511,32 @@ final class AppModel: ObservableObject {
     }
 
     func moveTranscript(_ record: TranscriptRecord, toFolder folder: String?) {
-        _ = try? store.move(record, toFolder: folder)
+        do {
+            _ = try store.move(record, toFolder: folder)
+        } catch {
+            libraryAlert = "The meeting couldn't be moved: \(error.localizedDescription)"
+        }
         reloadTranscripts()
     }
 
     @discardableResult
     func createFolder(_ name: String) -> String? {
-        let created = try? store.createFolder(name)
-        reloadTranscripts()
-        return created
+        do {
+            let created = try store.createFolder(name)
+            reloadTranscripts()
+            return created
+        } catch {
+            libraryAlert = "The folder couldn't be created: \(error.localizedDescription)"
+            return nil
+        }
     }
 
     func deleteTranscript(_ record: TranscriptRecord) {
-        try? store.trash(record)
+        do {
+            try store.trash(record)
+        } catch {
+            libraryAlert = "The meeting couldn't be moved to the Trash: \(error.localizedDescription)"
+        }
         reloadTranscripts()
     }
 

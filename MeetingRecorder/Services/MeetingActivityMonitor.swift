@@ -110,6 +110,7 @@ struct MeetingActivityRule {
 
 final class MeetingActivityMonitor: @unchecked Sendable {
     typealias Handler = @Sendable (MeetingCandidate) -> Void
+    typealias EndedHandler = @Sendable (String) -> Void
 
     private struct ProcessState {
         let candidate: MeetingCandidate
@@ -123,9 +124,13 @@ final class MeetingActivityMonitor: @unchecked Sendable {
     private var suppressedIdentifiers: Set<String> = []
     private var outputStreaks: [String: Int] = [:]
     private let handler: Handler
+    private let endedHandler: EndedHandler
 
-    init(handler: @escaping Handler) {
+    // `endedHandler` receives the candidate id once that client's audio
+    // activity stops, so a prompt queued for it can be dropped.
+    init(handler: @escaping Handler, endedHandler: @escaping EndedHandler = { _ in }) {
         self.handler = handler
+        self.endedHandler = endedHandler
     }
 
     func start() {
@@ -181,7 +186,10 @@ final class MeetingActivityMonitor: @unchecked Sendable {
 
         let ended = activeIdentifiers.subtracting(currentlyActive)
         suppressedIdentifiers.subtract(ended)
-        for id in ended { outputStreaks[id] = nil }
+        for id in ended {
+            outputStreaks[id] = nil
+            endedHandler(id)
+        }
         activeIdentifiers = currentlyActive
     }
 

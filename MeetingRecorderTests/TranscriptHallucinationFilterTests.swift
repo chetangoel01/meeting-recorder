@@ -30,6 +30,17 @@ final class TranscriptHallucinationFilterTests: XCTestCase {
         )
     }
 
+    func testKeepsShortRepliesInTheMiddleOfAConversation() {
+        let cleaned = TranscriptHallucinationFilter.clean(segments: [
+            "Can you take the migration?", "Okay.", "Great, thanks for picking it up.",
+        ])
+        XCTAssertEqual(cleaned, ["Can you take the migration?", "Okay.", "Great, thanks for picking it up."])
+    }
+
+    func testDropsAChunkThatIsOnlyConversationalFiller() {
+        XCTAssertEqual(TranscriptHallucinationFilter.clean(segments: ["Thank you.", "Bye."]), [])
+    }
+
     func testKeepsRealSpeech() {
         let cleaned = TranscriptHallucinationFilter.clean(segments: [
             "I agree with the onboarding.", "I think it's short and sweet.",
