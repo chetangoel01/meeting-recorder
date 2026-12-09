@@ -45,7 +45,13 @@ Use the macOS system font. The notch uses 11 to 13 point labels with semibold em
 
 Nothing about the housing is hard-coded. The overlay measures the screen it sits on (`NotchGeometry`): the housing's width and depth from the auxiliary top areas, and the menu bar's height. Every state is that centre gap plus a wing either side, so content hugs a 59 pt OLED camera pill and a 185 pt notch alike. Expanded states end flush with the menu bar. A screen with no housing (Mac mini, iMac, external display) gets wings that meet in the middle, and no idle surface.
 
-On the OLED camera-pill MacBook Pros the tucked recording is a capsule that floats around the pill rather than hanging from the top edge.
+Three forms, chosen from the measured screen:
+
+- **Camera pill** (OLED MacBook Pros): every state is a floating capsule around the pill, 4 pt below the top edge; idle sits exactly on the pill. Nothing ever attaches to the edge.
+- **Classic notch**: every state hangs from the top edge with square top corners, merged with the notch.
+- **No housing** (Mac mini, iMac, external display): a floating capsule 6 pt below the menu bar, so no menu bar item is covered. No idle surface.
+
+`--notch-style pill|notch|none` previews each form in Debug builds.
 
 ### Recording
 

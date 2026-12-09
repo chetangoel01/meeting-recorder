@@ -25,9 +25,26 @@ final class NotchLayoutTests: XCTestCase {
         XCTAssertEqual(wide.width - narrow.width, 185 - 59)
     }
 
-    func testExpandedStatesEndFlushWithTheMenuBar() {
-        let size = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: narrowNotch)
+    func testClassicNotchStatesHangFromTheTopEdge() {
+        let tallMenuBar = NotchGeometry(housingWidth: 185, housingHeight: 32, height: 45)
+        let size = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: tallMenuBar)
         XCTAssertEqual(size.height, 45)
+        XCTAssertEqual(NotchLayout.topInset(for: .prompt(candidate), geometry: tallMenuBar), 0)
+    }
+
+    func testCameraPillStatesAllFloat() {
+        let session = RecordingSession(candidate: candidate, startedAt: .now)
+        for phase: RecorderPhase in [.prompt(candidate), .recording(session), .analyzing] {
+            XCTAssertEqual(NotchLayout.topInset(for: phase, geometry: narrowNotch), 4)
+            XCTAssertEqual(NotchLayout.size(for: phase, collapsed: false, geometry: narrowNotch).height, 43)
+        }
+        XCTAssertEqual(NotchLayout.topInset(for: .idle, geometry: narrowNotch), 8)
+    }
+
+    func testWithoutHousingTheCapsuleFloatsBelowTheMenuBar() {
+        let inset = NotchLayout.topInset(for: .analyzing, geometry: noNotch)
+        XCTAssertEqual(inset, 24 + 6)
+        XCTAssertEqual(NotchLayout.size(for: .analyzing, collapsed: false, geometry: noNotch).height, inset + 39)
     }
 
     func testIdleSurfaceMatchesTheHousingExactly() {
@@ -53,7 +70,6 @@ final class NotchLayoutTests: XCTestCase {
     func testWithoutHousingTheWingsMeetInTheMiddle() {
         let size = NotchLayout.size(for: .transcribing(progress: 0.4), collapsed: false, geometry: noNotch)
         XCTAssertEqual(size.width, NotchGeometry.seamGap + 2 * 112)
-        XCTAssertEqual(size.height, 38)
     }
 
     func testIdleBarNeverShowsWithoutAHousing() {

@@ -49,7 +49,8 @@ struct NotchView: View {
             }
             // Each state keeps its own size while it leaves, so outgoing
             // content fades in place instead of being squeezed by the morph.
-            .frame(width: target.width, height: target.height)
+            .frame(width: target.width, height: target.height - topInset)
+            .padding(.top, topInset)
             .id(contentKey)
             .transition(contentTransition(growing: isGrowing(to: target)))
         }
@@ -155,25 +156,23 @@ struct NotchView: View {
         }
     }
 
+    private var topInset: CGFloat {
+        NotchLayout.topInset(for: displayedPhase, geometry: geometry)
+    }
+
+    // On the camera-pill Macs and on screens without a housing every state
+    // is a floating capsule; only a classic notch hangs from the top edge.
+    // The radii and inset animate, so the shape morphs between forms.
     private func surfaceShape(for target: CGSize) -> NotchShape {
-        if wrapsCameraPill {
-            // Idle shrinks exactly onto the pill; the tucked recording is a
-            // slightly larger capsule around it.
-            let inset = displayedPhase.isIdle ? NotchGeometry.pillTopInset : Self.pillInset
-            let height = target.height - inset
-            return NotchShape(topInset: inset, topRadius: height / 2, bottomRadius: height / 2)
+        if geometry.floats {
+            let height = target.height - topInset
+            return NotchShape(topInset: topInset, topRadius: height / 2, bottomRadius: height / 2)
         }
         return NotchShape(topInset: 0, topRadius: 0, bottomRadius: cornerRadius)
     }
 
-    // On a camera-pill Mac the tucked recording floats around the pill like
-    // a second, wider capsule instead of hanging from the top edge.
-    private var wrapsCameraPill: Bool {
-        geometry.isCameraPill
-            && (displayedPhase.isIdle || (model.notchCollapsed && displayedPhase.isRecording))
-    }
-
-    private static let pillInset: CGFloat = 4
+    // Content keeps clear of a capsule's rounded ends.
+    private var wingInset: CGFloat { geometry.floats ? 14 : 10 }
 
     private var cornerRadius: CGFloat {
         if displayedPhase.isIdle { return 10 }
@@ -367,7 +366,6 @@ struct NotchView: View {
                     elapsedText(since: session.startedAt, at: context.date, size: 12)
                 }
             }
-            .padding(.top, wrapsCameraPill ? Self.pillInset : 0)
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: model.expandNotch)
@@ -466,7 +464,7 @@ struct NotchView: View {
         HStack(spacing: 0) {
             left()
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 10)
+                .padding(.leading, wingInset)
 
             Color.clear
                 .frame(width: geometry.centerGap(for: displayedPhase))
@@ -474,7 +472,7 @@ struct NotchView: View {
 
             right()
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, 10)
+                .padding(.trailing, wingInset)
         }
     }
 

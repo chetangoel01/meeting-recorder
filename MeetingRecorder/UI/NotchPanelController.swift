@@ -172,11 +172,12 @@ final class NotchPanelController {
     private var shapeFrame: NSRect {
         guard panel.isVisible, !model.phase.isIdle || model.settings.showsIdleNotchBar else { return .zero }
         let size = NotchLayout.size(for: model.phase, collapsed: model.notchCollapsed, geometry: geometry)
+        let inset = NotchLayout.topInset(for: model.phase, geometry: geometry)
         return NSRect(
             x: panel.frame.midX - size.width / 2,
             y: panel.frame.maxY - size.height,
             width: size.width,
-            height: size.height
+            height: size.height - inset
         )
     }
 
@@ -232,6 +233,19 @@ final class NotchHoverState: ObservableObject {
 // Pro MacBook Pro, about 185 pt on earlier ones), and a Mac mini, an iMac or
 // an external display has no camera housing at all.
 struct NotchGeometry: Equatable {
+    // How the overlay meets the top of this screen.
+    enum Style: Equatable {
+        // OLED MacBook Pros: the camera is a small pill floating below the
+        // top edge. Every state is a floating capsule around it, never
+        // attached to the edge.
+        case pill
+        // Classic notch: states hang from the top edge, merged with it.
+        case notch
+        // No camera housing (Mac mini, iMac, external display): a floating
+        // capsule just below the menu bar, so no menu bar item is covered.
+        case none
+    }
+
     // Width of the camera housing the wings must keep clear; 0 without one.
     var housingWidth: CGFloat
     // How far the housing reaches down; the idle surface matches it exactly.
@@ -242,10 +256,15 @@ struct NotchGeometry: Equatable {
 
     var hasHousing: Bool { housingWidth > 0 }
 
-    // The OLED MacBook Pros replace the notch with a small floating camera
-    // pill. There the tucked recording becomes a capsule that wraps the pill,
-    // and the pure black surface switches its pixels off so the two merge.
+    // A housing this narrow is the OLED camera pill rather than a notch.
     var isCameraPill: Bool { hasHousing && housingWidth < 120 }
+
+    var style: Style {
+        if !hasHousing { return .none }
+        return isCameraPill ? .pill : .notch
+    }
+
+    var floats: Bool { style != .notch }
 
     // Clearance between the housing and the wing content, so nothing sits
     // under the camera's rounded edge.
@@ -275,16 +294,33 @@ struct NotchGeometry: Equatable {
         isCameraPill ? max(centerGap, Self.captureGap) : centerGap
     }
 
-    // The camera pill floats a little below the top edge. Shapes that rest
-    // on it (idle, the tucked recording) inset their top so no black shows
-    // above it.
+    // The camera pill floats a little below the top edge; the idle capsule
+    // sits exactly on it and every other state floats just around it.
     static let pillTopInset: CGFloat = 8
+    static let floatingTopInset: CGFloat = 4
+    // Height of a floating capsule's body: room for two lines of text and
+    // 26 pt controls, and deep enough to enclose the camera pill.
+    static let floatingBodyHeight: CGFloat = 39
+    // Gap between the menu bar and the capsule on a screen with no housing.
+    static let belowMenuBarGap: CGFloat = 6
 
     static let fallback = NotchGeometry(housingWidth: 0, housingHeight: 0, height: 32)
 
     @MainActor
     static func measure(_ screen: NSScreen) -> NotchGeometry {
         let menuBar = max(screen.frame.maxY - screen.visibleFrame.maxY, NSStatusBar.system.thickness)
+#if DEBUG
+        // `--notch-style pill|notch|none` previews another Mac's layout.
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: "--notch-style"), arguments.indices.contains(index + 1) {
+            switch arguments[index + 1] {
+            case "pill": return NotchGeometry(housingWidth: 59, housingHeight: 40, height: max(40, menuBar))
+            case "notch": return NotchGeometry(housingWidth: 185, housingHeight: 32, height: max(32, menuBar))
+            case "none": return NotchGeometry(housingWidth: 0, housingHeight: 0, height: max(24, menuBar))
+            default: break
+            }
+        }
+#endif
         guard let left = screen.auxiliaryTopLeftArea,
               let right = screen.auxiliaryTopRightArea,
               right.minX > left.maxX
@@ -304,14 +340,14 @@ struct NotchLayout {
     // The idle surface is there to disappear into a physical camera housing.
     // Without one it would be a dark bar across the menu bar, so it only
     // shows where there is a housing, and can be switched off even then.
-    // A floating camera pill needs nothing to blend into it, so it counts
-    // as having no housing to fill here.
     static func isOnScreen(phase: RecorderPhase, showsIdleBar: Bool, hasHousing: Bool = true) -> Bool {
         (showsIdleBar && hasHousing) || !phase.isIdle
     }
 
+    // Only a classic notch has a black housing to extend; a floating camera
+    // pill is already there, and a screen without a housing has none.
     static func idleBarFits(_ geometry: NotchGeometry) -> Bool {
-        geometry.hasHousing && !geometry.isCameraPill
+        geometry.style == .notch
     }
 
     // Each state is the measured centre gap plus a wing on either side, so
@@ -330,34 +366,60 @@ struct NotchLayout {
     }
 
     static let widestWing: CGFloat = 200
-    // Room around the shape for its shadow.
+    // Room around the shape.
     static let shadowMargin: CGFloat = 16
+
+    // Transparent space above the shape's body. Anchored states have none;
+    // floating ones leave the band above them to the screen.
+    static func topInset(for phase: RecorderPhase, geometry: NotchGeometry) -> CGFloat {
+        switch geometry.style {
+        case .notch: return 0
+        case .pill: return phase.isIdle ? NotchGeometry.pillTopInset : NotchGeometry.floatingTopInset
+        case .none: return geometry.height + NotchGeometry.belowMenuBarGap
+        }
+    }
 
     // The panel holds every state at once, so the shape can morph inside it.
     static func canvasSize(geometry: NotchGeometry) -> CGSize {
-        CGSize(
+        let tallest: CGFloat
+        switch geometry.style {
+        case .notch: tallest = max(geometry.height + 6, 38)
+        case .pill: tallest = max(geometry.housingHeight, NotchGeometry.floatingTopInset + NotchGeometry.floatingBodyHeight)
+        case .none: tallest = geometry.height + NotchGeometry.belowMenuBarGap + NotchGeometry.floatingBodyHeight
+        }
+        return CGSize(
             width: geometry.widestCenterGap + 2 * widestWing + 2 * shadowMargin,
-            height: max(geometry.height + 6, geometry.housingHeight + 3, 38) + shadowMargin
+            height: tallest + shadowMargin
         )
     }
 
+    // The shape's frame from the top of the screen, including any
+    // transparent top inset.
     static func size(for phase: RecorderPhase, collapsed: Bool, geometry: NotchGeometry) -> CGSize {
         let wing = wingWidth(for: phase, collapsed: collapsed)
         let width = phase.isIdle && !collapsed
             ? (geometry.hasHousing ? geometry.housingWidth : geometry.centerGap)
             : geometry.centerGap(for: phase) + 2 * wing
+
         let height: CGFloat
-        if phase.isIdle {
-            height = geometry.hasHousing ? geometry.housingHeight : geometry.height
-        } else if collapsed, phase.isRecording {
-            // The tucked recording hugs the housing rather than the menu bar.
-            // A few points deeper than the housing so the capsule's lower edge
-            // clears the camera pill's.
-            height = max(geometry.hasHousing ? geometry.housingHeight + 3 : geometry.height, 30)
-        } else if collapsed {
-            height = geometry.height + 6
-        } else {
-            height = max(geometry.height, 38)
+        switch geometry.style {
+        case .notch:
+            if phase.isIdle {
+                height = geometry.housingHeight
+            } else if collapsed, phase.isRecording {
+                height = max(geometry.housingHeight + 3, 30)
+            } else if collapsed {
+                height = geometry.height + 6
+            } else {
+                height = max(geometry.height, 38)
+            }
+        case .pill:
+            height = phase.isIdle
+                ? geometry.housingHeight
+                : NotchGeometry.floatingTopInset + NotchGeometry.floatingBodyHeight
+        case .none:
+            let body: CGFloat = collapsed && !phase.isRecording ? 24 : NotchGeometry.floatingBodyHeight
+            height = topInset(for: phase, geometry: geometry) + (phase.isIdle ? 0 : body)
         }
         return CGSize(width: width, height: height)
     }
