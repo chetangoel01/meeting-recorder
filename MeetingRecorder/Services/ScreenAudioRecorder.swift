@@ -60,7 +60,7 @@ struct RecordingDurationValidator {
 
 // The combined file is the retained recording; the per-source tracks share its
 // timeline origin and exist only to attribute transcript lines to Me or Them.
-struct RecordingArtifacts: Sendable {
+struct RecordingArtifacts: Equatable, Codable, Sendable {
     let combinedURL: URL
     let microphoneURL: URL?
     let systemURL: URL?

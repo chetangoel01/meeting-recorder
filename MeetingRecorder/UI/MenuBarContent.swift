@@ -8,6 +8,19 @@ struct MenuBarContent: View {
     var body: some View {
         if let status = model.processingStatus {
             Text("\(status.title): \(status.detail)")
+        }
+        if model.processingQueue.queuedCount > 0 {
+            Text(model.processingQueue.queuedCount == 1
+                ? "1 meeting waiting to transcribe"
+                : "\(model.processingQueue.queuedCount) meetings waiting to transcribe")
+        }
+        if !model.processingQueue.failed.isEmpty {
+            Button("\(model.processingQueue.failed.count) failed — open library", systemImage: "exclamationmark.triangle") {
+                openWindow(id: "transcripts")
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
+        if model.processingStatus != nil || !model.processingJobs.isEmpty {
             Divider()
         }
 
@@ -15,11 +28,11 @@ struct MenuBarContent: View {
             Button("Stop recording", systemImage: "stop.circle.fill", action: model.stopRecording)
         } else {
             Button("Start recording", systemImage: "record.circle", action: model.startManualRecording)
-                .disabled(!isIdle)
+                .disabled(!model.canStartWork)
         }
 
         Button("Import meeting…", systemImage: "square.and.arrow.down", action: model.presentImportPanel)
-            .disabled(!isIdle)
+            .disabled(!model.canStartWork)
 
         Divider()
 
@@ -44,10 +57,5 @@ struct MenuBarContent: View {
         Button("Quit Meeting Recorder", systemImage: "power") {
             NSApp.terminate(nil)
         }
-    }
-
-    private var isIdle: Bool {
-        if case .idle = model.phase { return true }
-        return false
     }
 }
