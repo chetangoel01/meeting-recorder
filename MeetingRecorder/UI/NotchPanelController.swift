@@ -375,15 +375,17 @@ struct NotchLayout {
         if collapsed { return 22 }
         switch phase {
         case .idle: return 0
-        case .prompt: return 200
-        case .recording: return 150
-        case .preparing, .saving, .transcribing, .analyzing: return 112
-        case .completed: return 160
-        case .failed: return 200
+        // Dynamic Island proportions: each wing is only as wide as its
+        // content (control 26 pt, spacing 5–7 pt, 14 pt inset).
+        case .prompt: return 124
+        case .recording: return 72
+        case .preparing, .saving, .transcribing, .analyzing: return 100
+        case .completed: return 116
+        case .failed: return 150
         }
     }
 
-    static let widestWing: CGFloat = 200
+    static let widestWing: CGFloat = 150
     // Room around the shape.
     static let shadowMargin: CGFloat = 16
 

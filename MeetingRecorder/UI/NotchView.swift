@@ -196,21 +196,21 @@ struct NotchView: View {
 
         case let .prompt(candidate):
             wingLayout {
-                HStack(spacing: 8) {
+                // Dynamic Island proportions: who on the left, the answer on
+                // the right. The Record button asks the question itself.
+                HStack(spacing: 7) {
                     sourceIcon(candidate)
-                    TextStack(oneLine: geometry.inlineBar) {
-                        Text("Record this meeting?")
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(primaryText)
-                        Text(candidate.appName)
-                            .font(.subheadline)
-                            .foregroundStyle(secondaryText)
-                            .lineLimit(1)
-                    }
+                    Text(candidate.appName)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(primaryText)
+                        .lineLimit(1)
                 }
+                .help("Record this meeting?")
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Record this meeting? \(candidate.appName)")
             } right: {
                 HStack(spacing: 6) {
-                    actionButton("Not a Meeting", action: model.dismissPrompt)
+                    iconButton("Not a Meeting", systemImage: "xmark", action: model.dismissPrompt)
                     primaryButton(
                         "Record",
                         systemImage: "record.circle",
@@ -229,19 +229,11 @@ struct NotchView: View {
                     Button(action: model.collapseOrDismissNotch) {
                         HStack(spacing: 6) {
                             RecordingDot(color: recordingColor)
-                            TextStack(oneLine: geometry.inlineBar) {
-                                elapsedText(since: session.startedAt, font: .body.weight(.semibold))
-                                if let warning = model.recordingWarning {
-                                    Text(warning)
-                                        .font(.subheadline)
-                                        .foregroundStyle(warningColor)
-                                        .lineLimit(1)
-                                } else {
-                                    Text(session.candidate.appName)
-                                        .font(.subheadline)
-                                        .foregroundStyle(secondaryText)
-                                        .lineLimit(1)
-                                }
+                            elapsedText(since: session.startedAt, font: .body.weight(.semibold))
+                            if let warning = model.recordingWarning {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(warningColor)
+                                    .help(warning)
                             }
                         }
                         .contentShape(Rectangle())
@@ -257,14 +249,8 @@ struct NotchView: View {
                             isIncluded: model.microphoneIncluded,
                             action: model.toggleMicrophoneIncluded
                         )
-                        sourceToggle(
-                            "Call Audio",
-                            systemImage: model.systemAudioIncluded
-                                ? "speaker.wave.2.fill"
-                                : "speaker.slash.fill",
-                            isIncluded: model.systemAudioIncluded,
-                            action: model.toggleSystemAudioIncluded
-                        )
+                        // Call audio stays in the menu bar menu; the island
+                        // keeps the two controls a call actually needs.
                         stopButton
                     }
             }
@@ -286,19 +272,15 @@ struct NotchView: View {
             wingLayout {
                 HStack(spacing: 7) {
                     SavedCheck(color: successColor)
-                    TextStack(oneLine: geometry.inlineBar) {
-                        Text("Notes saved")
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(primaryText)
-                        Text(record.title)
-                            .font(.subheadline)
-                            .foregroundStyle(secondaryText)
-                            .lineLimit(1)
-                    }
+                    Text("Notes saved")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(primaryText)
+                        .lineLimit(1)
                 }
+                .help(record.title)
             } right: {
                 HStack(spacing: 5) {
-                    actionButton("Copy") { model.copyTranscript(record) }
+                    iconButton("Copy Transcript", systemImage: "doc.on.doc") { model.copyTranscript(record) }
                     iconButton("Dismiss", systemImage: "xmark", action: model.dismissStatus)
                 }
             }
