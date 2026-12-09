@@ -273,7 +273,7 @@ struct NotchView: View {
             processingLayout(title: "Saving", detail: model.capturingSourceName ?? "audio", progress: nil)
 
         case .analyzing:
-            processingLayout(title: "Writing notes", detail: runningJobDetail ?? "summary", progress: nil)
+            processingLayout(title: "Writing notes", detail: runningJobDetail ?? "", progress: nil)
 
         case let .transcribing(progress):
             processingLayout(
@@ -518,7 +518,7 @@ struct NotchView: View {
                             .frame(width: 16, height: 16)
                     } else {
                         Image(systemName: "progress.indicator")
-                            .foregroundStyle(primaryText)
+                            .foregroundStyle(actionColor)
                             .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
                     }
                 }
@@ -527,6 +527,7 @@ struct NotchView: View {
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(primaryText)
                     .lineLimit(1)
+                    .fixedSize()
             }
         } right: {
             Text(detail)
@@ -602,37 +603,43 @@ struct NotchView: View {
     }
 
     private var stopButton: some View {
-        Button("Stop Recording", systemImage: "stop.fill", action: model.stopRecording)
-            .labelStyle(.iconOnly)
-            .modifier(SystemButtonStyle(prominent: true, tint: recordingColor))
-            .buttonBorderShape(.circle)
+        Button(action: model.stopRecording) {
+            Image(systemName: "stop.fill")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 26, height: 26)
+                .background(recordingColor, in: Circle())
+                .contentShape(Circle())
+        }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Stop Recording")
             .controlSize(.small)
             .help("Stop recording")
     }
 }
 
-// Liquid Glass buttons where the SDK and OS have them, the standard bordered
-// styles before that. In a panel that is never key, the prominent styles
-// drop their accent colour, so the one primary action per state (Record,
-// Stop, Retry) carries its colour as tinted glass instead.
+// Secondary actions are Liquid Glass buttons where the SDK and OS have them,
+// the standard bordered style before that. The one primary action per state
+// (Record, Stop, Retry) is a solid system-colour fill, the way Dynamic Island
+// and Control Center draw theirs: in a panel that is never key, AppKit greys
+// out prominent and tinted-glass styles, and making the panel key would take
+// keyboard focus away from the call.
 private struct SystemButtonStyle: ViewModifier {
     let prominent: Bool
     var tint: Color? = nil
 
     func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            if prominent, let tint {
-                content
-                    .buttonStyle(.glassProminent)
-                    .tint(tint)
-                    .glassEffect(.regular.tint(tint).interactive())
-            } else if prominent {
-                content.buttonStyle(.glassProminent)
-            } else {
-                content.buttonStyle(.glass)
-            }
-        } else if prominent {
-            content.buttonStyle(.borderedProminent).tint(tint)
+        if prominent {
+            content
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .font(.callout.weight(.semibold))
+                .padding(.horizontal, 10)
+                .frame(minWidth: 26, minHeight: 26)
+                .background(tint ?? .accentColor, in: Capsule())
+                .contentShape(Capsule())
+        } else if #available(macOS 26.0, *) {
+            content.buttonStyle(.glass)
         } else {
             content.buttonStyle(.bordered)
         }
