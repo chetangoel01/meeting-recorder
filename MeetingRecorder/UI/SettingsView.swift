@@ -85,12 +85,12 @@ private struct GeneralSettingsPane: View {
                 LabeledContent("Notifications") {
                     Button("Open Notification Settings…", action: openNotificationSettings)
                 }
-                Toggle("Show live controls at the top of the screen", isOn: $settings.showsNotchOverlay)
+                Toggle(isOn: $settings.showsNotchOverlay) {
+                    Text("Show live controls at the top of the screen")
+                    Text("Off: the meeting prompt arrives as a notification.")
+                }
                 Toggle("Rest at the camera notch when idle", isOn: $settings.showsIdleNotchBar)
                     .disabled(!settings.showsNotchOverlay)
-                Text("Off: the meeting prompt arrives as a notification.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
 
         }
@@ -133,7 +133,7 @@ private struct RecordingSettingsPane: View {
             }
 
             Section {
-                Picker("Microphone", selection: $settings.microphoneID) {
+                Picker("Input device", selection: $settings.microphoneID) {
                     Text("System default").tag("")
                     ForEach(microphones) { microphone in
                         Text(microphone.name).tag(microphone.id)
