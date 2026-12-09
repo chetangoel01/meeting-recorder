@@ -152,6 +152,10 @@ final class NotchPanelController {
         if panel.frame != frame {
             panel.setFrame(frame, display: true)
         }
+        // Lay the hosting view out at the canvas size now, not lazily on
+        // the first frame after the panel is shown.
+        hostingView.frame = panel.contentLayoutRect
+        hostingView.layoutSubtreeIfNeeded()
     }
 
     // The view lays its wings out around the same measured gap; it is

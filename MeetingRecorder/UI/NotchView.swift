@@ -57,9 +57,13 @@ struct NotchView: View {
         .background(shape.fill(surface))
         .clipShape(shape)
         .contentShape(shape)
+        // Only the shape's own size springs. The placement below stays
+        // outside the animation, so a change in the canvas's size (the first
+        // layout after the panel comes on screen) can never slide the shape
+        // in from the side.
+        .animation(morphAnimation(to: target), value: target)
         .offset(y: dragOffset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(morphAnimation(to: target), value: target)
         .onChange(of: target) { _, newValue in
             settledArea = newValue.width * newValue.height
         }
