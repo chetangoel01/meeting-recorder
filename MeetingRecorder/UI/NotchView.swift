@@ -116,7 +116,7 @@ struct NotchView: View {
         // Only a hint of overshoot: nothing the user flicked carries
         // momentum into these changes.
         return isGrowing(to: target)
-            ? .spring(duration: 0.38, bounce: 0.1)
+            ? .spring(duration: 0.35, bounce: 0)
             : .spring(duration: 0.28, bounce: 0)
     }
 
@@ -132,9 +132,9 @@ struct NotchView: View {
                 active: ContentEffect(opacity: 0, scale: 0.96, blur: 2),
                 identity: ContentEffect(opacity: 1, scale: 1, blur: 0)
             )
-            // Content never runs ahead of its container: when the shape
-            // grows, it waits until the shape is most of the way there.
-            .animation(.spring(duration: 0.25, bounce: 0).delay(growing ? 0.2 : 0)),
+            // Content never runs ahead of its container, but an empty black
+            // shape reads as lag: a short head start for the shape is enough.
+            .animation(.spring(duration: 0.25, bounce: 0).delay(growing ? 0.08 : 0)),
             removal: .modifier(
                 active: ContentEffect(opacity: 0, scale: 0.98, blur: 2),
                 identity: ContentEffect(opacity: 1, scale: 1, blur: 0)
@@ -180,7 +180,9 @@ struct NotchView: View {
     private var control: CGFloat { geometry.inlineBar ? 20 : 26 }
 
     // Content keeps clear of a capsule's rounded ends.
-    private var wingInset: CGFloat { geometry.floats ? 14 : 10 }
+    // On a floating capsule, controls nest concentric with its curve: the
+    // side inset matches the ~7 pt vertical inset of a 26 pt control.
+    private var wingInset: CGFloat { geometry.floats ? 8 : 10 }
 
     private var cornerRadius: CGFloat {
         if displayedPhase.isIdle { return 10 }
@@ -200,10 +202,11 @@ struct NotchView: View {
                 // the right. The Record button asks the question itself.
                 HStack(spacing: 7) {
                     sourceIcon(candidate)
-                    Text(candidate.appName)
+                    Text(Self.serviceName(candidate.appName))
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(primaryText)
                         .lineLimit(1)
+                        .fixedSize()
                 }
                 .help("Record this meeting?")
                 .accessibilityElement(children: .combine)
@@ -398,6 +401,13 @@ struct NotchView: View {
 
     private var runningJobDetail: String? {
         model.processingQueue.running?.title
+    }
+
+    // "Google Meet in Arc" → "Google Meet": the app icon beside it already
+    // names the browser.
+    nonisolated static func serviceName(_ appName: String) -> String {
+        guard let range = appName.range(of: " in ", options: .backwards) else { return appName }
+        return String(appName[..<range.lowerBound])
     }
 
     // Raw errors are long and technical; the notch has room for a few words.

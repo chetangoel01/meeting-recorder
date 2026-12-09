@@ -377,7 +377,7 @@ struct NotchLayout {
         case .idle: return 0
         // Dynamic Island proportions: each wing is only as wide as its
         // content (control 26 pt, spacing 5–7 pt, 14 pt inset).
-        case .prompt: return 124
+        case .prompt: return 132
         case .recording: return 72
         case .preparing, .saving, .transcribing, .analyzing: return 100
         case .completed: return 116

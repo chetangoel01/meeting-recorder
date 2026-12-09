@@ -72,6 +72,11 @@ final class NotchLayoutTests: XCTestCase {
         XCTAssertEqual(size.width, NotchGeometry.seamGap + 2 * NotchLayout.wingWidth(for: .analyzing, collapsed: false))
     }
 
+    func testPromptNamesTheServiceNotTheBrowser() {
+        XCTAssertEqual(NotchView.serviceName("Google Meet in Arc"), "Google Meet")
+        XCTAssertEqual(NotchView.serviceName("Zoom"), "Zoom")
+    }
+
     // The expanded recording stays about as compact as an expanded Dynamic
     // Island, even with the capture indicator's gap in the middle.
     func testExpandedRecordingStaysCompactOnTheCameraPill() {
