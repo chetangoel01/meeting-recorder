@@ -200,8 +200,10 @@ struct TranscriptHistoryView: View {
                     .contextMenu { contextMenu(for: record) }
             }
         }
+        // Width first, before searchable and the overlay wrap the list:
+        // later in the chain the split view ignored it.
+        .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 360)
         .listStyle(.inset)
-        .navigationSplitViewColumnWidth(min: 240, ideal: 280)
         .searchable(text: $searchText, placement: .sidebar, prompt: "Search meetings")
         .searchFocused($searchFocused)
         .onChange(of: model.searchFocusToken) { searchFocused = true }
