@@ -506,16 +506,23 @@ struct NotchView: View {
     private func processingLayout(title: String, detail: String, progress: Double?) -> some View {
         wingLayout {
             HStack(spacing: 7) {
+                // NSProgressIndicator ignores tint and is near-invisible on
+                // black, so progress uses the system Gauge (which honours
+                // tint) and the SF Symbol activity indicator.
                 Group {
                     if let progress {
-                        ProgressView(value: progress)
+                        Gauge(value: progress) { EmptyView() }
+                            .gaugeStyle(.accessoryCircularCapacity)
+                            .tint(actionColor)
+                            .scaleEffect(0.3)
+                            .frame(width: 16, height: 16)
                     } else {
-                        ProgressView()
+                        Image(systemName: "progress.indicator")
+                            .foregroundStyle(primaryText)
+                            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
                     }
                 }
-                .progressViewStyle(.circular)
-                .controlSize(.small)
-                .tint(actionColor)
+                .accessibilityHidden(true)
                 Text(title)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(primaryText)
@@ -548,8 +555,7 @@ struct NotchView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(label, systemImage: systemImage, action: action)
-            .modifier(SystemButtonStyle(prominent: true))
-            .tint(actionColor)
+            .modifier(SystemButtonStyle(prominent: true, tint: actionColor))
             .buttonBorderShape(.capsule)
             .controlSize(.small)
             .help(label)
@@ -598,28 +604,35 @@ struct NotchView: View {
     private var stopButton: some View {
         Button("Stop Recording", systemImage: "stop.fill", action: model.stopRecording)
             .labelStyle(.iconOnly)
-            .modifier(SystemButtonStyle(prominent: true))
+            .modifier(SystemButtonStyle(prominent: true, tint: recordingColor))
             .buttonBorderShape(.circle)
-            .tint(recordingColor)
             .controlSize(.small)
             .help("Stop recording")
     }
 }
 
 // Liquid Glass buttons where the SDK and OS have them, the standard bordered
-// styles before that.
+// styles before that. In a panel that is never key, the prominent styles
+// drop their accent colour, so the one primary action per state (Record,
+// Stop, Retry) carries its colour as tinted glass instead.
 private struct SystemButtonStyle: ViewModifier {
     let prominent: Bool
+    var tint: Color? = nil
 
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            if prominent {
+            if prominent, let tint {
+                content
+                    .buttonStyle(.glassProminent)
+                    .tint(tint)
+                    .glassEffect(.regular.tint(tint).interactive())
+            } else if prominent {
                 content.buttonStyle(.glassProminent)
             } else {
                 content.buttonStyle(.glass)
             }
         } else if prominent {
-            content.buttonStyle(.borderedProminent)
+            content.buttonStyle(.borderedProminent).tint(tint)
         } else {
             content.buttonStyle(.bordered)
         }
