@@ -15,9 +15,17 @@ struct CatalogModel: Identifiable, Equatable, Codable, Sendable {
     // "DeepSeek" from "DeepSeek: DeepSeek V4 Pro", for the provider menus;
     // the id's slug ("meta-llama") when the name has no prefix.
     var providerName: String {
-        guard let colon = name.firstIndex(of: ":") else { return provider }
-        let prefix = name[..<colon].trimmingCharacters(in: .whitespaces)
-        return prefix.isEmpty ? provider : prefix
+        var label = provider
+        if let colon = name.firstIndex(of: ":") {
+            let prefix = name[..<colon].trimmingCharacters(in: .whitespaces)
+            if !prefix.isEmpty { label = prefix }
+        }
+        // A few listings only give a lowercase slug ("qwen"); a menu title
+        // starts with a capital.
+        if label == label.lowercased(), let first = label.first {
+            label = first.uppercased() + label.dropFirst()
+        }
+        return label
     }
 
     // OpenRouter names read "Provider: Model"; the picker already groups by

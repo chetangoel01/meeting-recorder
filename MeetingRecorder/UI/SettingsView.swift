@@ -486,13 +486,22 @@ private struct ModelMenuButton: NSViewRepresentable {
         let signature = [title, selection] + models.map(\.id)
         guard signature != coordinator.builtFor else { return }
         coordinator.builtFor = signature
+        // A short list is a pop-up that opens on the checked model; a long
+        // one is a pull-down of provider submenus.
+        button.pullsDown = models.count > Self.flatLimit
         button.menu = menu(coordinator)
+        if !button.pullsDown,
+           let index = button.menu?.items.firstIndex(where: { $0.representedObject as? String == selection }) {
+            button.selectItem(at: index)
+        }
     }
 
     private func menu(_ coordinator: Coordinator) -> NSMenu {
         let menu = NSMenu()
-        // A pull-down button shows its first item as its title.
-        menu.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+        if models.count > Self.flatLimit {
+            // A pull-down button shows its first item as its title.
+            menu.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+        }
 
         let groups = Dictionary(grouping: models, by: \.provider)
             .map { (slug: $0.key, name: $0.value.first?.providerName ?? $0.key, models: $0.value) }
@@ -502,6 +511,7 @@ private struct ModelMenuButton: NSViewRepresentable {
             let current = NSMenuItem(title: selection.isEmpty ? title : selection, action: nil, keyEquivalent: "")
             current.state = .on
             current.subtitle = "Not in OpenRouter's list"
+            current.representedObject = selection
             menu.addItem(current)
             menu.addItem(.separator())
         }
