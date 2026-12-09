@@ -80,6 +80,8 @@ final class AppModel: ObservableObject {
     // Meetings waiting for or going through transcription and analysis.
     // Persisted, so a relaunch resumes them and failures keep their Retry.
     @Published private(set) var processingQueue = ProcessingQueue()
+    // OpenRouter's model list and prices, for the Settings pickers.
+    let modelCatalog = ModelCatalog()
 
     var processingJobs: [ProcessingJob] { processingQueue.jobs }
 
