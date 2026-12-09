@@ -108,7 +108,17 @@ final class NotchPanelController {
         ) {
             hideWork?.cancel()
             hideWork = nil
-            if !panel.isVisible { panel.orderFrontRegardless() }
+            if !panel.isVisible {
+                // Show the shape at rest on the housing first, then let it
+                // grow, so it emerges from the camera.
+                var rest = Transaction()
+                rest.disablesAnimations = true
+                withTransaction(rest) { hover.holdsAtRest = true }
+                panel.orderFrontRegardless()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 30) { [weak self] in
+                    MainActor.assumeIsolated { self?.hover.holdsAtRest = false }
+                }
+            }
         } else if panel.isVisible, hideWork == nil {
             // Let the shape shrink back into the housing, then leave —
             // unless a queued meeting claims the notch in the meantime.
@@ -208,6 +218,9 @@ final class NotchPanelController {
 @MainActor
 final class NotchHoverState: ObservableObject {
     @Published var isHovering = false
+    // Set while the panel is coming back on screen: the view shows the rest
+    // state for a frame, then grows from it.
+    @Published var holdsAtRest = false
 }
 
 // The shape of the top of the screen the overlay sits on, measured rather

@@ -23,7 +23,8 @@ struct NotchView: View {
     private let secondaryText = Color.white.opacity(0.65)
     private let recordingColor = Color(nsColor: .systemRed)
     private let warningColor = Color(nsColor: .systemYellow)
-    private let actionColor = Color(nsColor: .systemBlue)
+    // Follows the accent colour chosen in System Settings, like Apple's apps.
+    private let actionColor = Color.accentColor
     private let successColor = Color(nsColor: .systemGreen)
 
     // A recording tucks down to the dot and timer once it has settled, and
@@ -40,7 +41,7 @@ struct NotchView: View {
 
         ZStack {
             Group {
-                if model.notchCollapsed, !model.phase.isIdle {
+                if model.notchCollapsed, !displayedPhase.isIdle {
                     collapsedContent
                 } else {
                     content
@@ -79,8 +80,15 @@ struct NotchView: View {
         .accessibilityHint(model.phase.isIdle ? "" : "Drag upward to tuck into the notch")
     }
 
+    // While the panel comes back on screen the shape is held at rest on the
+    // housing for a frame, so it grows out of the camera instead of being
+    // laid out at full size from wherever the canvas first was.
+    private var displayedPhase: RecorderPhase {
+        hover.holdsAtRest ? .idle : model.phase
+    }
+
     private var targetSize: CGSize {
-        NotchLayout.size(for: model.phase, collapsed: model.notchCollapsed, geometry: geometry)
+        NotchLayout.size(for: displayedPhase, collapsed: model.notchCollapsed, geometry: geometry)
     }
 
     // Growing gets a spring with a little overshoot, like Dynamic Island;
@@ -129,8 +137,8 @@ struct NotchView: View {
     // Values that tick inside one layout (the timer, progress) are not part
     // of it, so they update in place.
     private var contentKey: String {
-        let collapsed = model.notchCollapsed && !model.phase.isIdle
-        switch model.phase {
+        let collapsed = model.notchCollapsed && !displayedPhase.isIdle
+        switch displayedPhase {
         case .idle: return "idle"
         case let .prompt(candidate): return "prompt-\(candidate.id)"
         case .preparing: return "preparing"
@@ -147,7 +155,7 @@ struct NotchView: View {
         if wrapsCameraPill {
             // Idle shrinks exactly onto the pill; the tucked recording is a
             // slightly larger capsule around it.
-            let inset = model.phase.isIdle ? NotchGeometry.pillTopInset : Self.pillInset
+            let inset = displayedPhase.isIdle ? NotchGeometry.pillTopInset : Self.pillInset
             let height = target.height - inset
             return NotchShape(topInset: inset, topRadius: height / 2, bottomRadius: height / 2)
         }
@@ -158,20 +166,20 @@ struct NotchView: View {
     // a second, wider capsule instead of hanging from the top edge.
     private var wrapsCameraPill: Bool {
         geometry.isCameraPill
-            && (model.phase.isIdle || (model.notchCollapsed && model.phase.isRecording))
+            && (displayedPhase.isIdle || (model.notchCollapsed && displayedPhase.isRecording))
     }
 
     private static let pillInset: CGFloat = 4
 
     private var cornerRadius: CGFloat {
-        if model.phase.isIdle { return 10 }
+        if displayedPhase.isIdle { return 10 }
         // Concentric with the 26 pt controls inset 7 pt from the edge.
         return model.notchCollapsed ? 12 : 20
     }
 
     @ViewBuilder
     private var content: some View {
-        switch model.phase {
+        switch displayedPhase {
         case .idle:
             EmptyView()
 
@@ -457,7 +465,7 @@ struct NotchView: View {
                 .padding(.leading, 10)
 
             Color.clear
-                .frame(width: geometry.centerGap(for: model.phase))
+                .frame(width: geometry.centerGap(for: displayedPhase))
                 .accessibilityHidden(true)
 
             right()
@@ -499,13 +507,12 @@ struct NotchView: View {
 
     private func elapsedText(since start: Date, at date: Date, size: CGFloat) -> some View {
         let seconds = max(0, Int(date.timeIntervalSince(start)))
-        // System font with tabular digits, the way the Clock and Dynamic
-        // Island timers are set, rolling each second instead of jumping.
+        // System font with tabular digits that change in place, the way the
+        // Clock and Dynamic Island timers do: a roll every second is noise.
         return Text(Self.elapsedString(TimeInterval(seconds)))
             .font(.system(size: size, weight: .semibold).monospacedDigit())
             .foregroundStyle(primaryText)
-            .contentTransition(.numericText(value: Double(seconds)))
-            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: seconds)
+            .contentTransition(.identity)
     }
 
     private func primaryButton(
