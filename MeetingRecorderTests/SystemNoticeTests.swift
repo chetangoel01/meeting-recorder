@@ -86,9 +86,19 @@ final class SystemNoticeTests: XCTestCase {
     }
 
     @MainActor
-    func testOverlayIsOptIn() {
-        let defaults = UserDefaults(suiteName: "SystemNoticeTests-\(UUID().uuidString)")!
-        XCTAssertFalse(AppSettings(defaults: defaults).showsNotchOverlay)
+    func testOverlayDefaultsOnOnlyWithACameraHousing() {
+        let suite = { UserDefaults(suiteName: "SystemNoticeTests-\(UUID().uuidString)")! }
+        XCTAssertTrue(AppSettings(defaults: suite(), hasCameraHousing: true).showsNotchOverlay)
+        XCTAssertFalse(AppSettings(defaults: suite(), hasCameraHousing: false).showsNotchOverlay)
+    }
+
+    func testOverlayTakesLiveMomentsAndNotificationsKeepResults() throws {
+        let prompt = try XCTUnwrap(SystemNotice.forPhase(.prompt(browserCall)))
+        let saved = try XCTUnwrap(SystemNotice.forPhase(.completed(record())))
+        XCTAssertFalse(prompt.isPosted(withOverlay: true))
+        XCTAssertTrue(prompt.isPosted(withOverlay: false))
+        XCTAssertTrue(saved.isPosted(withOverlay: true))
+        XCTAssertFalse(SystemNotice.forRecordingWarning("x").isPosted(withOverlay: true))
     }
 }
 

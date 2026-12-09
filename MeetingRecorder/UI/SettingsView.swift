@@ -69,13 +69,13 @@ private struct GeneralSettingsPane: View {
                 LabeledContent("Notifications") {
                     Button("Open Notification Settings…", action: openNotificationSettings)
                 }
-                Text("Meetings to record, saved notes, and problems arrive as notifications with action buttons. While recording, the menu bar item shows a red dot and the elapsed time.")
+                Text("Saved notes and problems arrive as notifications with action buttons. While recording, the menu bar item shows a red dot and the elapsed time.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle("Show live controls at the top of the screen", isOn: $settings.showsNotchOverlay)
                 Toggle("Rest at the camera notch when idle", isOn: $settings.showsIdleNotchBar)
                     .disabled(!settings.showsNotchOverlay)
-                Text("An optional overlay around the camera, sized to each Mac. While it is on, it shows prompts and results instead of notifications.")
+                Text("A live overlay around the camera, sized to each Mac, for the meeting prompt and recording controls. On by default on Macs with a camera notch. Turned off, the prompt arrives as a notification instead.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

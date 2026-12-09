@@ -54,6 +54,17 @@ struct SystemNotice: Equatable {
         }
     }
 
+    // With the overlay on, live moments (the prompt, a recording warning)
+    // show there, next to the camera, and a notification would only repeat
+    // them. Results still arrive as notifications either way: they stay in
+    // Notification Center with their actions after the overlay has gone.
+    func isPosted(withOverlay overlay: Bool) -> Bool {
+        switch kind {
+        case .prompt, .warning: !overlay
+        case .saved, .failed, .failedRetryable: true
+        }
+    }
+
     static func forRecordingWarning(_ warning: String) -> SystemNotice {
         SystemNotice(kind: .warning, title: "Recording needs attention", body: warning, recordID: nil, playsSound: true)
     }
@@ -62,8 +73,8 @@ struct SystemNotice: Equatable {
 // Speaks for the app through macOS itself: one-off events (a meeting to
 // record, notes saved, a failure) arrive as standard notifications with
 // action buttons, while ongoing state lives in the menu bar item. This is the
-// default surface; the notch overlay is an opt-in extra and, when it is on,
-// already shows prompts and results, so this stays quiet about them.
+// complement to the camera overlay: where the overlay is on, it takes the live
+// moments and this posts only results.
 @MainActor
 final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
     private enum Action {
@@ -140,12 +151,14 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
         if case .prompt = phase {} else {
             withdraw("prompt")
         }
-        guard !model.settings.showsNotchOverlay, let notice = SystemNotice.forPhase(phase) else { return }
+        guard let notice = SystemNotice.forPhase(phase),
+              notice.isPosted(withOverlay: model.settings.showsNotchOverlay)
+        else { return }
         post(notice)
     }
 
     private func recordingWarningDidChange(to warning: String?) {
-        guard let warning, !model.settings.showsNotchOverlay else {
+        guard let warning, SystemNotice.forRecordingWarning(warning).isPosted(withOverlay: model.settings.showsNotchOverlay) else {
             withdraw("warning")
             return
         }

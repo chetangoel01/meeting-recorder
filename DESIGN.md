@@ -41,13 +41,15 @@ Use the macOS system font. The notch uses 11 to 13 point labels with semibold em
 
 ## Components
 
-### System surfaces (default)
+### Surfaces: which moment goes where
 
-Meeting Recorder speaks through macOS itself. One-off events arrive as standard notifications with action buttons: "Record this meeting?" (Record, Not Now), "Meeting notes saved" (Open, which selects the meeting in the library), and failures (Try Again when the audio was kept, Open). A newer result replaces the last one, and an answered prompt is withdrawn from Notification Center. Ongoing state lives in the menu bar item: a template symbol at rest, a question badge while a meeting waits for an answer, and a red dot with a running timer while recording. The menu repeats the open question and holds the recording controls (Microphone, System Audio, Stop).
+Each moment uses the surface macOS expects for it:
 
-Live Activities and the Dynamic Island would be the closer fit on macOS 27, but the 27.2 SDK marks ActivityKit and WidgetKit's Dynamic Island API unavailable on macOS. Revisit when a later SDK opens them.
+- **Live moments (meeting prompt, recording controls, recording warnings): the camera overlay.** On Macs with a camera housing it plays the role of the Dynamic Island, which the 27.2 SDK doesn't open to Mac apps (ActivityKit and WidgetKit's Dynamic Island API are macOS-unavailable). On by default where there is a housing; off by default without one, because the middle of the menu bar belongs to app menus. With the overlay off, the prompt and warnings arrive as notifications instead.
+- **Ongoing state: the menu bar item.** A template symbol at rest, a question badge while a meeting waits for an answer, and a red dot with a running timer while recording. Its menu repeats the open question and holds Microphone, System Audio and Stop Recording.
+- **Results (notes saved, failures): notifications,** always. They stay in Notification Center with their actions (Open selects the meeting in the library; Try Again when audio was kept) after the overlay has gone. A newer result replaces the last one, and an answered prompt is withdrawn.
 
-The notch overlay below is opt-in (Settings > General, "Show live controls at the top of the screen"). While it is on, it shows prompts and results and the notifications for them stay quiet.
+Revisit Live Activities when a later SDK opens them on macOS.
 
 ### Per-Mac geometry
 
