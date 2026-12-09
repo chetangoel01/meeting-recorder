@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F3806BFFDBF1842CCA94FC28 /* ModelCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BBF5394521348848D452CF6 /* ModelCatalogTests.swift */; };
+		E49FB1268857CA43B9F18424 /* ModelCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 577DC257B977C4D2702EB527 /* ModelCatalog.swift */; };
 		282E2C5D13EA04C7E6AA3FFB /* SystemNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BEEA9B66DDC004475418780 /* SystemNotifier.swift */; };
 		CC200C4591C0E48112A96821 /* SystemNoticeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12428AFD61690DA2F0BF42B9 /* SystemNoticeTests.swift */; };
 		01837B2FF88ED9A8001ACF2E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9A74873C97E9B48A2FB0E85C /* Assets.xcassets */; };
@@ -63,6 +65,8 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		4BBF5394521348848D452CF6 /* ModelCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelCatalogTests.swift; sourceTree = "<group>"; };
+		577DC257B977C4D2702EB527 /* ModelCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelCatalog.swift; sourceTree = "<group>"; };
 		6BEEA9B66DDC004475418780 /* SystemNotifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemNotifier.swift; sourceTree = "<group>"; };
 		12428AFD61690DA2F0BF42B9 /* SystemNoticeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemNoticeTests.swift; sourceTree = "<group>"; };
 		097136783245A44333392684 /* IdleNotchBarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdleNotchBarTests.swift; sourceTree = "<group>"; };
@@ -137,6 +141,7 @@
 				39ED661AA1C635EC5F17CF64 /* MicrophoneHealthPolicyTests.swift */,
 				77497611B7004DB08F0FEA62 /* NotchLayoutTests.swift */,
 				12428AFD61690DA2F0BF42B9 /* SystemNoticeTests.swift */,
+				4BBF5394521348848D452CF6 /* ModelCatalogTests.swift */,
 				AD136994E2B31C8DEF47E408 /* ObsidianVaultLinkTests.swift */,
 				4ECC265D9BAEEC0AE3A6DE1C /* RecordingDurationValidatorTests.swift */,
 				BA7EAB816CBD08D5BD1AB4B9 /* RecordingRecoveryTests.swift */,
@@ -216,6 +221,7 @@
 			isa = PBXGroup;
 			children = (
 				4EAD963E3F91BB8E6E8F86C1 /* AnalysisClient.swift */,
+				577DC257B977C4D2702EB527 /* ModelCatalog.swift */,
 				F3493FF682761B9751B8C7BC /* CalendarMeetingMonitor.swift */,
 				48019B666D4766163C82543A /* KeychainStore.swift */,
 				D65B479CCD65A43A89956B13 /* MeetingActivityMonitor.swift */,
@@ -339,6 +345,7 @@
 				2C073508EB36E09B254389B1 /* NotchPanelController.swift in Sources */,
 				E43BB5E434D1A400555575E2 /* NotchView.swift in Sources */,
 				282E2C5D13EA04C7E6AA3FFB /* SystemNotifier.swift in Sources */,
+				E49FB1268857CA43B9F18424 /* ModelCatalog.swift in Sources */,
 				38C94F3EB21EFAC9F8A45710 /* ObsidianVaultLink.swift in Sources */,
 				67578E1980212B1B1EAE53CD /* ScreenAudioRecorder.swift in Sources */,
 				E910B45B95ADAD36440AEAD7 /* SettingsView.swift in Sources */,
@@ -355,6 +362,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C5A5833E82AD27E5E43499DC /* AACEncodingSettingsTests.swift in Sources */,
+				F3806BFFDBF1842CCA94FC28 /* ModelCatalogTests.swift in Sources */,
 				EC72AC92392A0AB60F329CCE /* AnalysisOutcomeTests.swift in Sources */,
 				C8774B842EA23CA86C3061CA /* AppSettingsMicrophoneTests.swift in Sources */,
 				7894A5825597A673FE048D80 /* AudioFormatCompatibilityTests.swift in Sources */,

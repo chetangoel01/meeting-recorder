@@ -36,6 +36,7 @@ struct SettingsView: View {
         }
         .onAppear {
             model.refreshPermissionState()
+            model.modelCatalog.refreshIfStale()
             // Open where something needs doing: missing access, then a
             // missing API key.
             if model.needsRecordingAccess {
@@ -160,6 +161,13 @@ private struct RecordingSettingsPane: View {
 private struct TranscriptionSettingsPane: View {
     @ObservedObject var model: AppModel
     @ObservedObject var settings: AppSettings
+    @ObservedObject private var catalog: ModelCatalog
+
+    init(model: AppModel, settings: AppSettings) {
+        self.model = model
+        self.settings = settings
+        catalog = model.modelCatalog
+    }
     @State private var apiKey = ""
     @State private var keyMessage: String?
 
@@ -194,10 +202,11 @@ private struct TranscriptionSettingsPane: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                TextField(
-                    "Model",
-                    text: $settings.transcriptionModel,
-                    prompt: Text("openai/whisper-large-v3")
+                ModelPicker(
+                    selection: $settings.transcriptionModel,
+                    models: catalog.transcriptionModels,
+                    placeholder: "openai/whisper-large-v3",
+                    pricing: ModelPricing.transcription
                 )
                 Picker("Language", selection: $settings.transcriptionLanguage) {
                     ForEach(AppSettings.transcriptionLanguages, id: \.code) { language in
@@ -209,6 +218,8 @@ private struct TranscriptionSettingsPane: View {
                     .foregroundStyle(.secondary)
             }
 
+            CostSection(model: model, settings: settings, catalog: catalog)
+
         }
         .formStyle(.grouped)
     }
@@ -217,6 +228,13 @@ private struct TranscriptionSettingsPane: View {
 private struct NotesSettingsPane: View {
     @ObservedObject var model: AppModel
     @ObservedObject var settings: AppSettings
+    @ObservedObject private var catalog: ModelCatalog
+
+    init(model: AppModel, settings: AppSettings) {
+        self.model = model
+        self.settings = settings
+        catalog = model.modelCatalog
+    }
     @State private var vaultLinkMessage: String?
 
     var body: some View {
@@ -224,10 +242,11 @@ private struct NotesSettingsPane: View {
             Section {
                 Toggle("Write meeting notes with an LLM", isOn: $settings.analysisEnabled)
                 if settings.analysisEnabled {
-                    TextField(
-                        "Model",
-                        text: $settings.analysisModel,
-                        prompt: Text("deepseek/deepseek-v4-pro")
+                    ModelPicker(
+                        selection: $settings.analysisModel,
+                        models: catalog.textModels,
+                        placeholder: "deepseek/deepseek-v4-pro",
+                        pricing: ModelPricing.text
                     )
                 }
                 Text("Writes notes, names the meeting, and files it into a folder.")
@@ -357,5 +376,123 @@ private extension View {
             .onAppear {
                 DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) }
             }
+    }
+}
+
+// A native pop-up of OpenRouter's models, grouped by provider, each with its
+// price. A model that isn't in the list (typed before, or not listed yet)
+// stays selectable, and "Other…" takes any model ID.
+private struct ModelPicker: View {
+    @Binding var selection: String
+    let models: [CatalogModel]
+    let placeholder: String
+    let pricing: (CatalogModel) -> ModelPricing
+    @State private var editingCustom = false
+    @State private var customID = ""
+
+    private static let otherTag = "\u{0}other"
+
+    private var providers: [(String, [CatalogModel])] {
+        Dictionary(grouping: models, by: \.provider)
+            .sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
+            .map { ($0.key, $0.value) }
+    }
+
+    var body: some View {
+        Picker("Model", selection: Binding(
+            get: { selection },
+            set: { newValue in
+                if newValue == Self.otherTag {
+                    customID = selection
+                    editingCustom = true
+                } else {
+                    selection = newValue
+                }
+            }
+        )) {
+            if !models.contains(where: { $0.id == selection }) {
+                Text(selection.isEmpty ? placeholder : selection).tag(selection)
+                Divider()
+            }
+            ForEach(providers, id: \.0) { provider, models in
+                Section(provider) {
+                    ForEach(models) { model in
+                        Text("\(model.shortName)  ·  \(Self.shortPrice(pricing(model)))").tag(model.id)
+                    }
+                }
+            }
+            Divider()
+            Text("Other…").tag(Self.otherTag)
+        }
+        .help(selection)
+        .alert("Model ID", isPresented: $editingCustom) {
+            TextField(placeholder, text: $customID)
+            Button("Use Model") {
+                let trimmed = customID.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { selection = trimmed }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Any OpenRouter model ID, like \(placeholder).")
+        }
+    }
+
+    static func shortPrice(_ pricing: ModelPricing) -> String {
+        switch pricing {
+        case let .perSecond(price):
+            return "\(CostEstimate.dollars(price * 3600))/hr"
+        case let .perToken(prompt, completion):
+            return "\(CostEstimate.dollars(prompt * 1_000_000))/\(CostEstimate.dollars(completion * 1_000_000)) per M"
+        case .free:
+            return "Free"
+        case .unknown:
+            return "—"
+        }
+    }
+}
+
+// What the chosen models cost, from OpenRouter's live prices, and roughly
+// what an hour-long meeting comes to.
+private struct CostSection: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var catalog: ModelCatalog
+
+    var body: some View {
+        let transcription = catalog.transcriptionModel(settings.transcriptionModel).map(ModelPricing.transcription) ?? .unknown
+        let notes = settings.analysisEnabled
+            ? catalog.textModel(settings.analysisModel).map(ModelPricing.text) ?? .unknown
+            : nil
+        let transcriptionCost = CostEstimate.transcriptionPerMeetingHour(transcription)
+        let notesCost = notes.flatMap(CostEstimate.notesPerMeetingHour)
+
+        Section("About costs") {
+            LabeledContent("Transcription", value: CostEstimate.priceLabel(transcription))
+            if let notes {
+                LabeledContent("Notes", value: CostEstimate.priceLabel(notes))
+            }
+            LabeledContent("One-hour meeting") {
+                if let transcriptionCost, notes == nil || notesCost != nil {
+                    Text("≈ \(CostEstimate.dollars(transcriptionCost + (notesCost ?? 0)))")
+                        .monospacedDigit()
+                } else {
+                    Text("Not available")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text(footnote)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var footnote: String {
+        var text = "Estimates from OpenRouter's current prices. Both sides of a call are transcribed, so an hour of meeting is about two hours of audio."
+        if let updated = catalog.lastUpdated {
+            text += " Prices updated \(updated.formatted(.relative(presentation: .named)))."
+        } else if catalog.isLoading {
+            text += " Loading prices…"
+        }
+        return text + " Each meeting's Info shows what it actually cost."
     }
 }
