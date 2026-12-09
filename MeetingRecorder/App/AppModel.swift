@@ -403,6 +403,12 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // Settings opens from the menu bar label, the one view that can always
+    // reach openSettings; the notch asks for it through the same counter.
+    func openSettings() {
+        settingsOpenRequest += 1
+    }
+
     func expandNotch() {
         guard !phase.isIdle else { return }
         notchCollapsed = false

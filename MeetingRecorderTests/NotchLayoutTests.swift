@@ -2,54 +2,67 @@ import XCTest
 @testable import MeetingRecorder
 
 final class NotchLayoutTests: XCTestCase {
-    func testPromptExpandsSidewaysWithoutDroppingFarBelowNotch() {
-        let candidate = MeetingCandidate(
-            id: "browser:arc",
-            appName: "Arc",
-            bundleIdentifier: nil,
-            processIdentifier: nil,
-            trigger: .browser
-        )
-        let size = NotchLayout.size(
-            for: .prompt(candidate),
-            collapsed: false,
-            notchWidth: 204,
-            notchHeight: 32
-        )
+    // M5 Pro MacBook Pro: a 59 pt housing, 40 pt deep, under a 45 pt menu bar.
+    private let narrowNotch = NotchGeometry(housingWidth: 59, housingHeight: 40, height: 45)
+    // Earlier notched MacBook Pro.
+    private let wideNotch = NotchGeometry(housingWidth: 185, housingHeight: 32, height: 37)
+    // Mac mini, iMac or an external display.
+    private let noNotch = NotchGeometry(housingWidth: 0, housingHeight: 0, height: 24)
 
-        XCTAssertEqual(size.width, 560)
-        XCTAssertEqual(size.height, 38)
+    private let candidate = MeetingCandidate(
+        id: "browser:arc",
+        appName: "Arc",
+        bundleIdentifier: nil,
+        processIdentifier: nil,
+        trigger: .browser
+    )
+
+    func testWingsHugTheMeasuredHousingInsteadOfAFixedGap() {
+        let narrow = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: narrowNotch)
+        let wide = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: wideNotch)
+
+        XCTAssertEqual(narrow.width, 59 + 20 + 2 * 190)
+        XCTAssertEqual(wide.width - narrow.width, 185 - 59)
     }
 
-    func testCollapsedRecordingKeepsSafetyControlsBesideNotch() {
-        let candidate = MeetingCandidate(
-            id: "browser:arc",
-            appName: "Arc",
-            bundleIdentifier: nil,
-            processIdentifier: nil,
-            trigger: .browser
-        )
-        let session = RecordingSession(candidate: candidate, startedAt: .now)
-        let size = NotchLayout.size(
-            for: .recording(session),
-            collapsed: true,
-            notchWidth: 204,
-            notchHeight: 32
-        )
+    func testExpandedStatesEndFlushWithTheMenuBar() {
+        let size = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: narrowNotch)
+        XCTAssertEqual(size.height, 45)
+    }
 
-        XCTAssertEqual(size.width, 340)
-        XCTAssertEqual(size.height, 38)
+    func testIdleSurfaceMatchesTheHousingExactly() {
+        let size = NotchLayout.size(for: .idle, collapsed: false, geometry: narrowNotch)
+        XCTAssertEqual(size, CGSize(width: 59, height: 40))
+    }
+
+    func testTuckedRecordingHugsTheHousing() {
+        let session = RecordingSession(candidate: candidate, startedAt: .now)
+        let size = NotchLayout.size(for: .recording(session), collapsed: true, geometry: narrowNotch)
+
+        XCTAssertEqual(size.width, 59 + 20 + 2 * 62)
+        XCTAssertEqual(size.height, 40)
     }
 
     func testCollapsedStateLeavesOnlySmallGrabTargetBelowNotch() {
-        let size = NotchLayout.size(
-            for: .saving,
-            collapsed: true,
-            notchWidth: 204,
-            notchHeight: 32
-        )
+        let size = NotchLayout.size(for: .saving, collapsed: true, geometry: wideNotch)
+        XCTAssertEqual(size.width, 185 + 20 + 44)
+        XCTAssertEqual(size.height, 43)
+    }
 
-        XCTAssertEqual(size.width, 248)
+    func testWithoutHousingTheWingsMeetInTheMiddle() {
+        let size = NotchLayout.size(for: .transcribing(progress: 0.4), collapsed: false, geometry: noNotch)
+        XCTAssertEqual(size.width, NotchGeometry.seamGap + 2 * 112)
         XCTAssertEqual(size.height, 38)
+    }
+
+    func testIdleBarNeverShowsWithoutAHousing() {
+        XCTAssertFalse(NotchLayout.isOnScreen(phase: .idle, showsIdleBar: true, hasHousing: false))
+        XCTAssertTrue(NotchLayout.isOnScreen(phase: .analyzing, showsIdleBar: true, hasHousing: false))
+    }
+
+    func testOnlyTheSmallOLEDCameraPillIsTreatedAsAPill() {
+        XCTAssertTrue(narrowNotch.isCameraPill)
+        XCTAssertFalse(wideNotch.isCameraPill)
+        XCTAssertFalse(noNotch.isCameraPill)
     }
 }

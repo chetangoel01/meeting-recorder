@@ -6,10 +6,10 @@ The primary surface is a compact, opaque notch extension used during video calls
 
 ## Color
 
-- Notch surface: `oklch(0.13 0.008 265)`
-- Elevated surface: `oklch(0.19 0.010 265)`
+- Notch surface: pure black (`oklch(0 0 0)`), so the panel merges with the camera housing, and on OLED MacBook Pros switches its pixels off
+- Elevated surface: `oklch(0.22 0.010 265)`
 - Primary text: `oklch(0.94 0.006 265)`
-- Secondary text: `oklch(0.70 0.010 265)`
+- Secondary text: `oklch(0.80 0.010 265)`, never below 10 pt
 - Recording: `oklch(0.64 0.20 25)`
 - Action: `oklch(0.72 0.13 235)`
 - Success: `oklch(0.72 0.14 150)`
@@ -40,6 +40,16 @@ Use the macOS system font. The notch uses 11 to 13 point labels with semibold em
 - No looping decorative animation. The recording waveform reflects real microphone level when available; otherwise show a static recording mark.
 
 ## Components
+
+### Per-Mac geometry
+
+Nothing about the housing is hard-coded. The overlay measures the screen it sits on (`NotchGeometry`): the housing's width and depth from the auxiliary top areas, and the menu bar's height. Every state is that centre gap plus a wing either side, so content hugs a 59 pt OLED camera pill and a 185 pt notch alike. Expanded states end flush with the menu bar. A screen with no housing (Mac mini, iMac, external display) gets wings that meet in the middle, and no idle surface.
+
+On the OLED camera-pill MacBook Pros the tucked recording is a capsule that floats around the pill rather than hanging from the top edge.
+
+### Recording
+
+Expanded: a breathing red dot and the elapsed time with the meeting source on the left wing; microphone, call audio and stop on the right. Five seconds after it opens, the strip tucks to the dot and timer either side of the housing, and opens again while the pointer rests on it or on click. A capture warning keeps it open.
 
 ### Idle notch
 
