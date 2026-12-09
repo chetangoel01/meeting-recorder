@@ -474,6 +474,9 @@ private struct ModelMenuButton: NSViewRepresentable {
     func makeNSView(context: Context) -> NSPopUpButton {
         let button = NSPopUpButton(frame: .zero, pullsDown: true)
         button.setContentHuggingPriority(.required, for: .horizontal)
+        // A pop-up is as wide as its longest item; keep the name beside the
+        // chevron, like the other pop-ups in the form.
+        button.alignment = .right
         return button
     }
 
