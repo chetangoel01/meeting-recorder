@@ -114,3 +114,26 @@ final class MenuBarTimerTests: XCTestCase {
         XCTAssertEqual(MenuBarIcon.elapsedText(-3), "0:00")
     }
 }
+
+final class TranscriptParsingTests: XCTestCase {
+    func testHeaderOnItsOwnLine() {
+        let blocks = TranscriptView.parse("**Me** [0:05]\nHello there")
+        XCTAssertEqual(blocks, [.init(speaker: "Me", timestamp: "0:05", text: "Hello there")])
+    }
+
+    // "**Name:** text" used to render only the name.
+    func testUtteranceOnTheHeaderLineIsKept() {
+        XCTAssertEqual(
+            TranscriptView.parse("**Alex:** Let's start.\nAgenda first."),
+            [.init(speaker: "Alex", timestamp: nil, text: "Let's start.\nAgenda first.")]
+        )
+        XCTAssertEqual(
+            TranscriptView.parse("**Sam** [1:10] Sounds good"),
+            [.init(speaker: "Sam", timestamp: "1:10", text: "Sounds good")]
+        )
+    }
+
+    func testPlainParagraphsStayPlain() {
+        XCTAssertEqual(TranscriptView.parse("Just text"), [.init(speaker: nil, timestamp: nil, text: "Just text")])
+    }
+}

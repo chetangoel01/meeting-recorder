@@ -4,6 +4,11 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var settings: AppSettings
+    @State private var tab = Tab.general
+
+    private enum Tab: Hashable {
+        case general, recording, transcription, notes
+    }
 
     init(model: AppModel) {
         self.model = model
@@ -11,16 +16,34 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        TabView {
+        TabView(selection: $tab) {
             GeneralSettingsPane(model: model, settings: settings)
+                .settingsPane()
                 .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(Tab.general)
+            RecordingSettingsPane(model: model, settings: settings)
+                .settingsPane()
+                .tabItem { Label("Recording", systemImage: "record.circle") }
+                .tag(Tab.recording)
             TranscriptionSettingsPane(model: model, settings: settings)
+                .settingsPane()
                 .tabItem { Label("Transcription", systemImage: "waveform") }
+                .tag(Tab.transcription)
             NotesSettingsPane(model: model, settings: settings)
+                .settingsPane()
                 .tabItem { Label("Notes", systemImage: "text.document") }
+                .tag(Tab.notes)
         }
-        .frame(width: 560)
-        .onAppear(perform: model.refreshPermissionState)
+        .onAppear {
+            model.refreshPermissionState()
+            // Open where something needs doing: missing access, then a
+            // missing API key.
+            if model.needsRecordingAccess {
+                tab = .recording
+            } else if !model.hasAPIKey {
+                tab = .transcription
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshPermissionState()
         }
@@ -30,7 +53,6 @@ struct SettingsView: View {
 private struct GeneralSettingsPane: View {
     @ObservedObject var model: AppModel
     @ObservedObject var settings: AppSettings
-    @State private var microphones: [ScreenAudioRecorder.MicrophoneDevice] = []
 
     var body: some View {
         Form {
@@ -39,9 +61,6 @@ private struct GeneralSettingsPane: View {
                     get: { settings.launchAtLogin },
                     set: { model.setLaunchAtLogin($0) }
                 ))
-                Text("Keeps meeting detection running so prompts never miss a call.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
 
             Section {
@@ -49,18 +68,15 @@ private struct GeneralSettingsPane: View {
                     .onChange(of: settings.calendarBackup) {
                         Task { await model.enableCalendarBackup() }
                     }
-                if settings.calendarBackup {
-                    PermissionRow(title: "Calendar", authorized: model.calendarAuthorized)
-                    if !model.calendarAuthorized {
-                        HStack {
-                            Button("Grant calendar access") {
-                                Task { await model.enableCalendarBackup() }
-                            }
-                            Button("Open Privacy Settings", action: model.openCalendarPrivacySettings)
-                        }
-                    }
+                if settings.calendarBackup, !model.calendarAuthorized {
+                    PermissionRow(
+                        title: "Calendar",
+                        state: model.calendarAccessState,
+                        allow: { Task { await model.enableCalendarBackup() } },
+                        openSettings: model.openCalendarPrivacySettings
+                    )
                 }
-                Text("Calendar events also name finished recordings and add attendees to meeting notes.")
+                Text("Calendar events also name recordings and add attendees to notes.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -69,15 +85,51 @@ private struct GeneralSettingsPane: View {
                 LabeledContent("Notifications") {
                     Button("Open Notification Settings…", action: openNotificationSettings)
                 }
-                Text("Saved notes and problems arrive as notifications with action buttons. While recording, the menu bar item shows a red dot and the elapsed time.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 Toggle("Show live controls at the top of the screen", isOn: $settings.showsNotchOverlay)
                 Toggle("Rest at the camera notch when idle", isOn: $settings.showsIdleNotchBar)
                     .disabled(!settings.showsNotchOverlay)
-                Text("A live overlay around the camera, sized to each Mac, for the meeting prompt and recording controls. On by default on Macs with a camera notch. Turned off, the prompt arrives as a notification instead.")
+                Text("Off: the meeting prompt arrives as a notification.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+        }
+        .formStyle(.grouped)
+    }
+
+    private func openNotificationSettings() {
+        let bundleID = Bundle.main.bundleIdentifier ?? ""
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(bundleID)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+private struct RecordingSettingsPane: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var settings: AppSettings
+    @State private var microphones: [ScreenAudioRecorder.MicrophoneDevice] = []
+
+    var body: some View {
+        Form {
+            Section("Access") {
+                PermissionRow(
+                    title: "Microphone",
+                    state: model.microphoneAccessState,
+                    allow: { Task { await model.requestMicrophoneAccess() } },
+                    openSettings: { model.openPrivacySettings(for: .microphone) }
+                )
+                PermissionRow(
+                    title: "Screen and system audio",
+                    state: model.screenAccessState,
+                    allow: model.requestScreenAccess,
+                    openSettings: { model.openPrivacySettings(for: .screen) }
+                )
+                if model.screenAccessState != .allowed {
+                    Text("macOS may ask you to reopen the app after allowing screen and system audio.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section {
@@ -90,28 +142,18 @@ private struct GeneralSettingsPane: View {
                         Text("Previously selected (not attached)").tag(settings.microphoneID)
                     }
                 }
-                Text("Your side of the meeting is recorded from this microphone. If it isn't attached when a recording starts, the system default is used.")
+                Text("If it isn't attached, the system default is used.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             Section {
                 Toggle("Keep audio after successful transcription", isOn: $settings.keepRecordings)
-                Button("Show transcript folder", action: model.revealTranscripts)
-                Text("Audio is always retained until transcription succeeds.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Button("Show Transcript Folder", action: model.revealTranscripts)
             }
         }
         .formStyle(.grouped)
         .onAppear { microphones = ScreenAudioRecorder.availableMicrophones() }
-    }
-
-    private func openNotificationSettings() {
-        let bundleID = Bundle.main.bundleIdentifier ?? ""
-        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(bundleID)") {
-            NSWorkspace.shared.open(url)
-        }
     }
 }
 
@@ -162,26 +204,11 @@ private struct TranscriptionSettingsPane: View {
                         Text(language.name).tag(language.code)
                     }
                 }
-                Text("Whisper picks one language per upload from its first few seconds. Pin the meeting language so a stray phrase can't flip minutes of transcript into another language.")
+                Text("Set this if transcripts switch language mid-meeting.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Section("Recording access") {
-                PermissionRow(title: "Microphone", authorized: model.microphoneAuthorized)
-                PermissionRow(title: "Screen and system audio", authorized: model.screenAuthorized)
-                if !model.microphoneAuthorized || !model.screenAuthorized {
-                    HStack {
-                        Button("Grant recording access") {
-                            Task { await model.requestCapturePermissions() }
-                        }
-                        Button("Open Privacy Settings", action: model.openRecordingPrivacySettings)
-                    }
-                }
-                Text("macOS may require the app to restart after screen and system audio access is granted.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
         }
         .formStyle(.grouped)
     }
@@ -203,7 +230,7 @@ private struct NotesSettingsPane: View {
                         prompt: Text("deepseek/deepseek-v4-pro")
                     )
                 }
-                Text("Writes detailed notes next to each transcript, names the meeting, and files it into a folder. Uses the same OpenRouter key.")
+                Text("Writes notes, names the meeting, and files it into a folder.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -225,7 +252,7 @@ private struct NotesSettingsPane: View {
                         model.unlinkObsidianVault()
                         vaultLinkMessage = nil
                     }
-                    Text("Your meeting library appears in the vault as a “Meetings” folder — the same files the app manages, not copies. Unlinking removes the link only; no meetings are touched.")
+                    Text("Unlinking leaves your meetings in place.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
@@ -242,7 +269,7 @@ private struct NotesSettingsPane: View {
                             linkVault(at: url)
                         }
                     }
-                    Text("Puts a “Meetings” link inside your vault pointing at the meeting library, so Obsidian's navigation, search, and backlinks work on the real notes — one source of truth. Symlinked folders don't sync to Obsidian mobile.")
+                    Text("Adds a “Meetings” folder to your vault that points at the library. It doesn't sync to Obsidian mobile.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -257,7 +284,7 @@ private struct NotesSettingsPane: View {
                 Section("Notes prompt") {
                     TextEditor(text: $settings.analysisPrompt)
                         .font(.system(.caption, design: .monospaced))
-                        .frame(minHeight: 200)
+                        .frame(height: 200)
                         .scrollContentBackground(.hidden)
                         .padding(6)
                         .background(
@@ -269,7 +296,7 @@ private struct NotesSettingsPane: View {
                                 .stroke(.separator, lineWidth: 1)
                         )
                     HStack {
-                        Text("Sections, tone, language, and detail level are yours to change. Titling and folder filing keep working. Test edits by importing a transcript.")
+                        Text("Titling and filing keep working whatever you change.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -295,19 +322,40 @@ private struct NotesSettingsPane: View {
     }
 }
 
+// One control per state: a button to ask while macOS hasn't asked yet, a
+// link to System Settings once it has said no, and a quiet "Allowed" when
+// there is nothing to do.
 private struct PermissionRow: View {
     let title: String
-    let authorized: Bool
+    let state: AccessState
+    let allow: () -> Void
+    let openSettings: () -> Void
 
     var body: some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Label(
-                authorized ? "Allowed" : "Needs access",
-                systemImage: authorized ? "checkmark.circle.fill" : "exclamationmark.circle.fill"
-            )
-            .foregroundStyle(authorized ? .green : .orange)
+        LabeledContent(title) {
+            switch state {
+            case .allowed:
+                Label("Allowed", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            case .notAsked:
+                Button("Allow…", action: allow)
+            case .denied:
+                Button("Open System Settings…", action: openSettings)
+            }
         }
+    }
+}
+
+private extension View {
+    // Settings panes size to their content and the window follows, instead
+    // of a fixed window with scrolling panes.
+    func settingsPane() -> some View {
+        frame(width: 520)
+            .fixedSize(horizontal: false, vertical: true)
+            .scrollDisabled(true)
+            // Don't open with a text field's contents selected.
+            .onAppear {
+                DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) }
+            }
     }
 }
