@@ -26,7 +26,10 @@ struct TranscriptHistoryView: View {
         NavigationSplitView {
             sidebar
         } content: {
+            // Set here, on the column itself: inside recordList the split
+            // view ignored it and kept the list at 200 pt.
             recordList
+                .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 360)
         } detail: {
             if let record = selectedRecord {
                 NoteDetailView(model: model, record: record)
@@ -200,9 +203,6 @@ struct TranscriptHistoryView: View {
                     .contextMenu { contextMenu(for: record) }
             }
         }
-        // Width first, before searchable and the overlay wrap the list:
-        // later in the chain the split view ignored it.
-        .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 360)
         .listStyle(.inset)
         .searchable(text: $searchText, placement: .sidebar, prompt: "Search meetings")
         .searchFocused($searchFocused)
