@@ -91,3 +91,12 @@ final class SystemNoticeTests: XCTestCase {
         XCTAssertFalse(AppSettings(defaults: defaults).showsNotchOverlay)
     }
 }
+
+final class MenuBarTimerTests: XCTestCase {
+    func testElapsedTextReadsLikeAClock() {
+        XCTAssertEqual(MenuBarIcon.elapsedText(0), "0:00")
+        XCTAssertEqual(MenuBarIcon.elapsedText(65.9), "1:05")
+        XCTAssertEqual(MenuBarIcon.elapsedText(3_725), "1:02:05")
+        XCTAssertEqual(MenuBarIcon.elapsedText(-3), "0:00")
+    }
+}
