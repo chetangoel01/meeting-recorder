@@ -11,9 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppModel.shared.start()
     }
 
-    // Finder "Open With", drag-to-Dock, and `open -a` all land here. Imports
-    // run one at a time, so only the first file is taken; the rest are
-    // queued until the app is idle again.
+    // Finder "Open With", drag-to-Dock, and `open -a` all land here. Each
+    // file becomes a job in the background queue; files that arrive while a
+    // recording is being captured or saved wait until it is done.
     @MainActor
     func application(_ application: NSApplication, open urls: [URL]) {
         guard !urls.isEmpty else { return }
@@ -26,14 +26,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private func drainPendingOpens() {
         guard !pendingOpens.isEmpty else { return }
-        guard AppModel.shared.phase.isIdle else {
+        guard AppModel.shared.canStartWork else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.drainPendingOpens() }
             return
         }
-        let url = pendingOpens.removeFirst()
-        AppModel.shared.importMeeting(from: url)
-        if !pendingOpens.isEmpty {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.drainPendingOpens() }
+        let urls = pendingOpens
+        pendingOpens.removeAll()
+        for url in urls {
+            AppModel.shared.importMeeting(from: url)
         }
     }
 

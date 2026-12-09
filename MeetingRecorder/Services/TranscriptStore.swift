@@ -226,6 +226,26 @@ struct TranscriptStore: Sendable {
         rootURL.appending(path: "Transcripts", directoryHint: .isDirectory)
     }
 
+    var processingQueueURL: URL {
+        rootURL.appending(path: "processing-queue.json")
+    }
+
+    func loadProcessingQueue() -> ProcessingQueue {
+        guard let data = try? Data(contentsOf: processingQueueURL) else { return ProcessingQueue() }
+        return (try? JSONDecoder().decode(ProcessingQueue.self, from: data)) ?? ProcessingQueue()
+    }
+
+    func saveProcessingQueue(_ queue: ProcessingQueue) throws {
+        try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
+        if queue.jobs.isEmpty {
+            try? FileManager.default.removeItem(at: processingQueueURL)
+            return
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(queue).write(to: processingQueueURL, options: .atomic)
+    }
+
     func prepareDirectories() throws {
         try FileManager.default.createDirectory(at: recordingsURL, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: transcriptsURL, withIntermediateDirectories: true)

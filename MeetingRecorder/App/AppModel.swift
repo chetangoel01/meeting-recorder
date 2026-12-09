@@ -6,6 +6,17 @@ import Foundation
 import ServiceManagement
 import UniformTypeIdentifiers
 
+enum ProcessingError: LocalizedError {
+    case missingAPIKey
+
+    var errorDescription: String? {
+        switch self {
+        case .missingAPIKey:
+            return "Add your OpenRouter API key in Settings to transcribe. The audio has been kept."
+        }
+    }
+}
+
 enum NoteTab: String {
     case notes = "Notes"
     case transcript = "Transcript"
@@ -59,25 +70,43 @@ final class AppModel: ObservableObject {
     @Published var noteTab: NoteTab = .notes
     @Published private(set) var searchFocusToken = 0
 
-    // What the library's progress row and the menu bar show while the
-    // pipeline is running. Nil whenever there is nothing in flight.
+    // Meetings waiting for or going through transcription and analysis.
+    // Persisted, so a relaunch resumes them and failures keep their Retry.
+    @Published private(set) var processingQueue = ProcessingQueue()
+
+    var processingJobs: [ProcessingJob] { processingQueue.jobs }
+
+    // What the menu bar shows while something is in flight: the audio being
+    // saved after Stop, otherwise the job currently running. Nil when idle.
     var processingStatus: ProcessingStatus? {
-        let title = currentSession?.candidate.appName ?? "Meeting"
-        switch phase {
-        case .saving:
+        if case .saving = phase {
+            let title = currentSession?.candidate.appName ?? "Meeting"
             return ProcessingStatus(title: title, detail: "Saving audio…", progress: nil)
+        }
+        guard let job = processingQueue.running else { return nil }
+        return Self.status(for: job)
+    }
+
+    static func status(for job: ProcessingJob) -> ProcessingStatus {
+        switch job.state {
+        case .queued:
+            return ProcessingStatus(title: job.title, detail: "Waiting to transcribe", progress: nil)
         case let .transcribing(progress):
             return ProcessingStatus(
-                title: title,
+                title: job.title,
                 detail: "Transcribing — \(Int(progress * 100))%",
                 progress: progress
             )
         case .analyzing:
-            return ProcessingStatus(title: title, detail: "Writing notes…", progress: nil)
-        default:
-            return nil
+            return ProcessingStatus(title: job.title, detail: "Writing notes…", progress: nil)
+        case let .failed(message):
+            return ProcessingStatus(title: job.title, detail: message, progress: nil)
         }
     }
+
+    // A new recording or import can start: nothing is being captured or
+    // saved. Background processing doesn't count.
+    var canStartWork: Bool { phase.isAvailable }
 
     let settings: AppSettings
 
@@ -85,11 +114,13 @@ final class AppModel: ObservableObject {
     private let recorder: ScreenAudioRecorder
     private let transcriptionClient: TranscriptionClient
     private let analysisClient: AnalysisClient
+    // The capture being saved after Stop; nil once its job is queued.
     private var currentSession: RecordingSession?
-    private var currentAudioURL: URL?
-    private var currentArtifacts: RecordingArtifacts?
     private var pendingCandidate: MeetingCandidate?
     private var started = false
+    private var processingWorker: Task<Void, Never>?
+    // The failed job whose Retry the notch is showing, if any.
+    private var notchFailedJobID: UUID?
 
     private lazy var activityMonitor = MeetingActivityMonitor(
         handler: { [weak self] candidate in
@@ -141,7 +172,10 @@ final class AppModel: ObservableObject {
         recorder.warningHandler = { [weak self] warning in
             self?.recordingWarning = warning?.message
         }
+        processingQueue = store.loadProcessingQueue().resumed()
+        persistProcessingQueue()
         recoverOrphanedRecordings()
+        runProcessingQueue()
         activityMonitor.start()
         runCaptureHarnessIfRequested()
 
@@ -208,7 +242,7 @@ final class AppModel: ObservableObject {
     }
 
     func startManualRecording() {
-        guard case .idle = phase else { return }
+        guard phase.isAvailable else { return }
         startRecording(.manual)
     }
 
@@ -251,25 +285,51 @@ final class AppModel: ObservableObject {
 
     func stopRecording() {
         guard case let .recording(session) = phase else { return }
+        finishCapture(session: session, failure: nil)
+    }
+
+    // Stops the capture and hands its audio to the background queue. The
+    // notch is free again as soon as the audio is saved, so the next meeting
+    // can be recorded while this one transcribes.
+    private func finishCapture(session: RecordingSession, failure: (any Error)?) {
         currentSession = session
         phase = .saving
 
         Task {
+            let expectedDuration = Date().timeIntervalSince(session.startedAt)
             do {
-                let expectedDuration = Date().timeIntervalSince(session.startedAt)
                 let artifacts = try await recorder.stop(expectedDuration: expectedDuration)
-                currentAudioURL = artifacts.combinedURL
-                currentArtifacts = artifacts
-                try await processRecording(artifacts: artifacts, session: session)
+                currentSession = nil
+                if let failure {
+                    // The stream died mid-meeting: keep what was captured as
+                    // a failed job, so the user decides whether a partial
+                    // recording is worth transcribing.
+                    addFailedJob(session: session, artifacts: artifacts, message: failure.localizedDescription)
+                } else {
+                    enqueue(ProcessingJob(session: session, source: .recording(artifacts)))
+                    presentPendingCandidateOr(.idle)
+                }
             } catch {
-                currentAudioURL = currentAudioURL ?? recorder.recoverableURL
-                currentArtifacts = currentArtifacts ?? recorder.lastArtifacts
-                phase = .failed(
-                        message: error.localizedDescription,
-                        audioURL: currentAudioURL
-                    )
+                currentSession = nil
+                let message = (failure ?? error).localizedDescription
+                // Audio that was finalized but failed a check (a short file,
+                // an interrupted capture) is kept with a Retry; when nothing
+                // usable was produced there is nothing to retry.
+                if let artifacts = recorder.lastArtifacts {
+                    addFailedJob(session: session, artifacts: artifacts, message: message)
+                } else {
+                    phase = .failed(message: message, audioURL: nil)
+                }
             }
         }
+    }
+
+    private func addFailedJob(session: RecordingSession, artifacts: RecordingArtifacts, message: String) {
+        let job = ProcessingJob(session: session, source: .recording(artifacts), state: .failed(message: message))
+        processingQueue.add(job)
+        persistProcessingQueue()
+        notchFailedJobID = job.id
+        phase = .failed(message: message, audioURL: artifacts.combinedURL)
     }
 
     func toggleMicrophoneIncluded() {
@@ -302,27 +362,40 @@ final class AppModel: ObservableObject {
         notchCollapsed = false
     }
 
+    // The notch's Retry: re-queues the job whose failure it is showing.
     func retryTranscription() {
-        guard let session = currentSession,
-              let artifacts = currentArtifacts
-                ?? recorder.lastArtifacts
-                ?? (currentAudioURL ?? recorder.recoverableURL).map({
-                    RecordingArtifacts(combinedURL: $0, microphoneURL: nil, systemURL: nil)
-                })
-        else {
-            phase = .failed(message: "No recoverable audio file was found.", audioURL: nil)
+        guard let id = notchFailedJobID else {
+            presentPendingCandidateOr(.idle)
             return
         }
-        Task {
-            do {
-                try await processRecording(artifacts: artifacts, session: session)
-            } catch {
-                phase = .failed(message: error.localizedDescription, audioURL: artifacts.combinedURL)
-            }
+        notchFailedJobID = nil
+        retryJob(id)
+        presentPendingCandidateOr(.idle)
+    }
+
+    func retryJob(_ id: UUID) {
+        processingQueue.retry(id)
+        persistProcessingQueue()
+        runProcessingQueue()
+        refreshProcessingPhase()
+    }
+
+    // Drops a failed job from the queue. Its audio stays in the Recordings
+    // folder; nothing the user recorded is deleted here.
+    func removeJob(_ id: UUID) {
+        guard let job = processingQueue.job(id), !job.state.isRunning else { return }
+        processingQueue.remove(id)
+        persistProcessingQueue()
+        if notchFailedJobID == id {
+            notchFailedJobID = nil
+            if case .failed = phase { presentPendingCandidateOr(.idle) }
         }
     }
 
+    // Dismissing a failure only clears the notch: the job stays in the
+    // library with its Retry.
     func dismissStatus() {
+        notchFailedJobID = nil
         presentPendingCandidateOr(.idle)
     }
 
@@ -395,7 +468,7 @@ final class AppModel: ObservableObject {
     // MARK: - Import
 
     func presentImportPanel() {
-        guard phase.isIdle else { return }
+        guard phase.isAvailable else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -409,7 +482,7 @@ final class AppModel: ObservableObject {
     }
 
     func importMeeting(from url: URL) {
-        guard phase.isIdle else { return }
+        guard phase.isAvailable else { return }
         switch ImportKind.classify(url) {
         case .transcript:
             importTranscript(url)
@@ -436,34 +509,13 @@ final class AppModel: ObservableObject {
             ),
             startedAt: Self.fileDate(of: url)
         )
-        currentSession = session
-        currentAudioURL = nil
-        currentArtifacts = nil
-        phase = .analyzing
-
-        Task {
-            do {
-                let note = MeetingNote(
-                    id: UUID(),
-                    title: url.deletingPathExtension().lastPathComponent,
-                    sourceApplication: session.candidate.appName,
-                    startedAt: session.startedAt,
-                    duration: 0,
-                    cost: nil,
-                    audioFilename: nil,
-                    analysisMarkdown: nil,
-                    transcriptMarkdown: text.trimmingCharacters(in: .whitespacesAndNewlines),
-                    transcriptFilename: nil
-                )
-                try await finalize(
-                    note: note,
-                    calendarEvent: nil,
-                    apiKey: KeychainStore.loadAPIKey()
-                )
-            } catch {
-                phase = .failed(message: error.localizedDescription, audioURL: nil)
-            }
-        }
+        enqueue(ProcessingJob(
+            session: session,
+            source: .transcript(
+                title: url.deletingPathExtension().lastPathComponent,
+                text: text.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        ))
     }
 
     private func importAudio(_ url: URL) {
@@ -477,25 +529,14 @@ final class AppModel: ObservableObject {
             ),
             startedAt: Self.fileDate(of: url)
         )
-        currentSession = session
-        phase = .saving
-
-        Task {
-            do {
-                let fileExtension = url.pathExtension.isEmpty ? "m4a" : url.pathExtension
-                let copyURL = try store.newRecordingURL(extension: fileExtension, suffix: "import")
-                try FileManager.default.copyItem(at: url, to: copyURL)
-                let artifacts = RecordingArtifacts(
-                    combinedURL: copyURL,
-                    microphoneURL: nil,
-                    systemURL: nil
-                )
-                currentAudioURL = copyURL
-                currentArtifacts = artifacts
-                try await processRecording(artifacts: artifacts, session: session)
-            } catch {
-                phase = .failed(message: error.localizedDescription, audioURL: currentAudioURL)
-            }
+        do {
+            let fileExtension = url.pathExtension.isEmpty ? "m4a" : url.pathExtension
+            let copyURL = try store.newRecordingURL(extension: fileExtension, suffix: "import")
+            try FileManager.default.copyItem(at: url, to: copyURL)
+            let artifacts = RecordingArtifacts(combinedURL: copyURL, microphoneURL: nil, systemURL: nil)
+            enqueue(ProcessingJob(session: session, source: .recording(artifacts)))
+        } catch {
+            phase = .failed(message: "The recording couldn't be imported: \(error.localizedDescription)", audioURL: nil)
         }
     }
 
@@ -677,49 +718,30 @@ final class AppModel: ObservableObject {
         )
         guard !orphans.isEmpty else { return }
 
+        // Recovery mixes audio off the main actor and only adds jobs, so it
+        // never takes the notch from a prompt or a new recording.
         Task {
             for directory in orphans {
-                // A prompt, live recording, or a failure showing its retry UI
-                // takes priority; leftovers keep until the next launch.
-                switch phase {
-                case .idle, .completed:
-                    await recoverRecording(at: directory)
-                default:
-                    return
+                do {
+                    guard let recovered = try await RecordingRecovery.recover(
+                        workDirectory: directory,
+                        into: store
+                    ) else { continue }
+                    let session = RecordingSession(
+                        candidate: MeetingCandidate(
+                            id: "recovered:\(directory.lastPathComponent)",
+                            appName: "Recovered",
+                            bundleIdentifier: nil,
+                            processIdentifier: nil,
+                            trigger: .manual
+                        ),
+                        startedAt: recovered.startedAt
+                    )
+                    enqueue(ProcessingJob(session: session, source: .recording(recovered.artifacts)))
+                } catch {
+                    libraryAlert = "A recording interrupted by a crash couldn't be recovered: \(error.localizedDescription)"
                 }
             }
-        }
-    }
-
-    private func recoverRecording(at directory: URL) async {
-        phase = .saving
-        currentSession = nil
-        currentAudioURL = nil
-        currentArtifacts = nil
-        do {
-            guard let recovered = try await RecordingRecovery.recover(
-                workDirectory: directory,
-                into: store
-            ) else {
-                presentPendingCandidateOr(.idle)
-                return
-            }
-            let session = RecordingSession(
-                candidate: MeetingCandidate(
-                    id: "recovered:\(directory.lastPathComponent)",
-                    appName: "Recovered",
-                    bundleIdentifier: nil,
-                    processIdentifier: nil,
-                    trigger: .manual
-                ),
-                startedAt: recovered.startedAt
-            )
-            currentSession = session
-            currentAudioURL = recovered.artifacts.combinedURL
-            currentArtifacts = recovered.artifacts
-            try await processRecording(artifacts: recovered.artifacts, session: session)
-        } catch {
-            phase = .failed(message: error.localizedDescription, audioURL: currentAudioURL)
         }
     }
 
@@ -732,79 +754,194 @@ final class AppModel: ObservableObject {
                 try await recorder.start(candidate: candidate, microphoneID: settings.microphoneID)
                 let session = RecordingSession(candidate: candidate, startedAt: .now)
                 currentSession = session
-                currentAudioURL = nil
-                currentArtifacts = nil
                 phase = .recording(session)
             } catch {
-                phase = .failed(message: error.localizedDescription, audioURL: recorder.recoverableURL)
+                currentSession = nil
+                phase = .failed(message: error.localizedDescription, audioURL: nil)
             }
         }
     }
 
-    // The full post-recording pipeline: transcribe (Me/Them tracks when both
+    // MARK: - Background processing
+
+    private func enqueue(_ job: ProcessingJob) {
+        processingQueue.add(job)
+        persistProcessingQueue()
+        runProcessingQueue()
+        refreshProcessingPhase()
+    }
+
+    private func persistProcessingQueue() {
+        do {
+            try store.saveProcessingQueue(processingQueue)
+        } catch {
+            // The queue still runs from memory; only resuming after a quit
+            // is affected, and the audio itself is already on disk.
+        }
+    }
+
+    // Progress ticks change the published queue but aren't worth a disk
+    // write; state changes are.
+    private func setJobState(_ id: UUID, _ state: ProcessingJob.State) {
+        let wasSameKind: Bool = {
+            switch (processingQueue.job(id)?.state, state) {
+            case (.transcribing?, .transcribing): return true
+            default: return false
+            }
+        }()
+        processingQueue.setState(id, state)
+        if !wasSameKind { persistProcessingQueue() }
+        refreshProcessingPhase()
+    }
+
+    // One job at a time: each one already sends several chunk requests in
+    // parallel, and running meetings concurrently would only compete for
+    // the same rate limit.
+    private func runProcessingQueue() {
+        guard processingWorker == nil else { return }
+        processingWorker = Task { [weak self] in
+            while let self, let job = self.processingQueue.nextQueued {
+                await self.process(job)
+            }
+            self?.processingWorker = nil
+        }
+    }
+
+    private func process(_ job: ProcessingJob) async {
+        setJobState(job.id, job.audioURL == nil ? .analyzing : .transcribing(progress: 0))
+        do {
+            let record = try await runPipeline(for: job)
+            processingQueue.remove(job.id)
+            persistProcessingQueue()
+            reloadTranscripts()
+            // The analysis may have filed the note into a folder; announce
+            // the record as it now sits on disk.
+            announceCompletion(of: transcripts.first { $0.id == record.id } ?? record)
+        } catch {
+            setJobState(job.id, .failed(message: error.localizedDescription))
+            announceFailure(of: job.id, message: error.localizedDescription)
+        }
+    }
+
+    // Shows a finished meeting on the notch only when the notch isn't busy
+    // with capture: a prompt or a live recording always wins, and the note is
+    // in the library either way.
+    private func announceCompletion(of record: TranscriptRecord) {
+        switch phase {
+        case .idle, .transcribing, .analyzing, .completed:
+            phase = .completed(record)
+        default:
+            break
+        }
+    }
+
+    private func announceFailure(of id: UUID, message: String) {
+        switch phase {
+        case .idle, .transcribing, .analyzing, .completed, .failed:
+            notchFailedJobID = id
+            phase = .failed(message: message, audioURL: processingQueue.job(id)?.audioURL)
+        default:
+            break
+        }
+    }
+
+    // When the notch has nothing of its own to show, it shows the job that
+    // is running; when that finishes it goes back to idle. Prompts, capture,
+    // and completion or failure banners are never replaced.
+    private func refreshProcessingPhase() {
+        guard phase.isIdle || phase.showsBackgroundProcessing else { return }
+        switch processingQueue.running?.state {
+        case let .transcribing(progress)?:
+            phase = .transcribing(progress: progress)
+        case .analyzing?:
+            phase = .analyzing
+        default:
+            phase = .idle
+        }
+    }
+
+    // The full pipeline for one job: transcribe (Me/Them tracks when both
     // exist), save the raw note immediately, then analyze, retitle, file into
-    // a folder, and export. Analysis failures degrade the note, never lose it.
-    private func processRecording(artifacts: RecordingArtifacts, session: RecordingSession) async throws {
-        guard let apiKey = KeychainStore.loadAPIKey(), !apiKey.isEmpty else {
-            phase = .failed(
-                message: "Add your OpenRouter API key to transcribe. The audio has been kept.",
-                audioURL: artifacts.combinedURL
+    // a folder. Analysis failures degrade the note, never lose it.
+    private func runPipeline(for job: ProcessingJob) async throws -> TranscriptRecord {
+        switch job.source {
+        case let .transcript(title, text):
+            let note = MeetingNote(
+                id: UUID(),
+                title: title,
+                sourceApplication: job.session.candidate.appName,
+                startedAt: job.session.startedAt,
+                duration: 0,
+                cost: nil,
+                audioFilename: nil,
+                analysisMarkdown: nil,
+                transcriptMarkdown: text,
+                transcriptFilename: nil
             )
-            return
-        }
+            return try await finalize(note: note, calendarEvent: nil, apiKey: KeychainStore.loadAPIKey(), jobID: job.id)
 
-        phase = .transcribing(progress: 0)
-        let (transcriptMarkdown, transcriptionCost) = try await transcribe(artifacts, apiKey: apiKey)
+        case let .recording(artifacts):
+            guard let apiKey = KeychainStore.loadAPIKey(), !apiKey.isEmpty else {
+                throw ProcessingError.missingAPIKey
+            }
+            let (transcriptMarkdown, transcriptionCost) = try await transcribe(artifacts, apiKey: apiKey, jobID: job.id)
 
-        let duration = try await AVURLAsset(url: artifacts.combinedURL).load(.duration).seconds
-        guard duration.isFinite, duration > 0 else {
-            throw RecordingError.exportFailed("The audio file is empty or unreadable.")
-        }
+            let duration = try await AVURLAsset(url: artifacts.combinedURL).load(.duration).seconds
+            guard duration.isFinite, duration > 0 else {
+                throw RecordingError.exportFailed("The audio file is empty or unreadable.")
+            }
 
-        // Imported files carry transfer dates, not meeting times, so calendar
-        // matching would confidently mistitle them — only live recordings match.
-        let isImport = session.candidate.id.hasPrefix("import:")
-        let calendarEvent = isImport ? nil : calendarMonitor.eventMatching(
-            start: session.startedAt,
-            end: session.startedAt.addingTimeInterval(duration)
-        )
-        let keptAudioURL = settings.keepRecordings ? artifacts.combinedURL : nil
-        let note = MeetingNote(
-            id: UUID(),
-            title: calendarEvent?.title ?? "\(session.candidate.appName) meeting",
-            sourceApplication: session.candidate.appName,
-            startedAt: session.startedAt,
-            duration: duration,
-            cost: transcriptionCost,
-            audioFilename: keptAudioURL?.lastPathComponent,
-            analysisMarkdown: nil,
-            transcriptMarkdown: transcriptMarkdown,
-            transcriptFilename: nil
-        )
-        try await finalize(note: note, calendarEvent: calendarEvent, apiKey: apiKey)
+            // Imported files carry transfer dates, not meeting times, so
+            // calendar matching would confidently mistitle them.
+            let calendarEvent = job.isImport ? nil : calendarMonitor.eventMatching(
+                start: job.session.startedAt,
+                end: job.session.startedAt.addingTimeInterval(duration)
+            )
+            let keepsAudio = settings.keepRecordings
+            let note = MeetingNote(
+                id: UUID(),
+                title: calendarEvent?.title ?? "\(job.session.candidate.appName) meeting",
+                sourceApplication: job.session.candidate.appName,
+                startedAt: job.session.startedAt,
+                duration: duration,
+                cost: transcriptionCost,
+                audioFilename: keepsAudio ? artifacts.combinedURL.lastPathComponent : nil,
+                analysisMarkdown: nil,
+                transcriptMarkdown: transcriptMarkdown,
+                transcriptFilename: nil
+            )
+            let record = try await finalize(note: note, calendarEvent: calendarEvent, apiKey: apiKey, jobID: job.id)
 
-        if !settings.keepRecordings {
-            try? FileManager.default.removeItem(at: artifacts.combinedURL)
+            if !keepsAudio {
+                try? FileManager.default.removeItem(at: artifacts.combinedURL)
+            }
+            for trackURL in artifacts.trackURLs {
+                try? FileManager.default.removeItem(at: trackURL)
+            }
+            return record
         }
-        for trackURL in artifacts.trackURLs {
-            try? FileManager.default.removeItem(at: trackURL)
-        }
-        currentAudioURL = keptAudioURL
-        currentArtifacts = nil
     }
 
     // Shared tail for recordings and imports: save the raw note first, then
-    // analyze, retitle, file, and export. Analysis failures degrade the note,
-    // never lose it.
-    private func finalize(note: MeetingNote, calendarEvent: MatchedCalendarEvent?, apiKey: String?) async throws {
+    // analyze, retitle, and file. Analysis failures degrade the note, never
+    // lose it.
+    private func finalize(
+        note: MeetingNote,
+        calendarEvent: MatchedCalendarEvent?,
+        apiKey: String?,
+        jobID: UUID
+    ) async throws -> TranscriptRecord {
         var note = note
         note.attendees = calendarEvent?.attendees ?? []
         var record = try store.save(note, folder: nil)
         note.transcriptFilename = record.markdownURL
             .deletingPathExtension().lastPathComponent + TranscriptStore.transcriptSuffix
+        processingQueue.update(jobID) { $0.transcriptSaved = true }
+        persistProcessingQueue()
+        reloadTranscripts()
 
-        if settings.analysisEnabled, let apiKey {
-            phase = .analyzing
+        if settings.analysisEnabled, let apiKey, !apiKey.isEmpty {
+            setJobState(jobID, .analyzing)
             do {
                 let context = AnalysisContext(
                     fallbackTitle: note.title,
@@ -840,18 +977,16 @@ final class AppModel: ObservableObject {
             note.analysisMarkdown = AnalysisPlaceholder.skipped
             record = (try? store.update(record, with: note)) ?? record
         }
-
-        reloadTranscripts()
-        let finalRecord = transcripts.first { $0.id == note.id } ?? record
-        presentPendingCandidateOr(.completed(finalRecord))
+        return record
     }
 
     private func transcribe(
         _ artifacts: RecordingArtifacts,
-        apiKey: String
+        apiKey: String,
+        jobID: UUID
     ) async throws -> (markdown: String, cost: Double?) {
         let progressHandler: @MainActor @Sendable (Double) -> Void = { [weak self] progress in
-            self?.phase = .transcribing(progress: progress)
+            self?.setJobState(jobID, .transcribing(progress: progress))
         }
 
         if let microphoneURL = artifacts.microphoneURL,
@@ -883,22 +1018,7 @@ final class AppModel: ObservableObject {
 
     private func activeRecordingDidFail(_ error: any Error) {
         guard case let .recording(session) = phase else { return }
-        currentSession = session
-        phase = .saving
-
-        Task {
-            do {
-                let expectedDuration = Date().timeIntervalSince(session.startedAt)
-                let artifacts = try await recorder.stop(expectedDuration: expectedDuration)
-                currentAudioURL = artifacts.combinedURL
-                currentArtifacts = artifacts
-                phase = .failed(message: error.localizedDescription, audioURL: artifacts.combinedURL)
-            } catch {
-                currentAudioURL = recorder.recoverableURL
-                currentArtifacts = recorder.lastArtifacts
-                phase = .failed(message: error.localizedDescription, audioURL: currentAudioURL)
-            }
-        }
+        finishCapture(session: session, failure: error)
     }
 
     private func presentPendingCandidateOr(_ fallback: RecorderPhase) {
@@ -907,6 +1027,7 @@ final class AppModel: ObservableObject {
             phase = .prompt(pendingCandidate)
         } else {
             phase = fallback
+            refreshProcessingPhase()
         }
     }
 

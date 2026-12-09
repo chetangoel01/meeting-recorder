@@ -43,7 +43,7 @@ struct TranscriptHistoryView: View {
             selectedRecordID = selectedRecordID ?? filteredRecords.first?.id
         }
         .dropDestination(for: URL.self) { urls, _ in
-            guard model.phase.isIdle, let url = urls.first else { return false }
+            guard model.canStartWork, let url = urls.first else { return false }
             model.importMeeting(from: url)
             return true
         }
@@ -121,7 +121,7 @@ struct TranscriptHistoryView: View {
                 Button(action: model.presentImportPanel) {
                     Image(systemName: "square.and.arrow.down")
                 }
-                .disabled(!model.phase.isIdle)
+                .disabled(!model.canStartWork)
                 .help("Import an audio recording or a transcript file — or drop one on this window")
                 Spacer()
                 SettingsLink {
@@ -172,8 +172,12 @@ struct TranscriptHistoryView: View {
                 RecordingRow(model: model, session: session)
                     .selectionDisabled()
             }
-            if let status = model.processingStatus {
+            if case .saving = model.phase, let status = model.processingStatus {
                 ProcessingRow(status: status)
+                    .selectionDisabled()
+            }
+            ForEach(model.processingJobs) { job in
+                JobRow(model: model, job: job)
                     .selectionDisabled()
             }
             ForEach(filteredRecords) { record in
@@ -189,7 +193,7 @@ struct TranscriptHistoryView: View {
         .onChange(of: model.searchFocusToken) { searchFocused = true }
         .onDeleteCommand(perform: deleteSelectedRecord)
         .overlay {
-            if filteredRecords.isEmpty, model.processingStatus == nil, !model.phase.isRecording {
+            if filteredRecords.isEmpty, model.processingStatus == nil, model.processingJobs.isEmpty, !model.phase.isRecording {
                 if searchText.isEmpty {
                     ContentUnavailableView {
                         Label("No meetings here", systemImage: "waveform")
@@ -197,7 +201,7 @@ struct TranscriptHistoryView: View {
                         Text("Completed meeting notes will appear here. Record from the menu bar, import a file, or drop one on this window.")
                     } actions: {
                         Button("Import Meeting…", action: model.presentImportPanel)
-                            .disabled(!model.phase.isIdle)
+                            .disabled(!model.canStartWork)
                     }
                 } else {
                     ContentUnavailableView(
@@ -411,6 +415,65 @@ private struct ProcessingRow: View {
                 Text(status.detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+// A meeting in the background queue: waiting, transcribing, writing notes,
+// or failed with its Retry. Failed jobs stay here until retried or removed,
+// so dismissing a failure on the notch never loses the way back to its audio.
+private struct JobRow: View {
+    @ObservedObject var model: AppModel
+    let job: ProcessingJob
+
+    var body: some View {
+        let status = AppModel.status(for: job)
+        HStack(spacing: 10) {
+            switch job.state {
+            case .failed:
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityLabel("Failed")
+            case .queued:
+                Image(systemName: "clock")
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Waiting")
+            case let .transcribing(progress):
+                ProgressView(value: progress)
+                    .progressViewStyle(.circular)
+                    .controlSize(.small)
+            case .analyzing:
+                ProgressView()
+                    .controlSize(.small)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(status.title)
+                    .font(.body.weight(.medium))
+                    .lineLimit(1)
+                Text(status.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 4)
+            if case .failed = job.state {
+                Button("Retry") { model.retryJob(job.id) }
+                    .controlSize(.small)
+                Menu {
+                    if let audioURL = job.audioURL {
+                        Button("Show Audio in Finder") { model.revealAudio(audioURL) }
+                    }
+                    Button("Remove from Queue") { model.removeJob(job.id) }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.button)
+                .buttonStyle(.borderless)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("The audio stays in the Recordings folder when removed")
             }
         }
         .padding(.vertical, 4)

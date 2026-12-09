@@ -44,7 +44,7 @@ private struct LibraryCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("Import Meeting…", action: model.presentImportPanel)
                 .keyboardShortcut("o")
-                .disabled(!model.phase.isIdle)
+                .disabled(!model.canStartWork)
         }
         CommandGroup(after: .pasteboard) {
             Divider()
