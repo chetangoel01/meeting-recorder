@@ -16,7 +16,7 @@ struct MeetingRecorderApp: App {
         Window("Meeting Library", id: "transcripts") {
             TranscriptHistoryView(model: model)
         }
-        .defaultSize(width: 900, height: 560)
+        .defaultSize(width: 1040, height: 640)
         .commands {
             LibraryCommands(model: model)
         }
@@ -117,7 +117,7 @@ struct MenuBarIcon: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                         NSApp.windows
                             .first { $0.title == "Meeting Library" }?
-                            .setFrame(NSRect(x: 306, y: 200, width: 900, height: 560), display: true)
+                            .setFrame(NSRect(x: 236, y: 160, width: 1040, height: 640), display: true)
                     }
                 }
 #endif

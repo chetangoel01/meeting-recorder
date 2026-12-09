@@ -86,7 +86,7 @@ struct MenuBarContent: View {
         }
         Button("About Meeting Recorder", systemImage: "info.circle") {
             NSApp.activate(ignoringOtherApps: true)
-            NSApp.orderFrontStandardAboutPanel(nil)
+            NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "Meeting Recorder"])
         }
         Button("Quit Meeting Recorder") {
             NSApp.terminate(nil)
