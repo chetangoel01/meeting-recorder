@@ -26,7 +26,10 @@ struct TranscriptHistoryView: View {
         NavigationSplitView {
             sidebar
         } content: {
+            // Set here, on the column itself: inside recordList the split
+            // view ignored it and kept the list at 200 pt.
             recordList
+                .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 360)
         } detail: {
             if let record = selectedRecord {
                 NoteDetailView(model: model, record: record)
@@ -111,7 +114,7 @@ struct TranscriptHistoryView: View {
             }
         }
         .navigationTitle("Meetings")
-        .navigationSplitViewColumnWidth(min: 170, ideal: 190)
+        .navigationSplitViewColumnWidth(min: 180, ideal: 190, max: 240)
         // Notes-style footer: app-level actions live at the bottom of the
         // sidebar where the narrow toolbar can't crowd them — New Folder and
         // Import on the left, Settings on the right.
@@ -172,19 +175,27 @@ struct TranscriptHistoryView: View {
         }
     }
 
+    private var showsActivityRows: Bool {
+        selection == .all && searchText.isEmpty
+    }
+
     private var recordList: some View {
         List(selection: $selectedRecordID) {
             if case let .recording(session) = model.phase {
                 RecordingRow(model: model, session: session)
                     .selectionDisabled()
             }
-            if case .saving = model.phase, let status = model.processingStatus {
-                ProcessingRow(status: status)
-                    .selectionDisabled()
-            }
-            ForEach(model.processingJobs) { job in
-                JobRow(model: model, job: job)
-                    .selectionDisabled()
+            // In-flight work belongs to the whole library, not to a folder
+            // or a search, so it doesn't hide those views' empty states.
+            if showsActivityRows {
+                if case .saving = model.phase, let status = model.processingStatus {
+                    ProcessingRow(status: status)
+                        .selectionDisabled()
+                }
+                ForEach(model.processingJobs) { job in
+                    JobRow(model: model, job: job)
+                        .selectionDisabled()
+                }
             }
             ForEach(filteredRecords) { record in
                 MeetingRow(record: record, showsFolder: selection == .all)
@@ -193,13 +204,16 @@ struct TranscriptHistoryView: View {
             }
         }
         .listStyle(.inset)
-        .navigationSplitViewColumnWidth(min: 240, ideal: 280)
         .searchable(text: $searchText, placement: .sidebar, prompt: "Search meetings")
         .searchFocused($searchFocused)
         .onChange(of: model.searchFocusToken) { searchFocused = true }
         .onDeleteCommand(perform: deleteSelectedRecord)
+        .onChange(of: selection) { selectedRecordID = filteredRecords.first?.id }
+        .onChange(of: searchText) {
+            if selectedRecord == nil { selectedRecordID = filteredRecords.first?.id }
+        }
         .overlay {
-            if filteredRecords.isEmpty, model.processingStatus == nil, model.processingJobs.isEmpty, !model.phase.isRecording {
+            if filteredRecords.isEmpty, !showsActivityRows || (model.processingStatus == nil && model.processingJobs.isEmpty), !model.phase.isRecording {
                 if searchText.isEmpty {
                     ContentUnavailableView {
                         Label("No meetings here", systemImage: "waveform")
@@ -305,8 +319,10 @@ struct TranscriptHistoryView: View {
         }
     }
 
+    // Only a meeting that is in the visible list can be shown, so changing
+    // folder or searching never leaves an unrelated meeting on screen.
     private var selectedRecord: TranscriptRecord? {
-        model.transcripts.first { $0.id == selectedRecordID }
+        filteredRecords.first { $0.id == selectedRecordID }
     }
 }
 
@@ -436,50 +452,54 @@ private struct JobRow: View {
 
     var body: some View {
         let status = AppModel.status(for: job)
-        HStack(spacing: 10) {
-            switch job.state {
-            case .failed:
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                    .accessibilityLabel("Failed")
-            case .queued:
-                Image(systemName: "clock")
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("Waiting")
-            case let .transcribing(progress):
-                ProgressView(value: progress)
-                    .progressViewStyle(.circular)
-                    .controlSize(.small)
-            case .analyzing:
-                ProgressView()
-                    .controlSize(.small)
-            }
-            VStack(alignment: .leading, spacing: 2) {
+        // The error is the text that matters, so it gets the row's width and
+        // the actions sit underneath it.
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                switch job.state {
+                case .failed:
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .accessibilityLabel("Failed")
+                case .queued:
+                    Image(systemName: "clock")
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Waiting")
+                case let .transcribing(progress):
+                    ProgressView(value: progress)
+                        .progressViewStyle(.circular)
+                        .controlSize(.small)
+                case .analyzing:
+                    ProgressView()
+                        .controlSize(.small)
+                }
                 Text(status.title)
                     .font(.body.weight(.medium))
                     .lineLimit(1)
-                Text(status.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
             }
-            Spacer(minLength: 4)
+            Text(status.detail)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
             if case .failed = job.state {
-                Button("Retry") { model.retryJob(job.id) }
-                    .controlSize(.small)
-                Menu {
-                    if let audioURL = job.audioURL {
-                        Button("Show Audio in Finder") { model.revealAudio(audioURL) }
+                HStack(spacing: 8) {
+                    Button("Retry") { model.retryJob(job.id) }
+                        .controlSize(.small)
+                    Menu {
+                        if let audioURL = job.audioURL {
+                            Button("Show Audio in Finder") { model.revealAudio(audioURL) }
+                        }
+                        Button("Remove from Queue") { model.removeJob(job.id) }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
                     }
-                    Button("Remove from Queue") { model.removeJob(job.id) }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                    .menuStyle(.button)
+                    .buttonStyle(.borderless)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("The audio stays in the Recordings folder when removed")
                 }
-                .menuStyle(.button)
-                .buttonStyle(.borderless)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("The audio stays in the Recordings folder when removed")
             }
         }
         .padding(.vertical, 4)
@@ -861,11 +881,13 @@ struct TranscriptView: View {
 }
 
 // Notes and Transcript share one scroll view; give its top edge the same
-// soft system scroll-edge effect in both, instead of a hairline in one.
+// system scroll-edge effect in both.
 private struct SoftTopScrollEdge: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            content.scrollEdgeEffectStyle(.soft, for: .top)
+            // A solid backing under the toolbar for text-heavy panes, the
+            // way Mail and Notes do it, in place of a hairline in one view.
+            content.scrollEdgeEffectStyle(.hard, for: .top)
         } else {
             content
         }

@@ -573,7 +573,8 @@ final class AppModel: ObservableObject {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.message = "Choose a meeting recording (audio) or a transcript (.txt/.md)."
+        panel.message = "Choose a recording or transcript to import."
+        panel.prompt = "Import"
         panel.allowedContentTypes = [.audio, .plainText]
         NSApp.activate(ignoringOtherApps: true)
         panel.begin { [weak self] response in
