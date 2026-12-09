@@ -99,6 +99,10 @@ final class SystemNoticeTests: XCTestCase {
         XCTAssertTrue(prompt.isPosted(withOverlay: false))
         XCTAssertTrue(saved.isPosted(withOverlay: true))
         XCTAssertFalse(SystemNotice.forRecordingWarning("x").isPosted(withOverlay: true))
+        // The overlay already announced the result; it goes quietly to
+        // Notification Center instead of a second banner.
+        XCTAssertFalse(saved.bannerShown(withOverlay: true))
+        XCTAssertTrue(saved.bannerShown(withOverlay: false))
     }
 }
 

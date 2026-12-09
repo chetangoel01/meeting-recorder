@@ -16,16 +16,17 @@ struct NotchView: View {
     // Pure black, so the panel and the camera housing read as one surface
     // instead of the housing showing through as a darker blob.
     private let surface = Color.black
-    // System colours in their dark variants and white hierarchy levels, the
-    // way Dynamic Island is drawn, instead of hand-picked RGB values.
-    private let elevated = Color.white.opacity(0.14)
-    private let primaryText = Color.white
-    private let secondaryText = Color.white.opacity(0.65)
-    private let recordingColor = Color(nsColor: .systemRed)
-    private let warningColor = Color(nsColor: .systemYellow)
-    // Follows the accent colour chosen in System Settings, like Apple's apps.
+    // Everything on the surface is a system control, symbol or style: the
+    // view is forced dark, so .primary/.secondary and the system colours
+    // resolve to their dark variants the way Dynamic Island content does.
+    // The black surface itself is the one custom piece: it has to match the
+    // camera hardware, and AppKit has no material or API for that.
+    private let primaryText = HierarchicalShapeStyle.primary
+    private let secondaryText = HierarchicalShapeStyle.secondary
+    private let recordingColor = Color.red
+    private let warningColor = Color.yellow
     private let actionColor = Color.accentColor
-    private let successColor = Color(nsColor: .systemGreen)
+    private let successColor = Color.green
 
     // A recording tucks down to the dot and timer once it has settled, and
     // opens again while the pointer rests on it.
@@ -195,17 +196,17 @@ struct NotchView: View {
                     sourceIcon(candidate)
                     TextStack(oneLine: geometry.inlineBar) {
                         Text("Record this meeting?")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.callout.weight(.semibold))
                             .foregroundStyle(primaryText)
                         Text(candidate.appName)
-                            .font(.system(size: 11))
+                            .font(.subheadline)
                             .foregroundStyle(secondaryText)
                             .lineLimit(1)
                     }
                 }
             } right: {
                 HStack(spacing: 6) {
-                    actionButton("Not a meeting", action: model.dismissPrompt)
+                    actionButton("Not a Meeting", action: model.dismissPrompt)
                     primaryButton(
                         "Record",
                         systemImage: "record.circle",
@@ -218,23 +219,22 @@ struct NotchView: View {
             processingLayout(title: "Starting", detail: candidate.appName, progress: nil)
 
         case let .recording(session):
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                wingLayout {
+            wingLayout {
                     // The whole left wing tucks the controls away: the
                     // dot and timer stay visible beside the camera.
                     Button(action: model.collapseOrDismissNotch) {
                         HStack(spacing: 6) {
-                            RecordingDot(color: recordingColor, size: 8, hitSize: 12, level: model.microphoneLevel)
+                            RecordingDot(color: recordingColor)
                             TextStack(oneLine: geometry.inlineBar) {
-                                elapsedText(since: session.startedAt, at: context.date, size: 13)
+                                elapsedText(since: session.startedAt, font: .body.weight(.semibold))
                                 if let warning = model.recordingWarning {
                                     Text(warning)
-                                        .font(.system(size: 11))
+                                        .font(.subheadline)
                                         .foregroundStyle(warningColor)
                                         .lineLimit(1)
                                 } else {
                                     Text(session.candidate.appName)
-                                        .font(.system(size: 11))
+                                        .font(.subheadline)
                                         .foregroundStyle(secondaryText)
                                         .lineLimit(1)
                                 }
@@ -242,23 +242,19 @@ struct NotchView: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(PressableButtonStyle())
+                    .buttonStyle(.plain)
                     .help("Tuck recording controls")
                     .accessibilityLabel("Recording, \(session.candidate.appName). Tuck controls")
                 } right: {
                     HStack(spacing: 5) {
                         sourceToggle(
-                            label: model.microphoneIncluded
-                                ? "Exclude microphone from recording"
-                                : "Include microphone in recording",
+                            "Microphone",
                             systemImage: model.microphoneIncluded ? "mic.fill" : "mic.slash.fill",
                             isIncluded: model.microphoneIncluded,
                             action: model.toggleMicrophoneIncluded
                         )
                         sourceToggle(
-                            label: model.systemAudioIncluded
-                                ? "Exclude call audio from recording"
-                                : "Include call audio in recording",
+                            "Call Audio",
                             systemImage: model.systemAudioIncluded
                                 ? "speaker.wave.2.fill"
                                 : "speaker.slash.fill",
@@ -267,7 +263,6 @@ struct NotchView: View {
                         )
                         stopButton
                     }
-                }
             }
 
         case .saving:
@@ -288,11 +283,11 @@ struct NotchView: View {
                 HStack(spacing: 7) {
                     SavedCheck(color: successColor)
                     TextStack(oneLine: geometry.inlineBar) {
-                        Text("Transcript saved")
-                            .font(.system(size: 12, weight: .semibold))
+                        Text("Notes saved")
+                            .font(.callout.weight(.semibold))
                             .foregroundStyle(primaryText)
                         Text(record.title)
-                            .font(.system(size: 11))
+                            .font(.subheadline)
                             .foregroundStyle(secondaryText)
                             .lineLimit(1)
                     }
@@ -312,12 +307,12 @@ struct NotchView: View {
                     let summary = Self.failureSummary(message)
                     TextStack(oneLine: geometry.inlineBar) {
                         Text(summary.title)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.callout.weight(.semibold))
                             .foregroundStyle(primaryText)
                         // One short line that never pushes the panel wider;
                         // the full error is in the tooltip and the library.
                         Text(summary.detail)
-                            .font(.system(size: 11))
+                            .font(.subheadline)
                             .foregroundStyle(secondaryText)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -361,13 +356,11 @@ struct NotchView: View {
     // a live dot on one side and the elapsed time on the other. Hovering
     // or clicking brings back mic, call audio and stop.
     private var compactRecordingContent: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            wingLayout {
-                RecordingDot(color: recordingColor, size: 8, level: model.microphoneLevel)
-            } right: {
-                if case let .recording(session) = model.phase {
-                    elapsedText(since: session.startedAt, at: context.date, size: 12)
-                }
+        wingLayout {
+            RecordingDot(color: recordingColor)
+        } right: {
+            if case let .recording(session) = model.phase {
+                elapsedText(since: session.startedAt, font: .callout.weight(.semibold))
             }
         }
         .contentShape(Rectangle())
@@ -382,7 +375,7 @@ struct NotchView: View {
         VStack(spacing: 0) {
             Spacer()
             Capsule()
-                .fill(actionColor)
+                .fill(.tertiary)
                 .frame(width: 34, height: 3)
                 .padding(.bottom, 2)
         }
@@ -479,13 +472,29 @@ struct NotchView: View {
         }
     }
 
+    // The meeting app's own icon, from Launch Services, the way system
+    // notifications and Dynamic Island identify an app.
+    @ViewBuilder
     private func sourceIcon(_ candidate: MeetingCandidate) -> some View {
-        Image(systemName: candidate.trigger == .browser ? "globe" : "video.fill")
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(actionColor)
-            .frame(width: control, height: control)
-            .background(elevated, in: Circle())
-            .accessibilityHidden(true)
+        if let icon = Self.appIcon(for: candidate) {
+            Image(nsImage: icon)
+                .resizable()
+                .frame(width: control, height: control)
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: candidate.trigger == .browser ? "globe" : "video.fill")
+                .font(.callout)
+                .foregroundStyle(actionColor)
+                .frame(width: control, height: control)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private static func appIcon(for candidate: MeetingCandidate) -> NSImage? {
+        guard let bundleID = candidate.bundleIdentifier,
+              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        else { return nil }
+        return NSWorkspace.shared.icon(forFile: url.path)
     }
 
     // Processing states balance around the camera: progress and what is
@@ -493,16 +502,23 @@ struct NotchView: View {
     private func processingLayout(title: String, detail: String, progress: Double?) -> some View {
         wingLayout {
             HStack(spacing: 7) {
-                ProgressRing(progress: progress, color: actionColor, track: elevated)
-                    .frame(width: 13, height: 13)
+                Group {
+                    if let progress {
+                        ProgressView(value: progress)
+                    } else {
+                        ProgressView()
+                    }
+                }
+                .progressViewStyle(.circular)
+                .controlSize(.mini)
                 Text(title)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(primaryText)
                     .lineLimit(1)
             }
         } right: {
             Text(detail)
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .font(.subheadline.weight(.medium).monospacedDigit())
                 .foregroundStyle(secondaryText)
                 .lineLimit(1)
                 .contentTransition(.numericText())
@@ -510,45 +526,34 @@ struct NotchView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func elapsedText(since start: Date, at date: Date, size: CGFloat) -> some View {
-        let seconds = max(0, Int(date.timeIntervalSince(start)))
-        // System font with tabular digits that change in place, the way the
-        // Clock and Dynamic Island timers do: a roll every second is noise.
-        return Text(Self.elapsedString(TimeInterval(seconds)))
-            .font(.system(size: size, weight: .semibold).monospacedDigit())
+    // The system's own live timer text: it ticks without a timeline and
+    // reads "1:09", matching the menu bar item and the Clock app.
+    private func elapsedText(since start: Date, font: Font) -> some View {
+        Text(start, style: .timer)
+            .font(font.monospacedDigit())
             .foregroundStyle(primaryText)
-            .contentTransition(.identity)
     }
 
+    // All controls are system buttons: bordered (Liquid Glass on macOS 26)
+    // in small and mini sizes, with system press, focus and accessibility
+    // behaviour, instead of hand-drawn capsules.
     private func primaryButton(
         _ label: String,
         systemImage: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Label(label, systemImage: systemImage)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(primaryText)
-                .padding(.horizontal, 9)
-                .frame(height: control)
-                .background(actionColor, in: Capsule())
-        }
-        .buttonStyle(PressableButtonStyle())
-        .help(label)
-        .accessibilityLabel(label)
+        Button(label, systemImage: systemImage, action: action)
+            .modifier(SystemButtonStyle(prominent: true))
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .help(label)
     }
 
     private func actionButton(_ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(primaryText)
-                .padding(.horizontal, 8)
-                .frame(height: control)
-                .background(elevated, in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(PressableButtonStyle())
+        Button(label, action: action)
+            .modifier(SystemButtonStyle(prominent: false))
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
     }
 
     private func iconButton(
@@ -556,134 +561,78 @@ struct NotchView: View {
         systemImage: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(primaryText)
-                .frame(width: control, height: control)
-                .background(elevated, in: Circle())
-        }
-        .buttonStyle(PressableButtonStyle())
-        .help(label)
-        .accessibilityLabel(label)
+        Button(label, systemImage: systemImage, action: action)
+            .labelStyle(.iconOnly)
+            .modifier(SystemButtonStyle(prominent: false))
+            .buttonBorderShape(.circle)
+            .controlSize(.small)
+            .help(label)
     }
 
+    // A real toggle in button style: on and off states, and the accessibility
+    // value, come from the system.
     private func sourceToggle(
-        label: String,
+        _ label: String,
         systemImage: String,
         isIncluded: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(isIncluded ? primaryText : secondaryText)
+        Toggle(isOn: Binding(get: { isIncluded }, set: { _ in action() })) {
+            Label(label, systemImage: systemImage)
                 .contentTransition(.symbolEffect(.replace))
-                .animation(.snappy(duration: 0.2), value: isIncluded)
-                .frame(width: control, height: control)
-                .background(elevated, in: Circle())
-                .overlay {
-                    if !isIncluded {
-                        Circle().stroke(Color.white.opacity(0.08), lineWidth: 1)
-                    }
-                }
         }
-        .buttonStyle(PressableButtonStyle())
-        .help(label)
-        .accessibilityLabel(label)
+        .toggleStyle(.button)
+        .labelStyle(.iconOnly)
+        .modifier(SystemButtonStyle(prominent: false))
+        .buttonBorderShape(.circle)
+        .controlSize(.small)
+        .help(isIncluded ? "\(label) is recorded" : "\(label) is not recorded")
     }
 
     private var stopButton: some View {
-        Button(action: model.stopRecording) {
-            Image(systemName: "stop.fill")
-                .font(.system(size: 8, weight: .bold))
-                .foregroundStyle(primaryText)
-                .frame(width: control, height: control)
-                .background(recordingColor, in: Circle())
-        }
-        .buttonStyle(PressableButtonStyle())
-        .help("Stop recording")
-        .accessibilityLabel("Stop recording")
-    }
-
-    private static func elapsedString(_ duration: TimeInterval) -> String {
-        let seconds = max(0, Int(duration))
-        let hours = seconds / 3600
-        let minutes = (seconds % 3600) / 60
-        let remainingSeconds = seconds % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, remainingSeconds)
-        }
-        return String(format: "%02d:%02d", minutes, remainingSeconds)
+        Button("Stop Recording", systemImage: "stop.fill", action: model.stopRecording)
+            .labelStyle(.iconOnly)
+            .modifier(SystemButtonStyle(prominent: true))
+            .buttonBorderShape(.circle)
+            .tint(recordingColor)
+            .controlSize(.small)
+            .help("Stop recording")
     }
 }
 
-// The recording dot swells slightly with the microphone level, so the notch
-// shows that audio is coming in. It is solid otherwise: slow looping pulses
-// and glows are not a native idiom.
+// Liquid Glass buttons where the SDK and OS have them, the standard bordered
+// styles before that.
+private struct SystemButtonStyle: ViewModifier {
+    let prominent: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            if prominent {
+                content.buttonStyle(.glassProminent)
+            } else {
+                content.buttonStyle(.glass)
+            }
+        } else if prominent {
+            content.buttonStyle(.borderedProminent)
+        } else {
+            content.buttonStyle(.bordered)
+        }
+    }
+}
+
+// The recording dot is an SF Symbol with the system's breathe effect, the
+// idiom macOS and iOS use for live capture. Reduce Motion stills it.
 private struct RecordingDot: View {
     let color: Color
-    let size: CGFloat
-    var hitSize: CGFloat = 26
-    var level: @MainActor () -> Float = { 0 }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var appeared = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: reduceMotion)) { _ in
-            let swell = reduceMotion ? 0 : Self.normalized(level())
-            Circle()
-                .fill(color)
-                .frame(width: size, height: size)
-                .scaleEffect((appeared || reduceMotion ? 1 : 0.8) * (1 + 0.15 * swell))
-                .opacity(appeared || reduceMotion ? 1 : 0)
-                .animation(.spring(duration: 0.15, bounce: 0), value: swell)
-        }
-        .frame(width: hitSize, height: hitSize)
-        .onAppear {
-            withAnimation(.spring(duration: 0.3, bounce: 0.15)) {
-                appeared = true
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    // Speech RMS spans roughly −50 to −10 dBFS; quantised so the spring
-    // only retargets on visible changes.
-    private static func normalized(_ rms: Float) -> CGFloat {
-        let decibels = 20 * log10(max(rms, 0.000_01))
-        let value = min(1, max(0, (decibels + 50) / 40))
-        return (CGFloat(value) * 10).rounded() / 10
-    }
-}
-
-// A thin ring that fills with progress, or spins as an open arc while the
-// amount of work is unknown. Drawn by hand because the system spinner
-// ignores tint and is nearly invisible on black.
-private struct ProgressRing: View {
-    let progress: Double?
-    let color: Color
-    let track: Color
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var spinning = false
-
-    var body: some View {
-        ZStack {
-            Circle().stroke(track, lineWidth: 2)
-            Circle()
-                .trim(from: 0, to: progress.map { max(0.04, min(1, $0)) } ?? 0.28)
-                .stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .rotationEffect(.degrees(progress == nil && spinning ? 360 : 0))
-                .animation(.easeOut(duration: 0.3), value: progress)
-        }
-        .onAppear {
-            guard progress == nil, !reduceMotion else { return }
-            withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) {
-                spinning = true
-            }
-        }
-        .accessibilityHidden(true)
+        Image(systemName: "circle.fill")
+            .font(.system(size: 8))
+            .foregroundStyle(color)
+            .symbolEffect(.breathe.plain, options: .repeating, isActive: !reduceMotion)
+            .frame(width: 12, height: 12)
+            .accessibilityHidden(true)
     }
 }
 
@@ -730,23 +679,6 @@ private struct ContentEffect: ViewModifier {
             .opacity(opacity)
             .scaleEffect(scale, anchor: .top)
             .blur(radius: blur)
-    }
-}
-
-// Press feedback: a quick, slight shrink while held, released with a spring.
-private struct PressableButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .brightness(configuration.isPressed ? -0.06 : 0)
-            .animation(
-                configuration.isPressed
-                    ? .easeOut(duration: 0.1)
-                    : .spring(duration: 0.2, bounce: 0),
-                value: configuration.isPressed
-            )
     }
 }
 

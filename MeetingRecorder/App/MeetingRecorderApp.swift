@@ -133,7 +133,12 @@ struct MenuBarIcon: View {
     // the dot and the time are drawn into one image, re-rendered each second.
     @ViewBuilder
     private var label: some View {
-        if case let .recording(session) = model.phase {
+        if case .recording = model.phase, model.settings.showsNotchOverlay {
+            // The overlay beside the camera already shows the time; the menu
+            // bar keeps only the red dot, so the time isn't shown twice.
+            Image(nsImage: Self.recordingDotOnly)
+                .accessibilityLabel("Meeting Recorder, recording")
+        } else if case let .recording(session) = model.phase {
             Image(nsImage: Self.recordingImage(elapsed: now.timeIntervalSince(session.startedAt)))
                 .accessibilityLabel("Meeting Recorder, recording")
                 .task(id: session.startedAt) {
@@ -147,6 +152,18 @@ struct MenuBarIcon: View {
             Label("Meeting Recorder", systemImage: symbolName)
         }
     }
+
+    private static let recordingDotOnly: NSImage = {
+        let dot: CGFloat = 8
+        let image = NSImage(size: NSSize(width: dot, height: 16), flipped: false) { rect in
+            NSColor.systemRed.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 0, y: (rect.height - dot) / 2, width: dot, height: dot)).fill()
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = "Recording"
+        return image
+    }()
 
     static func elapsedText(_ elapsed: TimeInterval) -> String {
         let total = max(0, Int(elapsed))

@@ -51,6 +51,10 @@ Each moment uses the surface macOS expects for it:
 
 Revisit Live Activities when a later SDK opens them on macOS.
 
+### System controls only
+
+Every control in the overlay is a system one: `Button` with the Liquid Glass styles (`.glass`, `.glassProminent`) on macOS 26 and `.bordered`/`.borderedProminent` before, `Toggle` in `.button` style for Microphone and Call Audio, `ProgressView` for progress, `Text(_:style: .timer)` for the elapsed time, SF Symbols with system symbol effects (breathe for the recording dot, bounce for the saved check), the meeting app's own icon from Launch Services, and text styles with `.primary`/`.secondary`. The black surface is the one custom piece: it has to match the camera hardware, and there is no system material or API for that. The menu bar item is a `MenuBarExtra` (a system status item with a native menu), and results use UserNotifications.
+
 ### Per-Mac geometry
 
 Nothing about the housing is hard-coded. The overlay measures the screen it sits on (`NotchGeometry`): the housing's width and depth from the auxiliary top areas, and the menu bar's height. Every state is that centre gap plus a wing either side, so content hugs a 59 pt OLED camera pill and a 185 pt notch alike. Expanded states end flush with the menu bar. A screen with no housing (Mac mini, iMac, external display) gets wings that meet in the middle, and no idle surface.

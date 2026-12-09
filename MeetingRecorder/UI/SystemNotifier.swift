@@ -40,7 +40,7 @@ struct SystemNotice: Equatable {
                 : "\(candidate.appName) call detected."
             return SystemNotice(kind: .prompt, title: "Record this meeting?", body: body, recordID: nil, playsSound: true)
         case let .completed(record):
-            return SystemNotice(kind: .saved, title: "Meeting notes saved", body: record.title, recordID: record.id, playsSound: false)
+            return SystemNotice(kind: .saved, title: "Notes saved", body: record.title, recordID: record.id, playsSound: false)
         case let .failed(message, audioURL):
             return SystemNotice(
                 kind: audioURL == nil ? .failed : .failedRetryable,
@@ -56,13 +56,18 @@ struct SystemNotice: Equatable {
 
     // With the overlay on, live moments (the prompt, a recording warning)
     // show there, next to the camera, and a notification would only repeat
-    // them. Results still arrive as notifications either way: they stay in
-    // Notification Center with their actions after the overlay has gone.
+    // them. Results are always posted so they stay in Notification Center
+    // with their actions, but with the overlay on they arrive quietly (see
+    // bannerShown), because the overlay has already announced them.
     func isPosted(withOverlay overlay: Bool) -> Bool {
         switch kind {
         case .prompt, .warning: !overlay
         case .saved, .failed, .failedRetryable: true
         }
+    }
+
+    func bannerShown(withOverlay overlay: Bool) -> Bool {
+        !overlay
     }
 
     static func forRecordingWarning(_ warning: String) -> SystemNotice {
@@ -151,10 +156,9 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
         if case .prompt = phase {} else {
             withdraw("prompt")
         }
-        guard let notice = SystemNotice.forPhase(phase),
-              notice.isPosted(withOverlay: model.settings.showsNotchOverlay)
-        else { return }
-        post(notice)
+        let overlay = model.settings.showsNotchOverlay
+        guard let notice = SystemNotice.forPhase(phase), notice.isPosted(withOverlay: overlay) else { return }
+        post(notice, quietly: !notice.bannerShown(withOverlay: overlay))
     }
 
     private func recordingWarningDidChange(to warning: String?) {
@@ -165,16 +169,24 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
         post(.forRecordingWarning(warning))
     }
 
-    private func post(_ notice: SystemNotice) {
+    private func post(_ notice: SystemNotice, quietly: Bool = false) {
         let content = UNMutableNotificationContent()
         content.title = notice.title
         content.body = notice.body
         content.categoryIdentifier = notice.kind.rawValue
         content.threadIdentifier = notice.identifier
-        if notice.playsSound { content.sound = .default }
-        if let recordID = notice.recordID {
-            content.userInfo = ["recordID": recordID.uuidString]
+        var userInfo: [String: Any] = [:]
+        if quietly {
+            // Straight to Notification Center: no banner, no sound.
+            content.interruptionLevel = .passive
+            userInfo["quiet"] = true
+        } else if notice.playsSound {
+            content.sound = .default
         }
+        if let recordID = notice.recordID {
+            userInfo["recordID"] = recordID.uuidString
+        }
+        content.userInfo = userInfo
         let request = UNNotificationRequest(identifier: notice.identifier, content: content, trigger: nil)
         center.add(request)
     }
@@ -190,7 +202,8 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        let quiet = notification.request.content.userInfo["quiet"] as? Bool ?? false
+        return quiet ? [.list] : [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(
