@@ -58,6 +58,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var microphoneAuthorized = false
     @Published private(set) var screenAuthorized = false
     @Published private(set) var calendarAuthorized = false
+    @Published private(set) var microphoneAccessState: AccessState = .notAsked
+    @Published private(set) var screenAccessState: AccessState = .notAsked
+    @Published private(set) var calendarAccessState: AccessState = .notAsked
     @Published private(set) var microphoneIncluded = true
     @Published private(set) var systemAudioIncluded = true
     @Published private(set) var notchCollapsed = false
@@ -482,6 +485,34 @@ final class AppModel: ObservableObject {
     func requestCapturePermissions() async {
         _ = await recorder.requestPermissions()
         refreshPermissionState()
+    }
+
+    private static let askedForScreenKey = "askedForScreenCapture"
+
+    var needsRecordingAccess: Bool { !microphoneAuthorized || !screenAuthorized }
+
+    func requestMicrophoneAccess() async {
+        _ = await AVCaptureDevice.requestAccess(for: .audio)
+        refreshPermissionState()
+    }
+
+    func requestScreenAccess() {
+        let askedBefore = UserDefaults.standard.bool(forKey: Self.askedForScreenKey)
+        UserDefaults.standard.set(true, forKey: Self.askedForScreenKey)
+        // The system prompt only appears the first time; after that, only
+        // System Settings can grant it.
+        if !CGRequestScreenCaptureAccess(), askedBefore {
+            openPrivacySettings(for: .screen)
+        }
+        refreshPermissionState()
+    }
+
+    enum PrivacyPane {
+        case microphone, screen
+    }
+
+    func openPrivacySettings(for pane: PrivacyPane) {
+        openPrivacySettings(pane: pane == .microphone ? "Privacy_Microphone" : "Privacy_ScreenCapture")
     }
 
     func openRecordingPrivacySettings() {
@@ -1103,9 +1134,26 @@ final class AppModel: ObservableObject {
 
     func refreshPermissionState() {
         hasAPIKey = KeychainStore.hasAPIKey()
-        microphoneAuthorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        let microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        microphoneAuthorized = microphoneStatus == .authorized
+        microphoneAccessState = switch microphoneStatus {
+        case .authorized: .allowed
+        case .notDetermined: .notAsked
+        default: .denied
+        }
         screenAuthorized = CGPreflightScreenCaptureAccess()
-        calendarAuthorized = EKEventStore.authorizationStatus(for: .event) == .fullAccess
+        // macOS reports screen capture only as allowed or not; once the app
+        // has asked, the system prompt won't show again.
+        screenAccessState = screenAuthorized
+            ? .allowed
+            : (UserDefaults.standard.bool(forKey: Self.askedForScreenKey) ? .denied : .notAsked)
+        let calendarStatus = EKEventStore.authorizationStatus(for: .event)
+        calendarAuthorized = calendarStatus == .fullAccess
+        calendarAccessState = switch calendarStatus {
+        case .fullAccess: .allowed
+        case .notDetermined: .notAsked
+        default: .denied
+        }
         if settings.calendarBackup, calendarAuthorized {
             calendarMonitor.start()
         } else {

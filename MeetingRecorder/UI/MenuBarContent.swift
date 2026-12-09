@@ -6,6 +6,13 @@ struct MenuBarContent: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        // A re-signed or new install loses its grants; say so here rather
+        // than when a recording fails.
+        if model.needsRecordingAccess {
+            Button("Recording Access Needed…", systemImage: "exclamationmark.triangle", action: model.openSettings)
+            Divider()
+        }
+
         // A meeting waiting for an answer comes first, so the question is
         // still here after its notification banner has gone.
         if case let .prompt(candidate) = model.phase {
@@ -67,13 +74,13 @@ struct MenuBarContent: View {
             openWindow(id: "transcripts")
             NSApp.activate(ignoringOtherApps: true)
         }
-        Button("Show Transcript Folder", systemImage: "folder", action: model.revealTranscripts)
 
         Divider()
 
-        SettingsLink {
-            Label("Settings…", systemImage: "gearshape")
-        }
+        // Opened from a menu bar app, Settings has to bring the app forward
+        // or it lands behind the frontmost window.
+        Button("Settings…", action: model.openSettings)
+            .keyboardShortcut(",")
         Button("Help", systemImage: "questionmark.circle") {
             NSWorkspace.shared.open(AppLinks.help)
         }
@@ -81,8 +88,9 @@ struct MenuBarContent: View {
             NSApp.activate(ignoringOtherApps: true)
             NSApp.orderFrontStandardAboutPanel(nil)
         }
-        Button("Quit Meeting Recorder", systemImage: "power") {
+        Button("Quit Meeting Recorder") {
             NSApp.terminate(nil)
         }
+        .keyboardShortcut("q")
     }
 }

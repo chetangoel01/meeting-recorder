@@ -84,7 +84,7 @@ struct TranscriptHistoryView: View {
     private var sidebar: some View {
         List(selection: $selection) {
             Section("Library") {
-                Label("All meetings", systemImage: "tray.full")
+                Label("All meetings", systemImage: "tray.2")
                     .badge(model.transcripts.count)
                     .tag(LibrarySelection.all)
                 Label("Unfiled", systemImage: "tray")
@@ -486,32 +486,29 @@ private struct JobRow: View {
     }
 }
 
-// Mail-style row: title with the date right-aligned, then a quiet second line.
+// The title gets the full width (up to two lines); date, length and folder
+// share a quiet second line, so titles aren't cut short by the date.
 private struct MeetingRow: View {
     let record: TranscriptRecord
     let showsFolder: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(record.title)
-                    .font(.body.weight(.medium))
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Text(Self.compactDate(record.startedAt))
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .layoutPriority(1)
-            }
+            Text(record.title)
+                .font(.body.weight(.medium))
+                .lineLimit(2)
             HStack(spacing: 4) {
+                Text(Self.compactDate(record.startedAt))
                 if record.duration > 0 {
+                    Text("·")
                     Text("\(max(1, Int(record.duration / 60))) min")
                 }
                 if showsFolder, let folder = record.folder {
-                    if record.duration > 0 { Text("·") }
+                    Text("·")
                     Text(folder)
                 }
                 if record.duration == 0, !showsFolder || record.folder == nil {
+                    Text("·")
                     Text(record.sourceApplication)
                 }
             }
@@ -589,6 +586,7 @@ private struct NoteDetailView: View {
         }
         .id(record.id)
         .background(Color(nsColor: .textBackgroundColor))
+        .modifier(SoftTopScrollEdge())
         .toolbar {
             ToolbarItem(placement: .principal) {
                 if record.analysis != nil {
@@ -711,9 +709,6 @@ private struct MeetingInfoView: View {
             }
             Divider()
             HStack(spacing: 8) {
-                Button("Show in Finder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([record.markdownURL])
-                }
                 if let audioURL = record.audioURL,
                    FileManager.default.fileExists(atPath: audioURL.path) {
                     Button("Show Audio") {
@@ -789,7 +784,7 @@ private struct MarkdownSectionsView: View {
 
 // Renders "**Speaker** [0:00]" blocks as a conversation: speaker and time on
 // a quiet label line, the utterance as readable body text.
-private struct TranscriptView: View {
+struct TranscriptView: View {
     private struct Block: Identifiable {
         let id: Int
         let speaker: String?
@@ -826,24 +821,53 @@ private struct TranscriptView: View {
     }
 
     private var blocks: [Block] {
-        text.components(separatedBy: "\n\n").enumerated().map { index, paragraph in
+        Self.parse(text).enumerated().map { index, block in
+            Block(id: index, speaker: block.speaker, timestamp: block.timestamp, text: block.text)
+        }
+    }
+
+    struct ParsedBlock: Equatable {
+        let speaker: String?
+        let timestamp: String?
+        let text: String
+    }
+
+    // "**Speaker** [0:00]" on its own line, or "**Speaker:** text" with the
+    // utterance on the same line: anything after the name and an optional
+    // [m:ss] is the start of the body.
+    static func parse(_ text: String) -> [ParsedBlock] {
+        text.components(separatedBy: "\n\n").map { paragraph in
             let lines = paragraph.components(separatedBy: "\n")
-            if let header = lines.first,
-               header.hasPrefix("**"),
-               let nameEnd = header.range(of: "**", range: header.index(header.startIndex, offsetBy: 2)..<header.endIndex) {
-                let speaker = String(header[header.index(header.startIndex, offsetBy: 2)..<nameEnd.lowerBound])
-                let remainder = header[nameEnd.upperBound...].trimmingCharacters(in: .whitespaces)
-                let timestamp = remainder.hasPrefix("[") && remainder.hasSuffix("]")
-                    ? String(remainder.dropFirst().dropLast())
-                    : nil
-                return Block(
-                    id: index,
-                    speaker: speaker,
-                    timestamp: timestamp,
-                    text: lines.dropFirst().joined(separator: "\n")
-                )
+            guard let header = lines.first,
+                  header.hasPrefix("**"),
+                  let nameEnd = header.range(of: "**", range: header.index(header.startIndex, offsetBy: 2)..<header.endIndex)
+            else {
+                return ParsedBlock(speaker: nil, timestamp: nil, text: paragraph)
             }
-            return Block(id: index, speaker: nil, timestamp: nil, text: paragraph)
+            var speaker = String(header[header.index(header.startIndex, offsetBy: 2)..<nameEnd.lowerBound])
+                .trimmingCharacters(in: .whitespaces)
+            if speaker.hasSuffix(":") { speaker.removeLast() }
+            var remainder = header[nameEnd.upperBound...].trimmingCharacters(in: .whitespaces)
+            if remainder.hasPrefix(":") { remainder = String(remainder.dropFirst()).trimmingCharacters(in: .whitespaces) }
+            var timestamp: String?
+            if remainder.hasPrefix("["), let close = remainder.firstIndex(of: "]") {
+                timestamp = String(remainder[remainder.index(after: remainder.startIndex)..<close])
+                remainder = String(remainder[remainder.index(after: close)...]).trimmingCharacters(in: .whitespaces)
+            }
+            let body = ([remainder].filter { !$0.isEmpty } + lines.dropFirst()).joined(separator: "\n")
+            return ParsedBlock(speaker: speaker, timestamp: timestamp, text: body)
+        }
+    }
+}
+
+// Notes and Transcript share one scroll view; give its top edge the same
+// soft system scroll-edge effect in both, instead of a hairline in one.
+private struct SoftTopScrollEdge: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            content
         }
     }
 }
