@@ -379,9 +379,10 @@ private extension View {
     }
 }
 
-// A native pop-up of OpenRouter's models, grouped by provider, each with its
-// price. A model that isn't in the list (typed before, or not listed yet)
-// stays selectable, and "Other…" takes any model ID.
+// A native menu of OpenRouter's models, each with its price. A short list
+// (speech-to-text) is one pop-up with provider sections; a long one (hundreds
+// of text models) puts each provider in a submenu so the menu fits on screen.
+// A model that isn't listed stays selected, and "Other…" takes any model ID.
 private struct ModelPicker: View {
     @Binding var selection: String
     let models: [CatalogModel]
@@ -391,6 +392,12 @@ private struct ModelPicker: View {
     @State private var customID = ""
 
     private static let otherTag = "\u{0}other"
+    private static let flatLimit = 60
+    // Labs whose models people pick most; the rest go under More Providers.
+    private static let leadingProviders: Set<String> = [
+        "anthropic", "deepseek", "google", "meta-llama", "mistralai",
+        "moonshotai", "openai", "qwen", "x-ai", "z-ai",
+    ]
 
     private var providers: [(String, [CatalogModel])] {
         Dictionary(grouping: models, by: \.provider)
@@ -398,31 +405,26 @@ private struct ModelPicker: View {
             .map { ($0.key, $0.value) }
     }
 
-    var body: some View {
-        Picker("Model", selection: Binding(
+    private var choice: Binding<String> {
+        Binding(
             get: { selection },
             set: { newValue in
                 if newValue == Self.otherTag {
-                    customID = selection
-                    editingCustom = true
+                    askForCustomID()
                 } else {
                     selection = newValue
                 }
             }
-        )) {
-            if !models.contains(where: { $0.id == selection }) {
-                Text(selection.isEmpty ? placeholder : selection).tag(selection)
-                Divider()
+        )
+    }
+
+    var body: some View {
+        Group {
+            if models.count > Self.flatLimit {
+                submenus
+            } else {
+                flat
             }
-            ForEach(providers, id: \.0) { provider, models in
-                Section(provider) {
-                    ForEach(models) { model in
-                        Text("\(model.shortName)  ·  \(Self.shortPrice(pricing(model)))").tag(model.id)
-                    }
-                }
-            }
-            Divider()
-            Text("Other…").tag(Self.otherTag)
         }
         .help(selection)
         .alert("Model ID", isPresented: $editingCustom) {
@@ -437,16 +439,91 @@ private struct ModelPicker: View {
         }
     }
 
+    private var flat: some View {
+        Picker("Model", selection: choice) {
+            if !models.contains(where: { $0.id == selection }) {
+                Text(selection.isEmpty ? placeholder : selection).tag(selection)
+                Divider()
+            }
+            ForEach(providers, id: \.0) { provider, models in
+                Section(provider) {
+                    ForEach(models) { row($0) }
+                }
+            }
+            Divider()
+            Text("Other…").tag(Self.otherTag)
+        }
+    }
+
+    private var submenus: some View {
+        let groups = providers
+        return LabeledContent("Model") {
+            Menu {
+                // The current model first, checked, so it's always findable.
+                Picker("Current", selection: choice) {
+                    if let current = models.first(where: { $0.id == selection }) {
+                        row(current)
+                    } else {
+                        Text(selection.isEmpty ? placeholder : selection).tag(selection)
+                    }
+                }
+                .pickerStyle(.inline)
+                Divider()
+                ForEach(groups.filter { Self.leadingProviders.contains($0.0) }, id: \.0) { provider, models in
+                    providerMenu(provider, models)
+                }
+                Menu("More Providers") {
+                    ForEach(groups.filter { !Self.leadingProviders.contains($0.0) }, id: \.0) { provider, models in
+                        providerMenu(provider, models)
+                    }
+                }
+                Divider()
+                Button("Other…") { askForCustomID() }
+            } label: {
+                Text(currentLabel)
+            }
+            .fixedSize()
+        }
+    }
+
+    private func providerMenu(_ provider: String, _ models: [CatalogModel]) -> some View {
+        Menu(provider) {
+            Picker(provider, selection: choice) {
+                ForEach(models) { row($0) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        }
+    }
+
+    // Name, with the price as the menu item's subtitle so prices line up.
+    private func row(_ model: CatalogModel) -> some View {
+        VStack(alignment: .leading) {
+            Text(model.shortName)
+            Text(Self.shortPrice(pricing(model)))
+        }
+        .tag(model.id)
+    }
+
+    private var currentLabel: String {
+        models.first(where: { $0.id == selection })?.shortName ?? (selection.isEmpty ? placeholder : selection)
+    }
+
+    private func askForCustomID() {
+        customID = selection
+        editingCustom = true
+    }
+
     static func shortPrice(_ pricing: ModelPricing) -> String {
         switch pricing {
         case let .perSecond(price):
-            return "\(CostEstimate.dollars(price * 3600))/hr"
+            return "\(CostEstimate.dollars(price * 3600)) per hour of audio"
         case let .perToken(prompt, completion):
-            return "\(CostEstimate.dollars(prompt * 1_000_000))/\(CostEstimate.dollars(completion * 1_000_000)) per M"
+            return "\(CostEstimate.perMillion(prompt)) in · \(CostEstimate.perMillion(completion)) out per M tokens"
         case .free:
             return "Free"
         case .unknown:
-            return "—"
+            return "Price not listed"
         }
     }
 }

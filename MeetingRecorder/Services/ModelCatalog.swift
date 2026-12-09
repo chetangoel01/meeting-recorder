@@ -100,13 +100,22 @@ enum CostEstimate {
         return String(format: "$%.2f", amount)
     }
 
+    // Token prices per million, to the cent, as providers publish them:
+    // "$0.70", "$15.00"; only prices under a dime keep a third decimal.
+    static func perMillion(_ pricePerToken: Double) -> String {
+        let amount = pricePerToken * 1_000_000
+        if amount == 0 { return "Free" }
+        if amount < 0.1 { return dollars(amount) }
+        return String(format: "$%.2f", amount)
+    }
+
     // The model's own price, the way providers publish it.
     static func priceLabel(_ pricing: ModelPricing) -> String {
         switch pricing {
         case let .perSecond(price):
-            return "\(dollars(price * 60)) per minute of audio"
+            return "\(dollars(price * 3600)) per hour of audio"
         case let .perToken(prompt, completion):
-            return "\(dollars(prompt * 1_000_000)) in · \(dollars(completion * 1_000_000)) out per million tokens"
+            return "\(perMillion(prompt)) in · \(perMillion(completion)) out per million tokens"
         case .free:
             return "Free"
         case .unknown:
@@ -138,7 +147,7 @@ final class ModelCatalog: ObservableObject {
         self.session = session
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "MeetingRecorder", directoryHint: .isDirectory)
-        cacheURL = support.appending(path: "openrouter-models.json")
+        cacheURL = support.appending(path: "openrouter-models-v2.json")
         loadCache()
     }
 
@@ -190,13 +199,22 @@ final class ModelCatalog: ObservableObject {
                     let prompt: String?
                     let completion: String?
                 }
+                struct Architecture: Decodable {
+                    let output_modalities: [String]?
+                }
                 let id: String
                 let name: String?
                 let pricing: Pricing?
+                let architecture: Architecture?
             }
             let data: [Model]
         }
         return try JSONDecoder().decode(Listing.self, from: data).data
+            // Not for writing notes or transcripts: image generators, the
+            // half-price batch endpoints (hours of delay), and "~" aliases
+            // that duplicate a listed model.
+            .filter { !($0.architecture?.output_modalities ?? []).contains("image") }
+            .filter { !$0.id.hasSuffix(":batch") && !$0.id.hasPrefix("~") }
             .map {
                 CatalogModel(
                     id: $0.id,

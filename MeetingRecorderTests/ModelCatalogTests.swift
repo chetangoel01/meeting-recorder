@@ -11,7 +11,10 @@ final class ModelCatalogTests: XCTestCase {
         {"data": [
           {"id": "openai/whisper-1", "name": "OpenAI: Whisper", "pricing": {"prompt": "0.0001", "completion": "0"}},
           {"id": "openrouter/auto", "name": "Auto Router", "pricing": {"prompt": "-1", "completion": "-1"}},
-          {"id": "anthropic/claude-x", "pricing": {"prompt": "0.000003", "completion": "0.000015"}}
+          {"id": "anthropic/claude-x", "pricing": {"prompt": "0.000003", "completion": "0.000015"}},
+          {"id": "google/nano-image", "architecture": {"output_modalities": ["image", "text"]}, "pricing": {"prompt": "0.0000003", "completion": "0.0000025"}},
+          {"id": "deepseek/deepseek-v4:batch", "pricing": {"prompt": "0.0000001", "completion": "0.0000002"}},
+          {"id": "~anthropic/claude-latest", "pricing": {"prompt": "0.000003", "completion": "0.000015"}}
         ]}
         """
         let models = try ModelCatalog.decode(Data(json.utf8))
@@ -64,8 +67,10 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertEqual(CostEstimate.dollars(0.0004), "<$0.001")
         XCTAssertEqual(CostEstimate.dollars(0.054), "$0.054")
         XCTAssertEqual(CostEstimate.dollars(1.2), "$1.20")
-        XCTAssertEqual(CostEstimate.priceLabel(.perSecond(0.0001)), "$0.006 per minute of audio")
+        XCTAssertEqual(CostEstimate.priceLabel(.perSecond(0.0000075)), "$0.027 per hour of audio")
         XCTAssertEqual(CostEstimate.priceLabel(.perToken(prompt: 0.000003, completion: 0.000015)),
                        "$3.00 in · $15.00 out per million tokens")
+        XCTAssertEqual(CostEstimate.perMillion(0.000000696), "$0.70")
+        XCTAssertEqual(CostEstimate.perMillion(0.00000002), "$0.020")
     }
 }
