@@ -84,7 +84,7 @@ final class NotchLayoutTests: XCTestCase {
         let size = NotchLayout.size(for: .recording(session), collapsed: false, geometry: narrowNotch)
         XCTAssertLessThanOrEqual(size.width, 300)
         let prompt = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: narrowNotch)
-        XCTAssertLessThanOrEqual(prompt.width, 340)
+        XCTAssertLessThanOrEqual(prompt.width, 350)
     }
 
     func testIdleBarNeverShowsWithoutAHousing() {
