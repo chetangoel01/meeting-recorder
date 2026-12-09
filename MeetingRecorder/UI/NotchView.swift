@@ -83,6 +83,10 @@ struct NotchView: View {
         )) { await tuckRecordingIfSettled() }
         .simultaneousGesture(dismissGesture)
         .preferredColorScheme(.dark)
+        // The panel is never key (it must not steal focus from the call), so
+        // AppKit would draw every system control in its inactive, greyed-out
+        // look. The overlay is always the active surface while it shows.
+        .environment(\.controlActiveState, .key)
         .accessibilityHint(model.phase.isIdle ? "" : "Drag upward to tuck into the notch")
     }
 
@@ -510,7 +514,8 @@ struct NotchView: View {
                     }
                 }
                 .progressViewStyle(.circular)
-                .controlSize(.mini)
+                .controlSize(.small)
+                .tint(actionColor)
                 Text(title)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(primaryText)
@@ -544,6 +549,7 @@ struct NotchView: View {
     ) -> some View {
         Button(label, systemImage: systemImage, action: action)
             .modifier(SystemButtonStyle(prominent: true))
+            .tint(actionColor)
             .buttonBorderShape(.capsule)
             .controlSize(.small)
             .help(label)

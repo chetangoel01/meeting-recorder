@@ -177,8 +177,8 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
         content.threadIdentifier = notice.identifier
         var userInfo: [String: Any] = [:]
         if quietly {
-            // Straight to Notification Center: no banner, no sound.
-            content.interruptionLevel = .passive
+            // Straight to Notification Center: no banner, no sound (see
+            // willPresent).
             userInfo["quiet"] = true
         } else if notice.playsSound {
             content.sound = .default
