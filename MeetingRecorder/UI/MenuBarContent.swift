@@ -42,7 +42,7 @@ struct MenuBarContent: View {
                 : "\(model.processingQueue.queuedCount) meetings waiting to transcribe")
         }
         if !model.processingQueue.failed.isEmpty {
-            Button("\(model.processingQueue.failed.count) failed — Open Library", systemImage: "exclamationmark.triangle") {
+            Button("\(model.processingQueue.failed.count) Failed — Open Library", systemImage: "exclamationmark.triangle") {
                 openWindow(id: "transcripts")
                 NSApp.activate(ignoringOtherApps: true)
             }
