@@ -40,7 +40,13 @@ struct TranscriptHistoryView: View {
         }
         .onAppear {
             model.reloadTranscripts()
-            selectedRecordID = selectedRecordID ?? filteredRecords.first?.id
+            selectedRecordID = model.requestedRecordID ?? selectedRecordID ?? filteredRecords.first?.id
+        }
+        // Opened from a "notes saved" notification: show that meeting.
+        .onChange(of: model.libraryOpenRequest) {
+            guard let id = model.requestedRecordID else { return }
+            selection = .all
+            selectedRecordID = id
         }
         .dropDestination(for: URL.self) { urls, _ in
             guard model.canStartWork, let url = urls.first else { return false }

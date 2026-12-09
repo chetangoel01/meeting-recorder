@@ -66,8 +66,16 @@ private struct GeneralSettingsPane: View {
             }
 
             Section {
+                LabeledContent("Notifications") {
+                    Button("Open Notification Settings…", action: openNotificationSettings)
+                }
+                Text("Meetings to record, saved notes, and problems arrive as notifications with action buttons. While recording, the menu bar item shows a red dot and the elapsed time.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Show live controls at the top of the screen", isOn: $settings.showsNotchOverlay)
                 Toggle("Rest at the camera notch when idle", isOn: $settings.showsIdleNotchBar)
-                Text("The idle bar is sized to disappear into the camera housing. On a Mac without a notch it shows as a dark bar across the middle of the menu bar — turn it off and the overlay stays hidden until there is something to show. Prompts, recording controls, and status appear the same either way.")
+                    .disabled(!settings.showsNotchOverlay)
+                Text("An optional overlay around the camera, sized to each Mac. While it is on, it shows prompts and results instead of notifications.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -97,6 +105,13 @@ private struct GeneralSettingsPane: View {
         }
         .formStyle(.grouped)
         .onAppear { microphones = ScreenAudioRecorder.availableMicrophones() }
+    }
+
+    private func openNotificationSettings() {
+        let bundleID = Bundle.main.bundleIdentifier ?? ""
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(bundleID)") {
+            NSWorkspace.shared.open(url)
+        }
     }
 }
 

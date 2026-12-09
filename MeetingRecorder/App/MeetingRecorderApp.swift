@@ -26,8 +26,15 @@ struct MeetingRecorderApp: App {
         }
     }
 
+    private static let promptSymbol = ["record.circle.badge.questionmark", "smallcircle.filled.circle"]
+        .first { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil } ?? "record.circle"
+
     private var menuBarSymbol: String {
-        if model.phase.isRecording {
+        if case .prompt = model.phase {
+            // A meeting is waiting for an answer; the badge persists after
+            // the notification banner has gone.
+            Self.promptSymbol
+        } else if model.phase.isRecording {
             "record.circle.fill"
         } else if model.processingStatus != nil {
             "waveform.circle"
@@ -76,8 +83,10 @@ private struct MenuBarIcon: View {
     @Environment(\.openSettings) private var openSettings
     @State private var handledSettingsRequest = 0
 
+    @State private var handledLibraryRequest = 0
+
     var body: some View {
-        Label("Meeting Recorder", systemImage: symbolName)
+        label
             // The label lives for the whole session, so it is the one view
             // that can always reach openSettings — including at launch, when
             // AppModel asks for Settings before any window exists.
@@ -87,6 +96,12 @@ private struct MenuBarIcon: View {
                 try? await Task.sleep(for: .milliseconds(400))
                 NSApp.activate(ignoringOtherApps: true)
                 openSettings()
+            }
+            .task(id: model.libraryOpenRequest) {
+                guard model.libraryOpenRequest > handledLibraryRequest else { return }
+                handledLibraryRequest = model.libraryOpenRequest
+                openWindow(id: "transcripts")
+                NSApp.activate(ignoringOtherApps: true)
             }
             .task {
 #if DEBUG
@@ -107,4 +122,32 @@ private struct MenuBarIcon: View {
 #endif
             }
     }
+
+    // While recording, the item becomes a red dot and a running timer — the
+    // ongoing state macOS apps keep in the menu bar. Everything else uses a
+    // template symbol that follows the menu bar's appearance.
+    @ViewBuilder
+    private var label: some View {
+        if case let .recording(session) = model.phase {
+            HStack(spacing: 4) {
+                Image(nsImage: Self.recordingDot)
+                Text(timerInterval: session.startedAt...Date.distantFuture, countsDown: false)
+                    .monospacedDigit()
+            }
+            .accessibilityLabel("Meeting Recorder, recording")
+        } else {
+            Label("Meeting Recorder", systemImage: symbolName)
+        }
+    }
+
+    // Menu bar extras render as templates; the recording dot is the one
+    // place colour carries meaning, so it is drawn as a non-template image.
+    private static let recordingDot: NSImage = {
+        let configuration = NSImage.SymbolConfiguration(pointSize: 10, weight: .bold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [.systemRed]))
+        let image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: "Recording")?
+            .withSymbolConfiguration(configuration) ?? NSImage()
+        image.isTemplate = false
+        return image
+    }()
 }

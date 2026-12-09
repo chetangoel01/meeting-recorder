@@ -75,13 +75,14 @@ final class NotchPanelController {
     }
 
     private func observeModel() {
-        Publishers.CombineLatest3(
+        Publishers.CombineLatest4(
             model.$phase.removeDuplicates(),
             model.$notchCollapsed.removeDuplicates(),
-            model.settings.$showsIdleNotchBar.removeDuplicates()
+            model.settings.$showsIdleNotchBar.removeDuplicates(),
+            model.settings.$showsNotchOverlay.removeDuplicates()
         )
             .receive(on: RunLoop.main)
-            .sink { [weak self] _, _, _ in
+            .sink { [weak self] _, _, _, _ in
                 // Published values change in willSet; read them after.
                 DispatchQueue.main.async { self?.applyCurrentVisibility() }
             }
@@ -96,6 +97,15 @@ final class NotchPanelController {
     }
 
     private func applyCurrentVisibility() {
+        // The overlay is opt-in; notifications and the menu bar item carry
+        // everything when it is off.
+        guard model.settings.showsNotchOverlay else {
+            hideWork?.cancel()
+            hideWork = nil
+            panel.orderOut(nil)
+            updatePointer()
+            return
+        }
         guard let screen = Self.preferredScreen else { return }
         updateGeometry(NotchGeometry.measure(screen))
         placeCanvas(on: screen)

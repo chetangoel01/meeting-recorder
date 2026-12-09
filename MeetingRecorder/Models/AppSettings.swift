@@ -14,6 +14,7 @@ final class AppSettings: ObservableObject {
         static let analysisPrompt = "analysisPrompt"
         static let obsidianVaultPath = "obsidianVaultPath"
         static let showsIdleNotchBar = "showsIdleNotchBar"
+        static let showsNotchOverlay = "showsNotchOverlay"
     }
 
     @Published var launchAtLogin: Bool {
@@ -68,6 +69,15 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(showsIdleNotchBar, forKey: Key.showsIdleNotchBar) }
     }
 
+    // The custom overlay at the top of the screen. Off by default: prompts and
+    // results arrive as system notifications and live state sits in the menu
+    // bar item, the way macOS apps are expected to behave. Turning it on adds
+    // the overlay (sized to each Mac's camera housing) and quiets the
+    // notifications it would duplicate.
+    @Published var showsNotchOverlay: Bool {
+        didSet { defaults.set(showsNotchOverlay, forKey: Key.showsNotchOverlay) }
+    }
+
     static let transcriptionLanguages: [(code: String, name: String)] = [
         ("", "Auto-detect"),
         ("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"),
@@ -95,5 +105,6 @@ final class AppSettings: ObservableObject {
         analysisPrompt = defaults.string(forKey: Key.analysisPrompt) ?? AnalysisClient.defaultInstructions
         obsidianVaultPath = defaults.string(forKey: Key.obsidianVaultPath) ?? ""
         showsIdleNotchBar = defaults.object(forKey: Key.showsIdleNotchBar) as? Bool ?? true
+        showsNotchOverlay = defaults.object(forKey: Key.showsNotchOverlay) as? Bool ?? false
     }
 }

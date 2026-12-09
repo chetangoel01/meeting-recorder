@@ -41,6 +41,14 @@ Use the macOS system font. The notch uses 11 to 13 point labels with semibold em
 
 ## Components
 
+### System surfaces (default)
+
+Meeting Recorder speaks through macOS itself. One-off events arrive as standard notifications with action buttons: "Record this meeting?" (Record, Not Now), "Meeting notes saved" (Open, which selects the meeting in the library), and failures (Try Again when the audio was kept, Open). A newer result replaces the last one, and an answered prompt is withdrawn from Notification Center. Ongoing state lives in the menu bar item: a template symbol at rest, a question badge while a meeting waits for an answer, and a red dot with a running timer while recording. The menu repeats the open question and holds the recording controls (Microphone, System Audio, Stop).
+
+Live Activities and the Dynamic Island would be the closer fit on macOS 27, but the 27.2 SDK marks ActivityKit and WidgetKit's Dynamic Island API unavailable on macOS. Revisit when a later SDK opens them.
+
+The notch overlay below is opt-in (Settings > General, "Show live controls at the top of the screen"). While it is on, it shows prompts and results and the notifications for them stay quiet.
+
 ### Per-Mac geometry
 
 Nothing about the housing is hard-coded. The overlay measures the screen it sits on (`NotchGeometry`): the housing's width and depth from the auxiliary top areas, and the menu bar's height. Every state is that centre gap plus a wing either side, so content hugs a 59 pt OLED camera pill and a 185 pt notch alike. Expanded states end flush with the menu bar. A screen with no housing (Mac mini, iMac, external display) gets wings that meet in the middle, and no idle surface.

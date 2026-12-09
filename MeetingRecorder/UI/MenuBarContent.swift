@@ -6,6 +6,33 @@ struct MenuBarContent: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        // A meeting waiting for an answer comes first, so the question is
+        // still here after its notification banner has gone.
+        if case let .prompt(candidate) = model.phase {
+            Section(candidate.trigger == .calendar ? "\(candidate.appName) is starting" : "\(candidate.appName) call detected") {
+                Button("Record This Meeting", systemImage: "record.circle", action: model.recordPromptedMeeting)
+                Button("Not Now", systemImage: "xmark", action: model.dismissPrompt)
+            }
+            Divider()
+        }
+
+        if case let .recording(session) = model.phase {
+            Section("Recording \(session.candidate.appName)") {
+                if let warning = model.recordingWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                }
+                Toggle("Microphone", isOn: Binding(
+                    get: { model.microphoneIncluded },
+                    set: { _ in model.toggleMicrophoneIncluded() }
+                ))
+                Toggle("System Audio", isOn: Binding(
+                    get: { model.systemAudioIncluded },
+                    set: { _ in model.toggleSystemAudioIncluded() }
+                ))
+            }
+            Divider()
+        }
+
         if let status = model.processingStatus {
             Text("\(status.title): \(status.detail)")
         }
