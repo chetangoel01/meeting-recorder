@@ -2,28 +2,42 @@ import SwiftUI
 
 struct NotchView: View {
     @ObservedObject var model: AppModel
+    let geometry: NotchGeometry
+    @ObservedObject var hover: NotchHoverState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var dragOffset: CGFloat = 0
 
-    private let notchGap: CGFloat = 204
-    private let surface = Color(red: 0.018, green: 0.020, blue: 0.026)
-    private let elevated = Color(red: 0.055, green: 0.060, blue: 0.074)
+    // Pure black, so the panel and the camera housing read as one surface
+    // instead of the housing showing through as a darker blob.
+    private let surface = Color.black
+    private let elevated = Color(red: 0.13, green: 0.135, blue: 0.15)
     private let primaryText = Color(red: 0.94, green: 0.94, blue: 0.96)
-    private let secondaryText = Color(red: 0.67, green: 0.68, blue: 0.73)
+    private let secondaryText = Color(red: 0.76, green: 0.77, blue: 0.81)
     private let recordingColor = Color(red: 0.92, green: 0.20, blue: 0.22)
     private let warningColor = Color(red: 0.98, green: 0.70, blue: 0.22)
     private let actionColor = Color(red: 0.18, green: 0.58, blue: 0.88)
 
+    // A recording tucks down to the dot and timer once it has settled, and
+    // opens again while the pointer rests on it.
+    private static let autoTuckDelay: Duration = .seconds(5)
+    private static let hoverExpandDelay: Duration = .milliseconds(250)
+
     var body: some View {
         ZStack {
-            UnevenRoundedRectangle(
-                topLeadingRadius: 0,
-                bottomLeadingRadius: 12,
-                bottomTrailingRadius: 12,
-                topTrailingRadius: 0,
-                style: .continuous
-            )
-            .fill(surface)
+            if wrapsCameraPill {
+                Capsule(style: .continuous)
+                    .fill(surface)
+                    .padding(.top, Self.pillInset)
+            } else {
+                UnevenRoundedRectangle(
+                    topLeadingRadius: 0,
+                    bottomLeadingRadius: cornerRadius,
+                    bottomTrailingRadius: cornerRadius,
+                    topTrailingRadius: 0,
+                    style: .continuous
+                )
+                .fill(surface)
+            }
 
             if model.notchCollapsed, !model.phase.isIdle {
                 collapsedContent
@@ -32,6 +46,12 @@ struct NotchView: View {
             }
         }
         .contentShape(Rectangle())
+        .task(id: TuckState(
+            recording: model.phase.isRecording,
+            collapsed: model.notchCollapsed,
+            hovering: hover.isHovering,
+            warning: model.recordingWarning != nil
+        )) { await tuckRecordingIfSettled() }
         .offset(y: dragOffset)
         .simultaneousGesture(dismissGesture)
         .animation(
@@ -44,6 +64,18 @@ struct NotchView: View {
         )
         .preferredColorScheme(.dark)
         .accessibilityHint(model.phase.isIdle ? "" : "Drag upward to tuck into the notch")
+    }
+
+    // On a camera-pill Mac the tucked recording floats around the pill like
+    // a second, wider capsule instead of hanging from the top edge.
+    private var wrapsCameraPill: Bool {
+        geometry.isCameraPill && model.notchCollapsed && model.phase.isRecording
+    }
+
+    private static let pillInset: CGFloat = 4
+
+    private var cornerRadius: CGFloat {
+        model.notchCollapsed || model.phase.isIdle ? 10 : 14
     }
 
     @ViewBuilder
@@ -61,7 +93,7 @@ struct NotchView: View {
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(primaryText)
                         Text(candidate.appName)
-                            .font(.system(size: 9))
+                            .font(.system(size: 10))
                             .foregroundStyle(secondaryText)
                             .lineLimit(1)
                     }
@@ -78,48 +110,38 @@ struct NotchView: View {
             }
 
         case let .preparing(candidate):
-            wingLayout {
-                statusRow(title: "Preparing \(candidate.appName)…")
-            } right: {
-                EmptyView()
-            }
+            processingLayout(title: "Starting", detail: candidate.appName, progress: nil)
 
         case let .recording(session):
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 wingLayout {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(recordingColor)
-                            .frame(width: 7, height: 7)
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text("Recording")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(primaryText)
-                            if let warning = model.recordingWarning {
-                                Text(warning)
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(warningColor)
-                                    .lineLimit(1)
-                            } else {
-                                Text(session.candidate.appName)
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(secondaryText)
-                                    .lineLimit(1)
+                    // The whole left wing tucks the controls away: the
+                    // dot and timer stay visible beside the camera.
+                    Button(action: model.collapseOrDismissNotch) {
+                        HStack(spacing: 6) {
+                            RecordingDot(color: recordingColor, size: 8, hitSize: 12)
+                            VStack(alignment: .leading, spacing: 0) {
+                                elapsedText(since: session.startedAt, at: context.date, size: 12)
+                                if let warning = model.recordingWarning {
+                                    Text(warning)
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(warningColor)
+                                        .lineLimit(1)
+                                } else {
+                                    Text(session.candidate.appName)
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(secondaryText)
+                                        .lineLimit(1)
+                                }
                             }
                         }
-                        iconButton(
-                            "Minimize recording controls",
-                            systemImage: "chevron.up",
-                            action: model.collapseOrDismissNotch
-                        )
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .help("Tuck recording controls")
+                    .accessibilityLabel("Recording, \(session.candidate.appName). Tuck controls")
                 } right: {
                     HStack(spacing: 5) {
-                        Text(Self.elapsedString(context.date.timeIntervalSince(session.startedAt)))
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(primaryText)
-                            .contentTransition(.numericText())
                         sourceToggle(
                             label: model.microphoneIncluded
                                 ? "Exclude microphone from recording"
@@ -144,38 +166,17 @@ struct NotchView: View {
             }
 
         case .saving:
-            wingLayout {
-                statusRow(title: "Saving meeting audio…")
-            } right: {
-                EmptyView()
-            }
+            processingLayout(title: "Saving", detail: model.capturingSourceName ?? "audio", progress: nil)
 
         case .analyzing:
-            wingLayout {
-                statusRow(title: "Analyzing meeting…")
-            } right: {
-                EmptyView()
-            }
+            processingLayout(title: "Writing notes", detail: runningJobDetail ?? "summary", progress: nil)
 
         case let .transcribing(progress):
-            wingLayout {
-                HStack(spacing: 7) {
-                    ProgressView(value: progress)
-                        .progressViewStyle(.circular)
-                        .controlSize(.mini)
-                        .tint(actionColor)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("Transcribing")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(primaryText)
-                        Text("\(Int(progress * 100))%")
-                            .font(.system(size: 9))
-                            .foregroundStyle(secondaryText)
-                    }
-                }
-            } right: {
-                EmptyView()
-            }
+            processingLayout(
+                title: "Transcribing",
+                detail: "\(Int(progress * 100))%",
+                progress: progress
+            )
 
         case let .completed(record):
             wingLayout {
@@ -184,10 +185,10 @@ struct NotchView: View {
                         .foregroundStyle(Color(red: 0.34, green: 0.78, blue: 0.52))
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Transcript saved")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(primaryText)
                         Text(record.title)
-                            .font(.system(size: 9))
+                            .font(.system(size: 10))
                             .foregroundStyle(secondaryText)
                             .lineLimit(1)
                     }
@@ -203,30 +204,41 @@ struct NotchView: View {
             wingLayout {
                 HStack(spacing: 7) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Color(red: 0.96, green: 0.70, blue: 0.24))
+                        .foregroundStyle(warningColor)
+                    let summary = Self.failureSummary(message)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("Recording needs attention")
-                            .font(.system(size: 10, weight: .semibold))
+                        Text(summary.title)
+                            .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(primaryText)
-                        Text(message)
-                            .font(.system(size: 8.5))
+                        // One short line that never pushes the panel wider;
+                        // the full error is in the tooltip and the library.
+                        Text(summary.detail)
+                            .font(.system(size: 10))
                             .foregroundStyle(secondaryText)
-                            .lineLimit(2)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                 }
+                .help(message)
             } right: {
                 HStack(spacing: 5) {
-                    if let audioURL {
-                        actionButton("Show audio") { model.revealAudio(audioURL) }
+                    if Self.isAPIKeyProblem(message) {
+                        primaryButton("Settings", systemImage: "key.fill") {
+                            model.openSettings()
+                        }
+                    } else if audioURL != nil {
                         primaryButton(
                             "Retry",
                             systemImage: "arrow.clockwise",
                             action: model.retryTranscription
                         )
-                        iconButton("Dismiss", systemImage: "xmark", action: model.dismissStatus)
-                    } else {
-                        actionButton("Dismiss", action: model.dismissStatus)
                     }
+                    if let audioURL {
+                        iconButton("Show audio", systemImage: "waveform") {
+                            model.revealAudio(audioURL)
+                        }
+                    }
+                    iconButton("Dismiss", systemImage: "xmark", action: model.dismissStatus)
                 }
             }
         }
@@ -241,31 +253,26 @@ struct NotchView: View {
         }
     }
 
+    // The tucked recording keeps only proof of capture beside the camera:
+    // a live dot on one side and the elapsed time on the other. Hovering
+    // or clicking brings back mic, call audio and stop.
     private var compactRecordingContent: some View {
-        wingLayout {
-            Button(action: model.expandNotch) {
-                Circle()
-                    .fill(recordingColor)
-                    .frame(width: 8, height: 8)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Circle())
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            wingLayout {
+                RecordingDot(color: recordingColor, size: 8)
+            } right: {
+                if case let .recording(session) = model.phase {
+                    elapsedText(since: session.startedAt, at: context.date, size: 11)
+                }
             }
-            .buttonStyle(.plain)
-            .help("Show full recording controls")
-            .accessibilityLabel("Show full recording controls")
-        } right: {
-            HStack(spacing: 5) {
-                sourceToggle(
-                    label: model.microphoneIncluded
-                        ? "Mute microphone in recording"
-                        : "Unmute microphone in recording",
-                    systemImage: model.microphoneIncluded ? "mic.fill" : "mic.slash.fill",
-                    isIncluded: model.microphoneIncluded,
-                    action: model.toggleMicrophoneIncluded
-                )
-                stopButton
-            }
+            .padding(.top, wrapsCameraPill ? Self.pillInset : 0)
         }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: model.expandNotch)
+        .help("Show recording controls")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Recording. Show controls")
+        .accessibilityAddTraits(.isButton)
     }
 
     private var collapsedHandle: some View {
@@ -281,6 +288,54 @@ struct NotchView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Show Meeting Recorder")
         .accessibilityAddTraits(.isButton)
+    }
+
+    private struct TuckState: Equatable {
+        var recording: Bool
+        var collapsed: Bool
+        var hovering: Bool
+        var warning: Bool
+    }
+
+    private func tuckRecordingIfSettled() async {
+        guard model.phase.isRecording else { return }
+        if model.notchCollapsed {
+            guard hover.isHovering else { return }
+            try? await Task.sleep(for: Self.hoverExpandDelay)
+            guard !Task.isCancelled, hover.isHovering else { return }
+            model.expandNotch()
+        } else {
+            // A warning stays open until it is read and the pointer leaves.
+            guard !hover.isHovering, model.recordingWarning == nil else { return }
+            try? await Task.sleep(for: Self.autoTuckDelay)
+            guard !Task.isCancelled, model.phase.isRecording, !model.notchCollapsed else { return }
+            model.collapseOrDismissNotch()
+        }
+    }
+
+    private var runningJobDetail: String? {
+        model.processingQueue.running?.title
+    }
+
+    // Raw errors are long and technical; the notch has room for a few words.
+    nonisolated static func failureSummary(_ message: String) -> (title: String, detail: String) {
+        let lowered = message.lowercased()
+        if lowered.contains("401") || lowered.contains("unauthorized") {
+            return ("API key rejected", "Update it in Settings")
+        }
+        if lowered.contains("api key") {
+            return ("No API key", "Add one in Settings")
+        }
+        let firstSentence = message
+            .split(whereSeparator: { ".\n".contains($0) })
+            .first
+            .map { $0.trimmingCharacters(in: .whitespaces) } ?? message
+        return ("Needs attention", firstSentence)
+    }
+
+    private static func isAPIKeyProblem(_ message: String) -> Bool {
+        let lowered = message.lowercased()
+        return lowered.contains("api key") || lowered.contains("401")
     }
 
     private var dismissGesture: some Gesture {
@@ -310,7 +365,7 @@ struct NotchView: View {
                 .padding(.leading, 10)
 
             Color.clear
-                .frame(width: notchGap)
+                .frame(width: geometry.centerGap)
                 .accessibilityHidden(true)
 
             right()
@@ -328,16 +383,33 @@ struct NotchView: View {
             .accessibilityHidden(true)
     }
 
-    private func statusRow(title: String) -> some View {
-        HStack(spacing: 7) {
-            ProgressView()
-                .controlSize(.mini)
-                .tint(actionColor)
-            Text(title)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(primaryText)
+    // Processing states balance around the camera: progress and what is
+    // happening on the left, the one detail worth a glance on the right.
+    private func processingLayout(title: String, detail: String, progress: Double?) -> some View {
+        wingLayout {
+            HStack(spacing: 7) {
+                ProgressRing(progress: progress, color: actionColor, track: elevated)
+                    .frame(width: 13, height: 13)
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(primaryText)
+                    .lineLimit(1)
+            }
+        } right: {
+            Text(detail)
+                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .foregroundStyle(secondaryText)
                 .lineLimit(1)
+                .contentTransition(.numericText())
         }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func elapsedText(since start: Date, at date: Date, size: CGFloat) -> some View {
+        Text(Self.elapsedString(date.timeIntervalSince(start)))
+            .font(.system(size: size, weight: .semibold, design: .monospaced))
+            .foregroundStyle(primaryText)
+            .contentTransition(.numericText())
     }
 
     private func primaryButton(
@@ -375,7 +447,7 @@ struct NotchView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(primaryText)
                 .frame(width: 24, height: 24)
                 .background(elevated, in: Circle())
@@ -393,7 +465,7 @@ struct NotchView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(isIncluded ? primaryText : secondaryText)
                 .frame(width: 24, height: 24)
                 .background(elevated, in: Circle())
@@ -430,5 +502,61 @@ struct NotchView: View {
             return String(format: "%d:%02d:%02d", hours, minutes, remainingSeconds)
         }
         return String(format: "%02d:%02d", minutes, remainingSeconds)
+    }
+}
+
+// The recording dot breathes slowly so the notch shows capture is live at a
+// glance; with Reduce Motion it stays solid.
+private struct RecordingDot: View {
+    let color: Color
+    let size: CGFloat
+    var hitSize: CGFloat = 24
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dimmed = false
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: size, height: size)
+            .opacity(dimmed ? 0.4 : 1)
+            .shadow(color: color.opacity(dimmed ? 0 : 0.6), radius: dimmed ? 0 : 3)
+            .frame(width: hitSize, height: hitSize)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+                    dimmed = true
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+// A thin ring that fills with progress, or spins as an open arc while the
+// amount of work is unknown. Drawn by hand because the system spinner
+// ignores tint and is nearly invisible on black.
+private struct ProgressRing: View {
+    let progress: Double?
+    let color: Color
+    let track: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spinning = false
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(track, lineWidth: 2)
+            Circle()
+                .trim(from: 0, to: progress.map { max(0.04, min(1, $0)) } ?? 0.28)
+                .stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .rotationEffect(.degrees(progress == nil && spinning ? 360 : 0))
+                .animation(.easeOut(duration: 0.3), value: progress)
+        }
+        .onAppear {
+            guard progress == nil, !reduceMotion else { return }
+            withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) {
+                spinning = true
+            }
+        }
+        .accessibilityHidden(true)
     }
 }

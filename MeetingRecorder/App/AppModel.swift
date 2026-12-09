@@ -116,6 +116,9 @@ final class AppModel: ObservableObject {
     private let analysisClient: AnalysisClient
     // The capture being saved after Stop; nil once its job is queued.
     private var currentSession: RecordingSession?
+
+    // The meeting being captured or saved, for the notch's status line.
+    var capturingSourceName: String? { currentSession?.candidate.appName }
     private var pendingCandidate: MeetingCandidate?
     private var started = false
     private var processingWorker: Task<Void, Never>?
@@ -401,6 +404,12 @@ final class AppModel: ObservableObject {
         default:
             notchCollapsed = true
         }
+    }
+
+    // Settings opens from the menu bar label, the one view that can always
+    // reach openSettings; the notch asks for it through the same counter.
+    func openSettings() {
+        settingsOpenRequest += 1
     }
 
     func expandNotch() {
