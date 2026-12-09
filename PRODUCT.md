@@ -6,11 +6,11 @@ product
 
 ## Users
 
-The primary user takes meetings on a Mac through native clients or any web browser. They need a dependable prompt at the moment a call starts because forgetting to begin a recording is the dominant failure. They already use OpenRouter speech-to-text and want the transcript without automated analysis.
+The primary user takes meetings on a Mac through native clients or any web browser. They need a dependable prompt at the moment a call starts because forgetting to begin a recording is the dominant failure. They already use OpenRouter and want a speaker-attributed transcript plus concise notes (summary, decisions, action items) they can file and search, without a meeting bot or a subscription.
 
 ## Product Purpose
 
-Meeting Recorder is a local-first macOS utility that notices likely calls, asks before recording, captures both sides, and produces a plain transcript. Success means supported meetings are difficult to miss, recordings survive transient failures, and the user can recover the source audio until transcription succeeds.
+Meeting Recorder is a local-first macOS utility that notices likely calls, asks before recording, captures both sides, and produces a transcript with LLM-written notes filed into folders. Success means supported meetings are difficult to miss, recordings survive transient failures, and the user can recover the source audio until transcription succeeds.
 
 ## Brand Personality
 

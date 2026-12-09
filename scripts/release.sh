@@ -3,7 +3,9 @@
 # Meeting Recorder as a GitHub release.
 # Prereqs: paid Apple Developer team, notarytool keychain profile
 # "meeting-recorder", gh CLI authenticated. Bump CFBundleShortVersionString in
-# project.yml before releasing; the version tag must not already exist.
+# MeetingRecorder/Resources/Info.plist before releasing; the version tag must
+# not already exist. Releases are cut from an up-to-date main, after the test
+# suite passes.
 # Publishing also bumps the cask in chetangoel01/homebrew-tap so
 # `brew upgrade meeting-recorder` picks the release up.
 # Pass --no-publish to stop after building the DMG.
@@ -35,7 +37,23 @@ if [[ $PUBLISH == 1 ]]; then
         echo "error: working tree is not clean — commit or stash before releasing" >&2
         exit 1
     fi
+    if [[ "$(git rev-parse --abbrev-ref HEAD)" != "main" ]]; then
+        echo "error: releases are published from main" >&2
+        exit 1
+    fi
+    git fetch -q origin main
+    if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+        echo "error: local main differs from origin/main — pull or push first" >&2
+        exit 1
+    fi
 fi
+
+echo "==> Running tests"
+xcodebuild test \
+  -project MeetingRecorder.xcodeproj \
+  -scheme MeetingRecorder \
+  -destination 'platform=macOS' \
+  -quiet
 
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
