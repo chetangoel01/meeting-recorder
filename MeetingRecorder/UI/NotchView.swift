@@ -128,7 +128,7 @@ struct NotchView: View {
             )
             // Content never runs ahead of its container: when the shape
             // grows, it waits until the shape is most of the way there.
-            .animation(.spring(duration: 0.25, bounce: 0).delay(growing ? 0.15 : 0)),
+            .animation(.spring(duration: 0.25, bounce: 0).delay(growing ? 0.2 : 0)),
             removal: .modifier(
                 active: ContentEffect(opacity: 0, scale: 0.98, blur: 2),
                 identity: ContentEffect(opacity: 1, scale: 1, blur: 0)
