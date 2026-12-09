@@ -45,11 +45,17 @@ Use the macOS system font. The notch uses 11 to 13 point labels with semibold em
 
 Nothing about the housing is hard-coded. The overlay measures the screen it sits on (`NotchGeometry`): the housing's width and depth from the auxiliary top areas, and the menu bar's height. Every state is that centre gap plus a wing either side, so content hugs a 59 pt OLED camera pill and a 185 pt notch alike. Expanded states end flush with the menu bar. A screen with no housing (Mac mini, iMac, external display) gets wings that meet in the middle, and no idle surface.
 
-On the OLED camera-pill MacBook Pros the tucked recording is a capsule that floats around the pill rather than hanging from the top edge.
+Three forms, chosen from the measured screen:
+
+- **Camera pill** (OLED MacBook Pros): every state is a floating capsule around the pill, 4 pt below the top edge; idle sits exactly on the pill. Nothing ever attaches to the edge.
+- **Classic notch**: every state hangs from the top edge with square top corners, merged with the notch.
+- **No housing** (Mac mini, iMac, external display): a floating capsule 6 pt below the menu bar, so no menu bar item is covered. No idle surface.
+
+`--notch-style pill|notch|none` previews each form in Debug builds.
 
 ### Recording
 
-Expanded: a breathing red dot and the elapsed time with the meeting source on the left wing; microphone, call audio and stop on the right. Five seconds after it opens, the strip tucks to the dot and timer either side of the housing, and opens again while the pointer rests on it or on click. A capture warning keeps it open.
+Expanded: a red dot that swells slightly with the microphone level, and the elapsed time with the meeting source on the left wing; microphone, call audio and stop on the right. Five seconds after it opens (1.5 s after a hover peek), the strip tucks to the dot and timer either side of the housing, and opens again while the pointer rests on it or on click. A capture warning keeps it open.
 
 ### Idle notch
 
@@ -78,3 +84,7 @@ Shows whether the app is saving audio or transcribing. Processing may continue a
 ### Error state
 
 Explains the failed step in plain language and offers one relevant recovery action. Locally retained audio is stated explicitly. Capture-health and saved-duration failures take precedence over a misleading success state.
+
+### Motion
+
+The overlay is a fixed transparent canvas; the black shape morphs inside it. Growing uses a spring of 0.38 s with bounce 0.1, shrinking 0.28 s with none: nothing here carries the momentum of a flick, so overshoot stays a hint. Content leaves in 120 ms with a 2 pt blur and enters from 0.96 scale 200 ms after the shape starts growing, so it never runs ahead of its container. Buttons press to 0.97 in 100 ms. Colours are system colours with white hierarchy levels on pure black, and there is no shadow. Haptics fire when recording actually starts or stops. Reduce Motion keeps a 150 ms ease-out on size and crossfades content.

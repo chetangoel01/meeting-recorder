@@ -1,3 +1,4 @@
+import Accelerate
 import AppKit
 import AudioToolbox
 import AVFoundation
@@ -123,6 +124,8 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
     }
 
     var isRecording: Bool { stream != nil }
+
+    var microphoneLevel: Float { captureOutput?.currentMicrophoneLevel ?? 0 }
 
     // Exposed so the launch-time orphan sweep can never mistake the live
     // recording's segment directory for a leftover from a crash.
@@ -814,6 +817,12 @@ private final class SegmentedAudioCapture: NSObject, SCStreamOutput, @unchecked 
     private var writerFailures: [AudioSource: any Error] = [:]
     private var acceptingSamples = true
     private var includedSources = Set([AudioSource.system, .microphone])
+    private var microphoneLevel: Float = 0
+
+    // RMS of the latest microphone buffer, for the notch's live indicator.
+    var currentMicrophoneLevel: Float {
+        statusLock.withLock { microphoneLevel }
+    }
 
     init(
         workDirectory: URL,
@@ -840,6 +849,10 @@ private final class SegmentedAudioCapture: NSObject, SCStreamOutput, @unchecked 
         }
         guard includedSources.contains(source), !hasWriterFailure(source) else { return }
 
+        if source == .microphone, let level = Self.rootMeanSquare(of: sampleBuffer) {
+            statusLock.withLock { microphoneLevel = level }
+        }
+
         do {
             try append(sampleBuffer, source: source)
         } catch {
@@ -849,6 +862,34 @@ private final class SegmentedAudioCapture: NSObject, SCStreamOutput, @unchecked 
                 reportFailure(error)
             }
         }
+    }
+
+    // Float32 PCM only, which is what ScreenCaptureKit delivers; anything
+    // else leaves the level where it was rather than guessing.
+    private static func rootMeanSquare(of sampleBuffer: CMSampleBuffer) -> Float? {
+        guard let format = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let description = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
+              description.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+              description.mBitsPerChannel == 32
+        else { return nil }
+
+        var blockBuffer: CMBlockBuffer?
+        var bufferList = AudioBufferList()
+        let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+            sampleBuffer,
+            bufferListSizeNeededOut: nil,
+            bufferListOut: &bufferList,
+            bufferListSize: MemoryLayout<AudioBufferList>.size,
+            blockBufferAllocator: nil,
+            blockBufferMemoryAllocator: nil,
+            flags: 0,
+            blockBufferOut: &blockBuffer
+        )
+        guard status == noErr, let data = bufferList.mBuffers.mData else { return nil }
+        let count = Int(bufferList.mBuffers.mDataByteSize) / MemoryLayout<Float>.size
+        guard count > 0 else { return nil }
+        let samples = UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self), count: count)
+        return vDSP.rootMeanSquare(samples)
     }
 
     // The microphone is optional: a segment that cannot be written (an

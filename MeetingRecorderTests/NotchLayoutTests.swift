@@ -21,13 +21,30 @@ final class NotchLayoutTests: XCTestCase {
         let narrow = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: narrowNotch)
         let wide = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: wideNotch)
 
-        XCTAssertEqual(narrow.width, 59 + 20 + 2 * 190)
+        XCTAssertEqual(narrow.width, 59 + 20 + 2 * 200)
         XCTAssertEqual(wide.width - narrow.width, 185 - 59)
     }
 
-    func testExpandedStatesEndFlushWithTheMenuBar() {
-        let size = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: narrowNotch)
+    func testClassicNotchStatesHangFromTheTopEdge() {
+        let tallMenuBar = NotchGeometry(housingWidth: 185, housingHeight: 32, height: 45)
+        let size = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: tallMenuBar)
         XCTAssertEqual(size.height, 45)
+        XCTAssertEqual(NotchLayout.topInset(for: .prompt(candidate), geometry: tallMenuBar), 0)
+    }
+
+    func testCameraPillStatesAllFloat() {
+        let session = RecordingSession(candidate: candidate, startedAt: .now)
+        for phase: RecorderPhase in [.prompt(candidate), .recording(session), .analyzing] {
+            XCTAssertEqual(NotchLayout.topInset(for: phase, geometry: narrowNotch), 4)
+            XCTAssertEqual(NotchLayout.size(for: phase, collapsed: false, geometry: narrowNotch).height, 43)
+        }
+        XCTAssertEqual(NotchLayout.topInset(for: .idle, geometry: narrowNotch), 8)
+    }
+
+    func testWithoutHousingTheCapsuleFloatsBelowTheMenuBar() {
+        let inset = NotchLayout.topInset(for: .analyzing, geometry: noNotch)
+        XCTAssertEqual(inset, 24 + 6)
+        XCTAssertEqual(NotchLayout.size(for: .analyzing, collapsed: false, geometry: noNotch).height, inset + 39)
     }
 
     func testIdleSurfaceMatchesTheHousingExactly() {
@@ -39,7 +56,8 @@ final class NotchLayoutTests: XCTestCase {
         let session = RecordingSession(candidate: candidate, startedAt: .now)
         let size = NotchLayout.size(for: .recording(session), collapsed: true, geometry: narrowNotch)
 
-        XCTAssertEqual(size.width, 59 + 20 + 2 * 62)
+        // Clear of the capture indicator macOS draws around the pill.
+        XCTAssertEqual(size.width, NotchGeometry.captureGap + 2 * 54)
         XCTAssertEqual(size.height, 43)
     }
 
@@ -52,7 +70,6 @@ final class NotchLayoutTests: XCTestCase {
     func testWithoutHousingTheWingsMeetInTheMiddle() {
         let size = NotchLayout.size(for: .transcribing(progress: 0.4), collapsed: false, geometry: noNotch)
         XCTAssertEqual(size.width, NotchGeometry.seamGap + 2 * 112)
-        XCTAssertEqual(size.height, 38)
     }
 
     func testIdleBarNeverShowsWithoutAHousing() {
@@ -78,5 +95,47 @@ final class NotchLayoutTests: XCTestCase {
         let other = NotchView.failureSummary("The audio file is empty or unreadable. Try again.")
         XCTAssertEqual(other.title, "Needs attention")
         XCTAssertEqual(other.detail, "The audio file is empty or unreadable")
+    }
+
+    func testCanvasHoldsEveryStateSoTheShapeCanMorphInside() {
+        let inline = NotchGeometry(housingWidth: 0, housingHeight: 0, height: 24, inlineBar: true)
+        for geometry in [narrowNotch, wideNotch, noNotch, inline] {
+            let canvas = NotchLayout.canvasSize(geometry: geometry)
+            let session = RecordingSession(candidate: candidate, startedAt: .now)
+            let phases: [RecorderPhase] = [
+                .idle, .prompt(candidate), .preparing(candidate), .recording(session),
+                .saving, .transcribing(progress: 0.5), .analyzing,
+                .failed(message: "x", audioURL: nil),
+            ]
+            for phase in phases {
+                for collapsed in [false, true] {
+                    let size = NotchLayout.size(for: phase, collapsed: collapsed, geometry: geometry)
+                    XCTAssertLessThanOrEqual(size.width, canvas.width, "\(phase)")
+                    XCTAssertLessThanOrEqual(size.height, canvas.height, "\(phase)")
+                }
+            }
+        }
+    }
+
+    func testCaptureIndicatorGapOnlyAppliesToCameraPillWhileCapturing() {
+        let session = RecordingSession(candidate: candidate, startedAt: .now)
+        XCTAssertEqual(narrowNotch.centerGap(for: .recording(session)), 138)
+        XCTAssertEqual(narrowNotch.centerGap(for: .preparing(candidate)), 138)
+        XCTAssertEqual(narrowNotch.centerGap(for: .prompt(candidate)), 79)
+        XCTAssertEqual(wideNotch.centerGap(for: .recording(session)), 205)
+    }
+
+    func testIdleBarOnlyFillsAClassicNotch() {
+        XCTAssertTrue(NotchLayout.idleBarFits(wideNotch))
+        XCTAssertFalse(NotchLayout.idleBarFits(narrowNotch))
+        XCTAssertFalse(NotchLayout.idleBarFits(noNotch))
+    }
+
+    func testInlineCapsuleFitsInsideTheMenuBar() {
+        let inline = NotchGeometry(housingWidth: 0, housingHeight: 0, height: 24, inlineBar: true)
+        let size = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: inline)
+        XCTAssertEqual(NotchLayout.topInset(for: .prompt(candidate), geometry: inline), 1)
+        XCTAssertEqual(size.height, 23)
+        XCTAssertLessThanOrEqual(size.height, inline.height)
     }
 }
