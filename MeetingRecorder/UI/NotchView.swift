@@ -81,7 +81,7 @@ struct NotchView: View {
     // get out of the way. Springs retarget from their current velocity, so
     // hovering in and out mid-morph never stutters.
     private func morphAnimation(to target: CGSize) -> Animation? {
-        if reduceMotion { return nil }
+        if reduceMotion || settledArea == 0 { return nil }
         let growing = target.width * target.height >= settledArea
         return growing
             ? .spring(duration: 0.45, bounce: 0.18)
@@ -100,7 +100,7 @@ struct NotchView: View {
                 active: ContentEffect(opacity: 0, scale: 0.96, blur: 2),
                 identity: ContentEffect(opacity: 1, scale: 1, blur: 0)
             )
-            .animation(.spring(duration: 0.35, bounce: 0).delay(0.07)),
+            .animation(.spring(duration: 0.35, bounce: 0).delay(0.1)),
             removal: .modifier(
                 active: ContentEffect(opacity: 0, scale: 0.98, blur: 2),
                 identity: ContentEffect(opacity: 1, scale: 1, blur: 0)
@@ -133,8 +133,11 @@ struct NotchView: View {
 
     private func surfaceShape(for target: CGSize) -> NotchShape {
         if wrapsCameraPill {
-            let height = target.height - Self.pillInset
-            return NotchShape(topInset: Self.pillInset, topRadius: height / 2, bottomRadius: height / 2)
+            // Idle shrinks exactly onto the pill; the tucked recording is a
+            // slightly larger capsule around it.
+            let inset = model.phase.isIdle ? NotchGeometry.pillTopInset : Self.pillInset
+            let height = target.height - inset
+            return NotchShape(topInset: inset, topRadius: height / 2, bottomRadius: height / 2)
         }
         return NotchShape(topInset: 0, topRadius: 0, bottomRadius: cornerRadius)
     }
@@ -142,7 +145,8 @@ struct NotchView: View {
     // On a camera-pill Mac the tucked recording floats around the pill like
     // a second, wider capsule instead of hanging from the top edge.
     private var wrapsCameraPill: Bool {
-        geometry.isCameraPill && model.notchCollapsed && model.phase.isRecording
+        geometry.isCameraPill
+            && (model.phase.isIdle || (model.notchCollapsed && model.phase.isRecording))
     }
 
     private static let pillInset: CGFloat = 4
@@ -438,7 +442,7 @@ struct NotchView: View {
                 .padding(.leading, 10)
 
             Color.clear
-                .frame(width: geometry.centerGap)
+                .frame(width: geometry.centerGap(for: model.phase))
                 .accessibilityHidden(true)
 
             right()

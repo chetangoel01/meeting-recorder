@@ -111,6 +111,15 @@ enum RecorderPhase: Equatable, Sendable {
         return false
     }
 
+    // Audio capture is starting or running, so macOS shows its recording
+    // indicator.
+    var isCapturing: Bool {
+        switch self {
+        case .preparing, .recording: return true
+        default: return false
+        }
+    }
+
     // Nothing is being captured or saved, so a new recording or import can
     // start. Transcription and analysis run in the background and never
     // hold the capture side: their phases are only a display of that work.

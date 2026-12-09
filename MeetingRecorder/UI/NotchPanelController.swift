@@ -24,8 +24,13 @@ final class NotchPanelController {
 
     init(model: AppModel) {
         self.model = model
+        // Measure and place the canvas before the first render, so the shape
+        // never starts from a zero-sized view and slides in from the corner.
+        let screen = Self.preferredScreen
+        let initialGeometry = screen.map(NotchGeometry.measure) ?? .fallback
+        geometry = initialGeometry
         hostingView = NSHostingView(
-            rootView: NotchView(model: model, geometry: .fallback, hover: hover)
+            rootView: NotchView(model: model, geometry: initialGeometry, hover: hover)
         )
         panel = NSPanel(
             contentRect: .zero,
@@ -34,6 +39,7 @@ final class NotchPanelController {
             defer: false
         )
         configurePanel()
+        if let screen { placeCanvas(on: screen) }
         observeModel()
         watchPointer()
     }
@@ -98,7 +104,7 @@ final class NotchPanelController {
         if NotchLayout.isOnScreen(
             phase: model.phase,
             showsIdleBar: model.settings.showsIdleNotchBar,
-            hasHousing: geometry.hasHousing
+            hasHousing: NotchLayout.idleBarFits(geometry)
         ) {
             hideWork?.cancel()
             hideWork = nil
@@ -114,7 +120,7 @@ final class NotchPanelController {
                           !NotchLayout.isOnScreen(
                               phase: self.model.phase,
                               showsIdleBar: self.model.settings.showsIdleNotchBar,
-                              hasHousing: self.geometry.hasHousing
+                              hasHousing: NotchLayout.idleBarFits(self.geometry)
                           )
                     else { return }
                     self.panel.orderOut(nil)
@@ -234,6 +240,27 @@ struct NotchGeometry: Equatable {
         hasHousing ? housingWidth + 2 * Self.housingClearance : Self.seamGap
     }
 
+    // While audio is being captured, macOS 27 draws its screen-recording
+    // indicator as a wider capsule around the OLED camera pill, above every
+    // app. Content stays clear of it rather than sliding underneath.
+    static let captureIndicatorWidth: CGFloat = 120
+
+    func centerGap(for phase: RecorderPhase) -> CGFloat {
+        guard isCameraPill, phase.isCapturing else { return centerGap }
+        return max(centerGap, Self.captureIndicatorWidth + 2 * Self.housingClearance)
+    }
+
+    var widestCenterGap: CGFloat {
+        isCameraPill
+            ? max(centerGap, Self.captureIndicatorWidth + 2 * Self.housingClearance)
+            : centerGap
+    }
+
+    // The camera pill floats a little below the top edge. Shapes that rest
+    // on it (idle, the tucked recording) inset their top so no black shows
+    // above it.
+    static let pillTopInset: CGFloat = 8
+
     static let fallback = NotchGeometry(housingWidth: 0, housingHeight: 0, height: 32)
 
     @MainActor
@@ -258,8 +285,14 @@ struct NotchLayout {
     // The idle surface is there to disappear into a physical camera housing.
     // Without one it would be a dark bar across the menu bar, so it only
     // shows where there is a housing, and can be switched off even then.
+    // A floating camera pill needs nothing to blend into it, so it counts
+    // as having no housing to fill here.
     static func isOnScreen(phase: RecorderPhase, showsIdleBar: Bool, hasHousing: Bool = true) -> Bool {
         (showsIdleBar && hasHousing) || !phase.isIdle
+    }
+
+    static func idleBarFits(_ geometry: NotchGeometry) -> Bool {
+        geometry.hasHousing && !geometry.isCameraPill
     }
 
     // Each state is the measured centre gap plus a wing on either side, so
@@ -284,7 +317,7 @@ struct NotchLayout {
     // The panel holds every state at once, so the shape can morph inside it.
     static func canvasSize(geometry: NotchGeometry) -> CGSize {
         CGSize(
-            width: geometry.centerGap + 2 * widestWing + 2 * shadowMargin,
+            width: geometry.widestCenterGap + 2 * widestWing + 2 * shadowMargin,
             height: max(geometry.height + 6, geometry.housingHeight + 3, 38) + shadowMargin
         )
     }
@@ -293,7 +326,7 @@ struct NotchLayout {
         let wing = wingWidth(for: phase, collapsed: collapsed)
         let width = phase.isIdle && !collapsed
             ? (geometry.hasHousing ? geometry.housingWidth : geometry.centerGap)
-            : geometry.centerGap + 2 * wing
+            : geometry.centerGap(for: phase) + 2 * wing
         let height: CGFloat
         if phase.isIdle {
             height = geometry.hasHousing ? geometry.housingHeight : geometry.height
