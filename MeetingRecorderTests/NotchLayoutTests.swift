@@ -40,7 +40,7 @@ final class NotchLayoutTests: XCTestCase {
         let size = NotchLayout.size(for: .recording(session), collapsed: true, geometry: narrowNotch)
 
         XCTAssertEqual(size.width, 59 + 20 + 2 * 62)
-        XCTAssertEqual(size.height, 40)
+        XCTAssertEqual(size.height, 43)
     }
 
     func testCollapsedStateLeavesOnlySmallGrabTargetBelowNotch() {
@@ -64,5 +64,19 @@ final class NotchLayoutTests: XCTestCase {
         XCTAssertTrue(narrowNotch.isCameraPill)
         XCTAssertFalse(wideNotch.isCameraPill)
         XCTAssertFalse(noNotch.isCameraPill)
+    }
+
+    func testFailureSummaryTurnsRawErrorsIntoAFewWords() {
+        XCTAssertEqual(
+            NotchView.failureSummary("OpenRouter returned 401. Check your API key in Settings.").title,
+            "API key rejected"
+        )
+        XCTAssertEqual(
+            NotchView.failureSummary("Add your OpenRouter API key in Settings to transcribe. The audio has been kept.").title,
+            "No API key"
+        )
+        let other = NotchView.failureSummary("The audio file is empty or unreadable. Try again.")
+        XCTAssertEqual(other.title, "Needs attention")
+        XCTAssertEqual(other.detail, "The audio file is empty or unreadable")
     }
 }

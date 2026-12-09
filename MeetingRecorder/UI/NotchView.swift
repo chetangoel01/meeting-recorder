@@ -3,9 +3,9 @@ import SwiftUI
 struct NotchView: View {
     @ObservedObject var model: AppModel
     let geometry: NotchGeometry
+    @ObservedObject var hover: NotchHoverState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var dragOffset: CGFloat = 0
-    @State private var isHovering = false
 
     // Pure black, so the panel and the camera housing read as one surface
     // instead of the housing showing through as a darker blob.
@@ -46,11 +46,10 @@ struct NotchView: View {
             }
         }
         .contentShape(Rectangle())
-        .onHover { isHovering = $0 }
         .task(id: TuckState(
             recording: model.phase.isRecording,
             collapsed: model.notchCollapsed,
-            hovering: isHovering,
+            hovering: hover.isHovering,
             warning: model.recordingWarning != nil
         )) { await tuckRecordingIfSettled() }
         .offset(y: dragOffset)
@@ -119,8 +118,8 @@ struct NotchView: View {
                     // The whole left wing tucks the controls away: the
                     // dot and timer stay visible beside the camera.
                     Button(action: model.collapseOrDismissNotch) {
-                        HStack(spacing: 8) {
-                            RecordingDot(color: recordingColor, size: 8)
+                        HStack(spacing: 6) {
+                            RecordingDot(color: recordingColor, size: 8, hitSize: 12)
                             VStack(alignment: .leading, spacing: 0) {
                                 elapsedText(since: session.startedAt, at: context.date, size: 12)
                                 if let warning = model.recordingWarning {
@@ -167,10 +166,10 @@ struct NotchView: View {
             }
 
         case .saving:
-            processingLayout(title: "Saving", detail: "audio", progress: nil)
+            processingLayout(title: "Saving", detail: model.capturingSourceName ?? "audio", progress: nil)
 
         case .analyzing:
-            processingLayout(title: "Writing notes", detail: runningJobDetail, progress: nil)
+            processingLayout(title: "Writing notes", detail: runningJobDetail ?? "summary", progress: nil)
 
         case let .transcribing(progress):
             processingLayout(
@@ -206,13 +205,14 @@ struct NotchView: View {
                 HStack(spacing: 7) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(warningColor)
+                    let summary = Self.failureSummary(message)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("Needs attention")
+                        Text(summary.title)
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(primaryText)
-                        // One line that never pushes the panel wider; the
-                        // full message is in the tooltip and the library.
-                        Text(message)
+                        // One short line that never pushes the panel wider;
+                        // the full error is in the tooltip and the library.
+                        Text(summary.detail)
                             .font(.system(size: 10))
                             .foregroundStyle(secondaryText)
                             .lineLimit(1)
@@ -300,21 +300,37 @@ struct NotchView: View {
     private func tuckRecordingIfSettled() async {
         guard model.phase.isRecording else { return }
         if model.notchCollapsed {
-            guard isHovering else { return }
+            guard hover.isHovering else { return }
             try? await Task.sleep(for: Self.hoverExpandDelay)
-            guard !Task.isCancelled, isHovering else { return }
+            guard !Task.isCancelled, hover.isHovering else { return }
             model.expandNotch()
         } else {
             // A warning stays open until it is read and the pointer leaves.
-            guard !isHovering, model.recordingWarning == nil else { return }
+            guard !hover.isHovering, model.recordingWarning == nil else { return }
             try? await Task.sleep(for: Self.autoTuckDelay)
             guard !Task.isCancelled, model.phase.isRecording, !model.notchCollapsed else { return }
             model.collapseOrDismissNotch()
         }
     }
 
-    private var runningJobDetail: String {
-        model.processingQueue.running?.title ?? ""
+    private var runningJobDetail: String? {
+        model.processingQueue.running?.title
+    }
+
+    // Raw errors are long and technical; the notch has room for a few words.
+    nonisolated static func failureSummary(_ message: String) -> (title: String, detail: String) {
+        let lowered = message.lowercased()
+        if lowered.contains("401") || lowered.contains("unauthorized") {
+            return ("API key rejected", "Update it in Settings")
+        }
+        if lowered.contains("api key") {
+            return ("No API key", "Add one in Settings")
+        }
+        let firstSentence = message
+            .split(whereSeparator: { ".\n".contains($0) })
+            .first
+            .map { $0.trimmingCharacters(in: .whitespaces) } ?? message
+        return ("Needs attention", firstSentence)
     }
 
     private static func isAPIKeyProblem(_ message: String) -> Bool {
@@ -494,6 +510,7 @@ struct NotchView: View {
 private struct RecordingDot: View {
     let color: Color
     let size: CGFloat
+    var hitSize: CGFloat = 24
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dimmed = false
 
@@ -503,7 +520,7 @@ private struct RecordingDot: View {
             .frame(width: size, height: size)
             .opacity(dimmed ? 0.4 : 1)
             .shadow(color: color.opacity(dimmed ? 0 : 0.6), radius: dimmed ? 0 : 3)
-            .frame(width: 24, height: 24)
+            .frame(width: hitSize, height: hitSize)
             .onAppear {
                 guard !reduceMotion else { return }
                 withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {

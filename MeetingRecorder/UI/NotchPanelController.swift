@@ -7,13 +7,16 @@ import SwiftUI
 final class NotchPanelController {
     private let model: AppModel
     private let panel: NSPanel
-    private let hostingView: NSHostingView<NotchView>
+    private let hostingView: HoverTrackingHostingView<NotchView>
+    private let hover = NotchHoverState()
     private var geometry = NotchGeometry.fallback
     private var cancellables: Set<AnyCancellable> = []
 
     init(model: AppModel) {
         self.model = model
-        hostingView = NSHostingView(rootView: NotchView(model: model, geometry: .fallback))
+        hostingView = HoverTrackingHostingView(
+            rootView: NotchView(model: model, geometry: .fallback, hover: hover)
+        )
         panel = NSPanel(
             contentRect: .zero,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -48,6 +51,9 @@ final class NotchPanelController {
 #else
         panel.sharingType = .none
 #endif
+        hostingView.onHoverChange = { [weak self] hovering in
+            self?.hover.isHovering = hovering
+        }
         panel.contentView = hostingView
     }
 
@@ -132,7 +138,7 @@ final class NotchPanelController {
     private func updateGeometry(_ newGeometry: NotchGeometry) {
         guard newGeometry != geometry else { return }
         geometry = newGeometry
-        hostingView.rootView = NotchView(model: model, geometry: newGeometry)
+        hostingView.rootView = NotchView(model: model, geometry: newGeometry, hover: hover)
     }
 
     private func updateFrame(
@@ -154,7 +160,9 @@ final class NotchPanelController {
             width: size.width,
             height: size.height
         )
-        panel.hasShadow = phase != .idle
+        // The tucked recording floats as a capsule; a window shadow would
+        // outline it against a light menu bar.
+        panel.hasShadow = phase != .idle && !(collapsed && phase.isRecording)
 
         let shouldAnimate = animated
             && panel.isVisible
@@ -179,6 +187,43 @@ final class NotchPanelController {
             ?? NSScreen.screens.first
     }
 
+}
+
+// Pointer tracking that works while the app is in the background. SwiftUI's
+// onHover only fires while the app is active, and a menu-bar app almost never
+// is, so the panel tracks the pointer itself and publishes it to the view.
+@MainActor
+final class NotchHoverState: ObservableObject {
+    @Published var isHovering = false
+}
+
+final class HoverTrackingHostingView<Content: View>: NSHostingView<Content> {
+    var onHoverChange: ((Bool) -> Void)?
+
+    required init(rootView: Content) {
+        super.init(rootView: rootView)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        ))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onHoverChange?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onHoverChange?(false)
+    }
 }
 
 // The shape of the top of the screen the overlay sits on, measured rather
@@ -247,7 +292,7 @@ struct NotchLayout {
         switch phase {
         case .idle: return 0
         case .prompt: return 190
-        case .recording: return 132
+        case .recording: return 150
         case .preparing, .saving, .transcribing, .analyzing: return 112
         case .completed: return 160
         case .failed: return 200
@@ -264,7 +309,9 @@ struct NotchLayout {
             height = geometry.hasHousing ? geometry.housingHeight : geometry.height
         } else if collapsed, phase.isRecording {
             // The tucked recording hugs the housing rather than the menu bar.
-            height = max(geometry.hasHousing ? geometry.housingHeight : geometry.height, 30)
+            // A few points deeper than the housing so the capsule's lower edge
+            // clears the camera pill's.
+            height = max(geometry.hasHousing ? geometry.housingHeight + 3 : geometry.height, 30)
         } else if collapsed {
             height = geometry.height + 6
         } else {
