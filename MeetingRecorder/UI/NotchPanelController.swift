@@ -7,14 +7,15 @@ import SwiftUI
 final class NotchPanelController {
     private let model: AppModel
     private let panel: NSPanel
-    private let hostingView: HoverTrackingHostingView<NotchView>
+    private let hostingView: NSHostingView<NotchView>
+    private var pointerMonitors: [Any] = []
     private let hover = NotchHoverState()
     private var geometry = NotchGeometry.fallback
     private var cancellables: Set<AnyCancellable> = []
 
     init(model: AppModel) {
         self.model = model
-        hostingView = HoverTrackingHostingView(
+        hostingView = NSHostingView(
             rootView: NotchView(model: model, geometry: .fallback, hover: hover)
         )
         panel = NSPanel(
@@ -25,6 +26,32 @@ final class NotchPanelController {
         )
         configurePanel()
         observeModel()
+        watchPointer()
+    }
+
+    // A global monitor sees pointer moves while another app is active (it
+    // needs no permission for mouse events); the local one covers the rare
+    // moments this app is active.
+    private func watchPointer() {
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateHover() }
+        }) {
+            pointerMonitors.append(global)
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.updateHover() }
+            return event
+        }) {
+            pointerMonitors.append(local)
+        }
+    }
+
+    private func updateHover() {
+        let inside = panel.isVisible && panel.frame.contains(NSEvent.mouseLocation)
+        if hover.isHovering != inside {
+            hover.isHovering = inside
+        }
     }
 
     func show() {
@@ -51,9 +78,6 @@ final class NotchPanelController {
 #else
         panel.sharingType = .none
 #endif
-        hostingView.onHoverChange = { [weak self] hovering in
-            self?.hover.isHovering = hovering
-        }
         panel.contentView = hostingView
     }
 
@@ -172,11 +196,15 @@ final class NotchPanelController {
                 context.duration = 0.32
                 context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
                 panel.animator().setFrame(frame, display: true)
-            } completionHandler: {
-                MainActor.assumeIsolated { completion?() }
+            } completionHandler: { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.updateHover()
+                    completion?()
+                }
             }
         } else {
             panel.setFrame(frame, display: true)
+            updateHover()
             completion?()
         }
     }
@@ -189,41 +217,12 @@ final class NotchPanelController {
 
 }
 
-// Pointer tracking that works while the app is in the background. SwiftUI's
-// onHover only fires while the app is active, and a menu-bar app almost never
-// is, so the panel tracks the pointer itself and publishes it to the view.
+// Whether the pointer rests on the panel. SwiftUI's onHover and tracking
+// areas are unreliable in a non-activating panel of a background menu-bar
+// app, so the controller watches pointer moves itself and publishes this.
 @MainActor
 final class NotchHoverState: ObservableObject {
     @Published var isHovering = false
-}
-
-final class HoverTrackingHostingView<Content: View>: NSHostingView<Content> {
-    var onHoverChange: ((Bool) -> Void)?
-
-    required init(rootView: Content) {
-        super.init(rootView: rootView)
-        addTrackingArea(NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        super.mouseEntered(with: event)
-        onHoverChange?(true)
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        super.mouseExited(with: event)
-        onHoverChange?(false)
-    }
 }
 
 // The shape of the top of the screen the overlay sits on, measured rather
