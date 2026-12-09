@@ -79,4 +79,23 @@ final class NotchLayoutTests: XCTestCase {
         XCTAssertEqual(other.title, "Needs attention")
         XCTAssertEqual(other.detail, "The audio file is empty or unreadable")
     }
+
+    func testCanvasHoldsEveryStateSoTheShapeCanMorphInside() {
+        for geometry in [narrowNotch, wideNotch, noNotch] {
+            let canvas = NotchLayout.canvasSize(geometry: geometry)
+            let session = RecordingSession(candidate: candidate, startedAt: .now)
+            let phases: [RecorderPhase] = [
+                .idle, .prompt(candidate), .preparing(candidate), .recording(session),
+                .saving, .transcribing(progress: 0.5), .analyzing,
+                .failed(message: "x", audioURL: nil),
+            ]
+            for phase in phases {
+                for collapsed in [false, true] {
+                    let size = NotchLayout.size(for: phase, collapsed: collapsed, geometry: geometry)
+                    XCTAssertLessThanOrEqual(size.width, canvas.width, "\(phase)")
+                    XCTAssertLessThanOrEqual(size.height, canvas.height, "\(phase)")
+                }
+            }
+        }
+    }
 }

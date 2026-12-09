@@ -1,8 +1,12 @@
 import AppKit
 import Combine
-import QuartzCore
 import SwiftUI
 
+// The panel is a fixed, transparent canvas at the top of the screen; the
+// black shape inside it morphs between states in SwiftUI with springs, the
+// way Dynamic Island does. Animating the window frame instead could only
+// follow one timing curve, could not be interrupted mid-flight, and swapped
+// the content abruptly.
 @MainActor
 final class NotchPanelController {
     private let model: AppModel
@@ -12,6 +16,11 @@ final class NotchPanelController {
     private let hover = NotchHoverState()
     private var geometry = NotchGeometry.fallback
     private var cancellables: Set<AnyCancellable> = []
+    private var hideWork: DispatchWorkItem?
+
+    // Long enough for the shape to settle back into the housing before the
+    // panel leaves the screen.
+    private static let hideDelay: TimeInterval = 0.4
 
     init(model: AppModel) {
         self.model = model
@@ -29,44 +38,21 @@ final class NotchPanelController {
         watchPointer()
     }
 
-    // A global monitor sees pointer moves while another app is active (it
-    // needs no permission for mouse events); the local one covers the rare
-    // moments this app is active.
-    private func watchPointer() {
-        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateHover() }
-        }) {
-            pointerMonitors.append(global)
-        }
-        if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
-            MainActor.assumeIsolated { self?.updateHover() }
-            return event
-        }) {
-            pointerMonitors.append(local)
-        }
-    }
-
-    private func updateHover() {
-        let inside = panel.isVisible && panel.frame.contains(NSEvent.mouseLocation)
-        if hover.isHovering != inside {
-            hover.isHovering = inside
-        }
-    }
-
     func show() {
-        applyCurrentVisibility(animated: false)
+        applyCurrentVisibility()
     }
 
     private func configurePanel() {
         panel.level = .statusBar
         panel.backgroundColor = .clear
         panel.isOpaque = false
+        // The shape draws its own shadow, so it follows the morph.
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
         panel.isMovable = false
         panel.isReleasedWhenClosed = false
         panel.becomesKeyOnlyIfNeeded = true
+        panel.ignoresMouseEvents = true
         panel.collectionBehavior = [
             .canJoinAllSpaces,
             .fullScreenAuxiliary,
@@ -78,6 +64,7 @@ final class NotchPanelController {
 #else
         panel.sharingType = .none
 #endif
+        hostingView.sizingOptions = []
         panel.contentView = hostingView
     }
 
@@ -88,124 +75,117 @@ final class NotchPanelController {
             model.settings.$showsIdleNotchBar.removeDuplicates()
         )
             .receive(on: RunLoop.main)
-            .sink { [weak self] phase, collapsed, showsIdleBar in
-                self?.applyVisibility(
-                    phase: phase,
-                    collapsed: collapsed,
-                    showsIdleBar: showsIdleBar,
-                    animated: true
-                )
+            .sink { [weak self] _, _, _ in
+                // Published values change in willSet; read them after.
+                DispatchQueue.main.async { self?.applyCurrentVisibility() }
             }
             .store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                self?.applyCurrentVisibility(animated: false)
+                self?.applyCurrentVisibility()
             }
             .store(in: &cancellables)
     }
 
-    private func applyCurrentVisibility(animated: Bool) {
-        applyVisibility(
-            phase: model.phase,
-            collapsed: model.notchCollapsed,
-            showsIdleBar: model.settings.showsIdleNotchBar,
-            animated: animated
-        )
-    }
+    private func applyCurrentVisibility() {
+        guard let screen = Self.preferredScreen else { return }
+        updateGeometry(NotchGeometry.measure(screen))
+        placeCanvas(on: screen)
+        updatePointer()
 
-    private func applyVisibility(
-        phase: RecorderPhase,
-        collapsed: Bool,
-        showsIdleBar: Bool,
-        animated: Bool
-    ) {
-        guard NotchLayout.isOnScreen(
-            phase: phase,
-            showsIdleBar: showsIdleBar,
-            hasHousing: currentGeometry.hasHousing
-        ) else {
-            // Leave along the path it arrived on: shrink back to the notch
-            // first, then order out — unless a queued meeting has claimed the
-            // panel by the time the animation lands.
-            updateFrame(for: .idle, collapsed: false, animated: animated) { [weak self] in
-                guard let self, !self.shouldBeOnScreen else { return }
-                self.panel.orderOut(nil)
+        if NotchLayout.isOnScreen(
+            phase: model.phase,
+            showsIdleBar: model.settings.showsIdleNotchBar,
+            hasHousing: geometry.hasHousing
+        ) {
+            hideWork?.cancel()
+            hideWork = nil
+            if !panel.isVisible { panel.orderFrontRegardless() }
+        } else if panel.isVisible, hideWork == nil {
+            // Let the shape shrink back into the housing, then leave —
+            // unless a queued meeting claims the notch in the meantime.
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.hideWork = nil
+                    guard self.model.phase.isIdle,
+                          !NotchLayout.isOnScreen(
+                              phase: self.model.phase,
+                              showsIdleBar: self.model.settings.showsIdleNotchBar,
+                              hasHousing: self.geometry.hasHousing
+                          )
+                    else { return }
+                    self.panel.orderOut(nil)
+                }
             }
-            return
+            hideWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.hideDelay, execute: work)
         }
-
-        // Returning from hidden, seed the notch-sized frame before showing so
-        // the overlay grows out of it instead of appearing at full width.
-        if !panel.isVisible {
-            updateFrame(for: .idle, collapsed: false, animated: false)
-            panel.orderFrontRegardless()
-        }
-        updateFrame(for: phase, collapsed: collapsed, animated: animated)
     }
 
-    private var shouldBeOnScreen: Bool {
-        NotchLayout.isOnScreen(
-            phase: model.phase,
-            showsIdleBar: model.settings.showsIdleNotchBar,
-            hasHousing: currentGeometry.hasHousing
-        )
-    }
-
-    private var currentGeometry: NotchGeometry {
-        Self.preferredScreen.map(NotchGeometry.measure) ?? .fallback
-    }
-
-    // The view lays its wings out around the same measured gap the panel
-    // was sized with; it is rebuilt only when the screen changes shape.
-    private func updateGeometry(_ newGeometry: NotchGeometry) {
-        guard newGeometry != geometry else { return }
-        geometry = newGeometry
-        hostingView.rootView = NotchView(model: model, geometry: newGeometry, hover: hover)
-    }
-
-    private func updateFrame(
-        for phase: RecorderPhase,
-        collapsed: Bool,
-        animated: Bool,
-        completion: (@MainActor () -> Void)? = nil
-    ) {
-        guard let screen = Self.preferredScreen else {
-            completion?()
-            return
-        }
-        let geometry = NotchGeometry.measure(screen)
-        updateGeometry(geometry)
-        let size = NotchLayout.size(for: phase, collapsed: collapsed, geometry: geometry)
+    private func placeCanvas(on screen: NSScreen) {
+        let size = NotchLayout.canvasSize(geometry: geometry)
         let frame = NSRect(
             x: screen.frame.midX - size.width / 2,
             y: screen.frame.maxY - size.height,
             width: size.width,
             height: size.height
         )
-        // The tucked recording floats as a capsule; a window shadow would
-        // outline it against a light menu bar.
-        panel.hasShadow = phase != .idle && !(collapsed && phase.isRecording)
-
-        let shouldAnimate = animated
-            && panel.isVisible
-            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if shouldAnimate {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.32
-                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
-                panel.animator().setFrame(frame, display: true)
-            } completionHandler: { [weak self] in
-                MainActor.assumeIsolated {
-                    self?.updateHover()
-                    completion?()
-                }
-            }
-        } else {
+        if panel.frame != frame {
             panel.setFrame(frame, display: true)
-            updateHover()
-            completion?()
+        }
+    }
+
+    // The view lays its wings out around the same measured gap; it is
+    // rebuilt only when the screen changes shape.
+    private func updateGeometry(_ newGeometry: NotchGeometry) {
+        guard newGeometry != geometry else { return }
+        geometry = newGeometry
+        hostingView.rootView = NotchView(model: model, geometry: newGeometry, hover: hover)
+    }
+
+    // The black shape, in screen coordinates, at its target size. Only it
+    // takes the pointer: the transparent rest of the canvas lets clicks
+    // through to the menu bar beneath.
+    private var shapeFrame: NSRect {
+        guard panel.isVisible, !model.phase.isIdle || model.settings.showsIdleNotchBar else { return .zero }
+        let size = NotchLayout.size(for: model.phase, collapsed: model.notchCollapsed, geometry: geometry)
+        return NSRect(
+            x: panel.frame.midX - size.width / 2,
+            y: panel.frame.maxY - size.height,
+            width: size.width,
+            height: size.height
+        )
+    }
+
+    // A global monitor sees pointer moves while another app is active (it
+    // needs no permission for mouse events); the local one covers the rare
+    // moments this app is active.
+    private func watchPointer() {
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.updatePointer() }
+        }) {
+            pointerMonitors.append(global)
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.updatePointer() }
+            return event
+        }) {
+            pointerMonitors.append(local)
+        }
+    }
+
+    private func updatePointer() {
+        // Idle has nothing to press; the bar only blends into the housing.
+        let inside = !model.phase.isIdle && shapeFrame.contains(NSEvent.mouseLocation)
+        if panel.ignoresMouseEvents == inside {
+            panel.ignoresMouseEvents = !inside
+        }
+        if hover.isHovering != inside {
+            hover.isHovering = inside
         }
     }
 
@@ -214,7 +194,6 @@ final class NotchPanelController {
             ?? NSScreen.main
             ?? NSScreen.screens.first
     }
-
 }
 
 // Whether the pointer rests on the panel. SwiftUI's onHover and tracking
@@ -296,6 +275,18 @@ struct NotchLayout {
         case .completed: return 160
         case .failed: return 200
         }
+    }
+
+    static let widestWing: CGFloat = 200
+    // Room around the shape for its shadow.
+    static let shadowMargin: CGFloat = 16
+
+    // The panel holds every state at once, so the shape can morph inside it.
+    static func canvasSize(geometry: NotchGeometry) -> CGSize {
+        CGSize(
+            width: geometry.centerGap + 2 * widestWing + 2 * shadowMargin,
+            height: max(geometry.height + 6, geometry.housingHeight + 3, 38) + shadowMargin
+        )
     }
 
     static func size(for phase: RecorderPhase, collapsed: Bool, geometry: NotchGeometry) -> CGSize {
