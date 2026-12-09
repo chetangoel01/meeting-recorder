@@ -1,9 +1,14 @@
 import Foundation
 
-// Builds the transcript body from per-source timed chunks. Attribution is at
-// chunk granularity: each block is everything one side said during that chunk,
-// ordered by when the chunk started in the shared recording timeline.
+// Builds the transcript body from per-source timed entries. Entries are
+// either whole chunks (when the provider returned no segment timestamps) or
+// individual Whisper segments; either way each block is everything one side
+// said until the other side spoke, ordered on the shared recording timeline.
 struct TrackTranscriptBuilder {
+    // A long monologue made of timed segments is broken into paragraphs, each
+    // with its own timestamp, so the transcript stays navigable.
+    static let paragraphLength: TimeInterval = 60
+
     static func markdown(
         me: [TimedTranscriptChunk],
         them: [TimedTranscriptChunk]
@@ -11,7 +16,8 @@ struct TrackTranscriptBuilder {
         struct Block {
             let speaker: String
             let offset: TimeInterval
-            var texts: [String]
+            var body: String
+            var lastJoinsInline: Bool
         }
 
         let labeled = me.map { (speaker: "Me", chunk: $0) } + them.map { (speaker: "Them", chunk: $0) }
@@ -24,18 +30,23 @@ struct TrackTranscriptBuilder {
 
         var blocks: [Block] = []
         for entry in ordered {
-            if var last = blocks.last, last.speaker == entry.speaker {
-                last.texts.append(entry.chunk.text)
+            let chunk = entry.chunk
+            if var last = blocks.last,
+               last.speaker == entry.speaker,
+               !(chunk.joinsInline && last.lastJoinsInline && chunk.offset - last.offset >= paragraphLength) {
+                let separator = last.lastJoinsInline && chunk.joinsInline ? " " : "\n\n"
+                last.body += separator + chunk.text
+                last.lastJoinsInline = chunk.joinsInline
                 blocks[blocks.count - 1] = last
             } else {
                 blocks.append(
-                    Block(speaker: entry.speaker, offset: entry.chunk.offset, texts: [entry.chunk.text])
+                    Block(speaker: entry.speaker, offset: chunk.offset, body: chunk.text, lastJoinsInline: chunk.joinsInline)
                 )
             }
         }
 
         return blocks
-            .map { "**\($0.speaker)** [\(timestamp($0.offset))]\n\($0.texts.joined(separator: "\n\n"))" }
+            .map { "**\($0.speaker)** [\(timestamp($0.offset))]\n\($0.body)" }
             .joined(separator: "\n\n")
     }
 

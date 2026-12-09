@@ -35,8 +35,33 @@ final class TranscriptionClientTests: XCTestCase {
         return TranscriptionClient(
             session: URLSession(configuration: configuration),
             singleTrackChunkDuration: 2,
-            retryDelays: [0, 0, 0]
+            retryDelays: [0, 0, 0],
+            // The request-count assertions below depend on chunk order.
+            maxConcurrentRequests: 1
         )
+    }
+
+    private func writeTone(seconds: Int) throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appending(path: "tone-\(UUID().uuidString).m4a")
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 48_000.0,
+            AVNumberOfChannelsKey: 2,
+        ]
+        let file = try AVAudioFile(forWriting: url, settings: settings)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let frames = AVAudioFrameCount(48_000 * seconds)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        for channel in 0..<2 {
+            let samples = try XCTUnwrap(buffer.floatChannelData?[channel])
+            for index in 0..<Int(frames) {
+                samples[index] = 0.3 * sin(2 * .pi * 440 * Float(index) / 48_000)
+            }
+        }
+        try file.write(from: buffer)
+        return url
     }
 
     private func transcribe() async throws -> TranscriptionResult {
@@ -70,6 +95,64 @@ final class TranscriptionClientTests: XCTestCase {
         }
     }
 
+    func testRequestsThatCannotSucceedAreNotRetried() async {
+        StubTranscriptionServer.respond { _ in .failure(413) }
+
+        do {
+            _ = try await transcribe()
+            XCTFail("expected the run to fail")
+        } catch {
+            XCTAssertEqual(StubTranscriptionServer.requestCount, 3, "one request per chunk, no retries")
+        }
+    }
+
+    func testConcurrentRequestsKeepChunkOrderAndCost() async throws {
+        StubTranscriptionServer.respond { _ in .success("words") }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubTranscriptionServer.self]
+        let client = TranscriptionClient(
+            session: URLSession(configuration: configuration),
+            singleTrackChunkDuration: 2,
+            retryDelays: [0],
+            maxConcurrentRequests: 3
+        )
+
+        let result = try await client.transcribe(fileURL: audioURL, apiKey: "key", model: "m", progress: { _ in })
+
+        XCTAssertEqual(StubTranscriptionServer.requestCount, 3)
+        XCTAssertEqual(result.text, "words\n\nwords\n\nwords")
+        XCTAssertEqual(try XCTUnwrap(result.cost), 0.003, accuracy: 1e-9)
+    }
+
+    func testDualTrackUsesSegmentTimestamps() async throws {
+        let microphone = try writeTone(seconds: 5)
+        let system = try writeTone(seconds: 5)
+        defer {
+            try? FileManager.default.removeItem(at: microphone)
+            try? FileManager.default.removeItem(at: system)
+        }
+        // Request 0 is the microphone track, request 1 the call audio.
+        StubTranscriptionServer.respond { index in
+            index == 0
+                ? .segments([(1, "Hi there.")])
+                : .segments([(0, "Hello."), (3, "How are you?")])
+        }
+
+        let result = try await makeClient().transcribeDualTrack(
+            microphoneURL: microphone,
+            systemURL: system,
+            apiKey: "key",
+            model: "m",
+            progress: { _ in }
+        )
+
+        XCTAssertEqual(result.me, [TimedTranscriptChunk(offset: 1, text: "Hi there.", joinsInline: true)])
+        XCTAssertEqual(result.them, [
+            TimedTranscriptChunk(offset: 0, text: "Hello.", joinsInline: true),
+            TimedTranscriptChunk(offset: 3, text: "How are you?", joinsInline: true),
+        ])
+    }
+
     func testAuthRejectionStopsAfterOneRequest() async {
         StubTranscriptionServer.respond { _ in .failure(401) }
 
@@ -86,6 +169,7 @@ final class TranscriptionClientTests: XCTestCase {
 private final class StubTranscriptionServer: URLProtocol {
     enum Reply {
         case success(String)
+        case segments([(start: Double, text: String)])
         case failure(Int)
     }
 
@@ -121,6 +205,11 @@ private final class StubTranscriptionServer: URLProtocol {
         case let .success(text):
             status = 200
             body = #"{"text": "\#(text)", "usage": {"cost": 0.001}}"#
+        case let .segments(segments):
+            status = 200
+            let items = segments.map { #"{"start": \#($0.start), "end": \#($0.start + 1), "text": "\#($0.text)"}"# }
+            let text = segments.map(\.text).joined(separator: " ")
+            body = #"{"text": "\#(text)", "segments": [\#(items.joined(separator: ","))], "usage": {"cost": 0.001}}"#
         case let .failure(code):
             status = code
             body = #"{"error": {"message": "stubbed failure"}}"#

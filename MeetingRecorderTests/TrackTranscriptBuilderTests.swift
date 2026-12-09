@@ -58,6 +58,53 @@ final class TrackTranscriptBuilderTests: XCTestCase {
         XCTAssertTrue(markdown.contains("**Me** [0:00]"))
     }
 
+    func testSegmentLevelEntriesInterleaveTurnByTurn() {
+        let markdown = TrackTranscriptBuilder.markdown(
+            me: [TimedTranscriptChunk(offset: 4, text: "Sounds good.", joinsInline: true)],
+            them: [
+                TimedTranscriptChunk(offset: 0, text: "Shall we start?", joinsInline: true),
+                TimedTranscriptChunk(offset: 2, text: "First item is pricing.", joinsInline: true),
+                TimedTranscriptChunk(offset: 6, text: "Great.", joinsInline: true),
+            ]
+        )
+
+        XCTAssertEqual(
+            markdown,
+            """
+            **Them** [0:00]
+            Shall we start? First item is pricing.
+
+            **Me** [0:04]
+            Sounds good.
+
+            **Them** [0:06]
+            Great.
+            """
+        )
+    }
+
+    func testLongMonologuesBreakIntoTimestampedParagraphs() {
+        let markdown = TrackTranscriptBuilder.markdown(
+            me: [],
+            them: [
+                TimedTranscriptChunk(offset: 0, text: "Part one.", joinsInline: true),
+                TimedTranscriptChunk(offset: 30, text: "Still part one.", joinsInline: true),
+                TimedTranscriptChunk(offset: 75, text: "Part two.", joinsInline: true),
+            ]
+        )
+
+        XCTAssertEqual(
+            markdown,
+            """
+            **Them** [0:00]
+            Part one. Still part one.
+
+            **Them** [1:15]
+            Part two.
+            """
+        )
+    }
+
     func testTimestampFormatting() {
         XCTAssertEqual(TrackTranscriptBuilder.timestamp(0), "0:00")
         XCTAssertEqual(TrackTranscriptBuilder.timestamp(65), "1:05")
