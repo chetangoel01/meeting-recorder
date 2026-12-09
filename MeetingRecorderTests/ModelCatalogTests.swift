@@ -29,6 +29,8 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertEqual(whisper.provider, "openai")
         XCTAssertEqual(whisper.shortName, "Whisper Large V3")
         XCTAssertEqual(model("x/y", "Plain", prompt: nil, completion: nil).shortName, "Plain")
+        XCTAssertEqual(whisper.providerName, "OpenAI")
+        XCTAssertEqual(model("meta-llama/llama-5", "Llama 5", prompt: nil, completion: nil).providerName, "meta-llama")
     }
 
     func testTranscriptionPricingClassification() {

@@ -379,10 +379,12 @@ private extension View {
     }
 }
 
-// A native menu of OpenRouter's models, each with its price. A short list
-// (speech-to-text) is one pop-up with provider sections; a long one (hundreds
-// of text models) puts each provider in a submenu so the menu fits on screen.
-// A model that isn't listed stays selected, and "Other…" takes any model ID.
+// A native menu of OpenRouter's models, each with its price as the menu
+// item's subtitle so prices line up. A short list (speech-to-text) is one
+// menu with provider sections; a long one (hundreds of text models) puts each
+// provider in a submenu so the menu fits on screen. The current model is
+// checked, a model that isn't listed stays selected, and "Other…" takes any
+// model ID. SwiftUI menus drop item subtitles, so this is an NSPopUpButton.
 private struct ModelPicker: View {
     @Binding var selection: String
     let models: [CatalogModel]
@@ -391,40 +393,20 @@ private struct ModelPicker: View {
     @State private var editingCustom = false
     @State private var customID = ""
 
-    private static let otherTag = "\u{0}other"
-    private static let flatLimit = 60
-    // Labs whose models people pick most; the rest go under More Providers.
-    private static let leadingProviders: Set<String> = [
-        "anthropic", "deepseek", "google", "meta-llama", "mistralai",
-        "moonshotai", "openai", "qwen", "x-ai", "z-ai",
-    ]
-
-    private var providers: [(String, [CatalogModel])] {
-        Dictionary(grouping: models, by: \.provider)
-            .sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
-            .map { ($0.key, $0.value) }
-    }
-
-    private var choice: Binding<String> {
-        Binding(
-            get: { selection },
-            set: { newValue in
-                if newValue == Self.otherTag {
-                    askForCustomID()
-                } else {
-                    selection = newValue
-                }
-            }
-        )
-    }
-
     var body: some View {
-        Group {
-            if models.count > Self.flatLimit {
-                submenus
-            } else {
-                flat
-            }
+        LabeledContent("Model") {
+            ModelMenuButton(
+                title: currentLabel,
+                selection: selection,
+                models: models,
+                price: { Self.shortPrice(pricing($0)) },
+                select: { selection = $0 },
+                other: {
+                    customID = selection
+                    editingCustom = true
+                }
+            )
+            .fixedSize()
         }
         .help(selection)
         .alert("Model ID", isPresented: $editingCustom) {
@@ -439,79 +421,8 @@ private struct ModelPicker: View {
         }
     }
 
-    private var flat: some View {
-        Picker("Model", selection: choice) {
-            if !models.contains(where: { $0.id == selection }) {
-                Text(selection.isEmpty ? placeholder : selection).tag(selection)
-                Divider()
-            }
-            ForEach(providers, id: \.0) { provider, models in
-                Section(provider) {
-                    ForEach(models) { row($0) }
-                }
-            }
-            Divider()
-            Text("Other…").tag(Self.otherTag)
-        }
-    }
-
-    private var submenus: some View {
-        let groups = providers
-        return LabeledContent("Model") {
-            Menu {
-                // The current model first, checked, so it's always findable.
-                Picker("Current", selection: choice) {
-                    if let current = models.first(where: { $0.id == selection }) {
-                        row(current)
-                    } else {
-                        Text(selection.isEmpty ? placeholder : selection).tag(selection)
-                    }
-                }
-                .pickerStyle(.inline)
-                Divider()
-                ForEach(groups.filter { Self.leadingProviders.contains($0.0) }, id: \.0) { provider, models in
-                    providerMenu(provider, models)
-                }
-                Menu("More Providers") {
-                    ForEach(groups.filter { !Self.leadingProviders.contains($0.0) }, id: \.0) { provider, models in
-                        providerMenu(provider, models)
-                    }
-                }
-                Divider()
-                Button("Other…") { askForCustomID() }
-            } label: {
-                Text(currentLabel)
-            }
-            .fixedSize()
-        }
-    }
-
-    private func providerMenu(_ provider: String, _ models: [CatalogModel]) -> some View {
-        Menu(provider) {
-            Picker(provider, selection: choice) {
-                ForEach(models) { row($0) }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        }
-    }
-
-    // Name, with the price as the menu item's subtitle so prices line up.
-    private func row(_ model: CatalogModel) -> some View {
-        VStack(alignment: .leading) {
-            Text(model.shortName)
-            Text(Self.shortPrice(pricing(model)))
-        }
-        .tag(model.id)
-    }
-
     private var currentLabel: String {
         models.first(where: { $0.id == selection })?.shortName ?? (selection.isEmpty ? placeholder : selection)
-    }
-
-    private func askForCustomID() {
-        customID = selection
-        editingCustom = true
     }
 
     static func shortPrice(_ pricing: ModelPricing) -> String {
@@ -519,12 +430,126 @@ private struct ModelPicker: View {
         case let .perSecond(price):
             return "\(CostEstimate.dollars(price * 3600)) per hour of audio"
         case let .perToken(prompt, completion):
-            return "\(CostEstimate.perMillion(prompt)) in · \(CostEstimate.perMillion(completion)) out per M tokens"
+            return "\(CostEstimate.perMillion(prompt)) in · \(CostEstimate.perMillion(completion)) out per million tokens"
         case .free:
             return "Free"
         case .unknown:
             return "Price not listed"
         }
+    }
+}
+
+private struct ModelMenuButton: NSViewRepresentable {
+    let title: String
+    let selection: String
+    let models: [CatalogModel]
+    let price: (CatalogModel) -> String
+    let select: (String) -> Void
+    let other: () -> Void
+
+    private static let flatLimit = 60
+    // Labs whose models people pick most; the rest go under More Providers.
+    private static let leadingProviders: Set<String> = [
+        "anthropic", "deepseek", "google", "meta-llama", "mistralai",
+        "moonshotai", "openai", "qwen", "x-ai", "z-ai",
+    ]
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var select: (String) -> Void = { _ in }
+        var other: () -> Void = {}
+        var builtFor: [String] = []
+
+        @objc func pick(_ item: NSMenuItem) {
+            if let id = item.representedObject as? String { select(id) }
+        }
+
+        @objc func pickOther(_ item: NSMenuItem) {
+            other()
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: true)
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.select = select
+        coordinator.other = other
+        // Rebuilding hundreds of items on every SwiftUI update is wasteful;
+        // only rebuild when the list or the selection changes.
+        let signature = [title, selection] + models.map(\.id)
+        guard signature != coordinator.builtFor else { return }
+        coordinator.builtFor = signature
+        button.menu = menu(coordinator)
+    }
+
+    private func menu(_ coordinator: Coordinator) -> NSMenu {
+        let menu = NSMenu()
+        // A pull-down button shows its first item as its title.
+        menu.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+
+        let groups = Dictionary(grouping: models, by: \.provider)
+            .map { (slug: $0.key, name: $0.value.first?.providerName ?? $0.key, models: $0.value) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+
+        if !models.contains(where: { $0.id == selection }) {
+            let current = NSMenuItem(title: selection.isEmpty ? title : selection, action: nil, keyEquivalent: "")
+            current.state = .on
+            current.subtitle = "Not in OpenRouter's list"
+            menu.addItem(current)
+            menu.addItem(.separator())
+        }
+
+        if models.count <= Self.flatLimit {
+            for group in groups {
+                menu.addItem(.sectionHeader(title: group.name))
+                group.models.forEach { menu.addItem(item($0, coordinator)) }
+            }
+        } else {
+            if let current = models.first(where: { $0.id == selection }) {
+                menu.addItem(item(current, coordinator))
+                menu.addItem(.separator())
+            }
+            for group in groups where Self.leadingProviders.contains(group.slug) {
+                menu.addItem(submenu(group.name, group.models, coordinator))
+            }
+            let more = NSMenuItem(title: "More Providers", action: nil, keyEquivalent: "")
+            more.submenu = NSMenu()
+            for group in groups where !Self.leadingProviders.contains(group.slug) {
+                more.submenu?.addItem(submenu(group.name, group.models, coordinator))
+            }
+            menu.addItem(more)
+        }
+
+        menu.addItem(.separator())
+        let other = NSMenuItem(title: "Other…", action: #selector(Coordinator.pickOther(_:)), keyEquivalent: "")
+        other.target = coordinator
+        menu.addItem(other)
+        return menu
+    }
+
+    private func submenu(_ name: String, _ models: [CatalogModel], _ coordinator: Coordinator) -> NSMenuItem {
+        let parent = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        models.forEach { menu.addItem(item($0, coordinator)) }
+        parent.submenu = menu
+        if models.contains(where: { $0.id == selection }) { parent.state = .mixed }
+        return parent
+    }
+
+    private func item(_ model: CatalogModel, _ coordinator: Coordinator) -> NSMenuItem {
+        let item = NSMenuItem(title: model.shortName, action: #selector(Coordinator.pick(_:)), keyEquivalent: "")
+        item.target = coordinator
+        item.representedObject = model.id
+        item.subtitle = price(model)
+        item.state = model.id == selection ? .on : .off
+        return item
     }
 }
 

@@ -12,6 +12,14 @@ struct CatalogModel: Identifiable, Equatable, Codable, Sendable {
         id.split(separator: "/").first.map(String.init) ?? ""
     }
 
+    // "DeepSeek" from "DeepSeek: DeepSeek V4 Pro", for the provider menus;
+    // the id's slug ("meta-llama") when the name has no prefix.
+    var providerName: String {
+        guard let colon = name.firstIndex(of: ":") else { return provider }
+        let prefix = name[..<colon].trimmingCharacters(in: .whitespaces)
+        return prefix.isEmpty ? provider : prefix
+    }
+
     // OpenRouter names read "Provider: Model"; the picker already groups by
     // provider, so show the part after the colon.
     var shortName: String {
