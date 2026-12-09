@@ -865,7 +865,12 @@ struct TranscriptView: View {
 private struct SoftTopScrollEdge: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            content.scrollEdgeEffectStyle(.soft, for: .top)
+            // The toolbar's own separator showed under Transcript (long
+            // content scrolls under it) but not Notes; the soft scroll
+            // edge replaces it in both.
+            content
+                .scrollEdgeEffectStyle(.soft, for: .top)
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         } else {
             content
         }
