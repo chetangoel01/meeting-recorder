@@ -171,6 +171,9 @@ struct NotchView: View {
         return NotchShape(topInset: 0, topRadius: 0, bottomRadius: cornerRadius)
     }
 
+    // Controls shrink to fit inside a menu bar.
+    private var control: CGFloat { geometry.inlineBar ? 20 : 26 }
+
     // Content keeps clear of a capsule's rounded ends.
     private var wingInset: CGFloat { geometry.floats ? 14 : 10 }
 
@@ -190,7 +193,7 @@ struct NotchView: View {
             wingLayout {
                 HStack(spacing: 8) {
                     sourceIcon(candidate)
-                    VStack(alignment: .leading, spacing: 0) {
+                    TextStack(oneLine: geometry.inlineBar) {
                         Text("Record this meeting?")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(primaryText)
@@ -222,7 +225,7 @@ struct NotchView: View {
                     Button(action: model.collapseOrDismissNotch) {
                         HStack(spacing: 6) {
                             RecordingDot(color: recordingColor, size: 8, hitSize: 12, level: model.microphoneLevel)
-                            VStack(alignment: .leading, spacing: 0) {
+                            TextStack(oneLine: geometry.inlineBar) {
                                 elapsedText(since: session.startedAt, at: context.date, size: 13)
                                 if let warning = model.recordingWarning {
                                     Text(warning)
@@ -284,7 +287,7 @@ struct NotchView: View {
             wingLayout {
                 HStack(spacing: 7) {
                     SavedCheck(color: successColor)
-                    VStack(alignment: .leading, spacing: 0) {
+                    TextStack(oneLine: geometry.inlineBar) {
                         Text("Transcript saved")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(primaryText)
@@ -307,7 +310,7 @@ struct NotchView: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(warningColor)
                     let summary = Self.failureSummary(message)
-                    VStack(alignment: .leading, spacing: 0) {
+                    TextStack(oneLine: geometry.inlineBar) {
                         Text(summary.title)
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(primaryText)
@@ -480,7 +483,7 @@ struct NotchView: View {
         Image(systemName: candidate.trigger == .browser ? "globe" : "video.fill")
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(actionColor)
-            .frame(width: 26, height: 26)
+            .frame(width: control, height: control)
             .background(elevated, in: Circle())
             .accessibilityHidden(true)
     }
@@ -527,7 +530,7 @@ struct NotchView: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(primaryText)
                 .padding(.horizontal, 9)
-                .frame(height: 26)
+                .frame(height: control)
                 .background(actionColor, in: Capsule())
         }
         .buttonStyle(PressableButtonStyle())
@@ -541,7 +544,7 @@ struct NotchView: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(primaryText)
                 .padding(.horizontal, 8)
-                .frame(height: 26)
+                .frame(height: control)
                 .background(elevated, in: Capsule())
                 .contentShape(Capsule())
         }
@@ -557,7 +560,7 @@ struct NotchView: View {
             Image(systemName: systemImage)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(primaryText)
-                .frame(width: 26, height: 26)
+                .frame(width: control, height: control)
                 .background(elevated, in: Circle())
         }
         .buttonStyle(PressableButtonStyle())
@@ -577,7 +580,7 @@ struct NotchView: View {
                 .foregroundStyle(isIncluded ? primaryText : secondaryText)
                 .contentTransition(.symbolEffect(.replace))
                 .animation(.snappy(duration: 0.2), value: isIncluded)
-                .frame(width: 26, height: 26)
+                .frame(width: control, height: control)
                 .background(elevated, in: Circle())
                 .overlay {
                     if !isIncluded {
@@ -595,7 +598,7 @@ struct NotchView: View {
             Image(systemName: "stop.fill")
                 .font(.system(size: 8, weight: .bold))
                 .foregroundStyle(primaryText)
-                .frame(width: 26, height: 26)
+                .frame(width: control, height: control)
                 .background(recordingColor, in: Circle())
         }
         .buttonStyle(PressableButtonStyle())
@@ -758,5 +761,25 @@ private struct SavedCheck: View {
             .symbolEffect(.bounce, value: arrived)
             .onAppear { arrived += 1 }
             .accessibilityHidden(true)
+    }
+}
+
+// Title and detail stacked in two lines, or side by side when the capsule
+// has to fit inside the menu bar.
+private struct TextStack<Content: View>: View {
+    let oneLine: Bool
+    let content: Content
+
+    init(oneLine: Bool, @ViewBuilder content: () -> Content) {
+        self.oneLine = oneLine
+        self.content = content()
+    }
+
+    var body: some View {
+        if oneLine {
+            HStack(alignment: .firstTextBaseline, spacing: 6) { content }
+        } else {
+            VStack(alignment: .leading, spacing: 0) { content }
+        }
     }
 }

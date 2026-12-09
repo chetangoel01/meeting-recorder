@@ -98,7 +98,8 @@ final class NotchLayoutTests: XCTestCase {
     }
 
     func testCanvasHoldsEveryStateSoTheShapeCanMorphInside() {
-        for geometry in [narrowNotch, wideNotch, noNotch] {
+        let inline = NotchGeometry(housingWidth: 0, housingHeight: 0, height: 24, inlineBar: true)
+        for geometry in [narrowNotch, wideNotch, noNotch, inline] {
             let canvas = NotchLayout.canvasSize(geometry: geometry)
             let session = RecordingSession(candidate: candidate, startedAt: .now)
             let phases: [RecorderPhase] = [
@@ -128,5 +129,13 @@ final class NotchLayoutTests: XCTestCase {
         XCTAssertTrue(NotchLayout.idleBarFits(wideNotch))
         XCTAssertFalse(NotchLayout.idleBarFits(narrowNotch))
         XCTAssertFalse(NotchLayout.idleBarFits(noNotch))
+    }
+
+    func testInlineCapsuleFitsInsideTheMenuBar() {
+        let inline = NotchGeometry(housingWidth: 0, housingHeight: 0, height: 24, inlineBar: true)
+        let size = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: inline)
+        XCTAssertEqual(NotchLayout.topInset(for: .prompt(candidate), geometry: inline), 1)
+        XCTAssertEqual(size.height, 23)
+        XCTAssertLessThanOrEqual(size.height, inline.height)
     }
 }

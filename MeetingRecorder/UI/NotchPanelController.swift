@@ -253,6 +253,9 @@ struct NotchGeometry: Equatable {
     // Height of the band the overlay joins: the housing or the menu bar,
     // whichever reaches lower, so expanded states end flush with the menu bar.
     var height: CGFloat
+    // Without a housing: a slim one-line capsule inside the menu bar instead
+    // of the full capsule below it. Previewed with `--notch-style inline`.
+    var inlineBar = false
 
     var hasHousing: Bool { housingWidth > 0 }
 
@@ -303,6 +306,9 @@ struct NotchGeometry: Equatable {
     static let floatingBodyHeight: CGFloat = 39
     // Gap between the menu bar and the capsule on a screen with no housing.
     static let belowMenuBarGap: CGFloat = 6
+    // A one-line capsule that fits a 24 pt menu bar with a point to spare
+    // above and below.
+    static let inlineBodyHeight: CGFloat = 22
 
     static let fallback = NotchGeometry(housingWidth: 0, housingHeight: 0, height: 32)
 
@@ -317,6 +323,8 @@ struct NotchGeometry: Equatable {
             case "pill": return NotchGeometry(housingWidth: 59, housingHeight: 40, height: max(40, menuBar))
             case "notch": return NotchGeometry(housingWidth: 185, housingHeight: 32, height: max(32, menuBar))
             case "none": return NotchGeometry(housingWidth: 0, housingHeight: 0, height: max(24, menuBar))
+            case "inline":
+                return NotchGeometry(housingWidth: 0, housingHeight: 0, height: max(24, menuBar), inlineBar: true)
             default: break
             }
         }
@@ -375,7 +383,10 @@ struct NotchLayout {
         switch geometry.style {
         case .notch: return 0
         case .pill: return phase.isIdle ? NotchGeometry.pillTopInset : NotchGeometry.floatingTopInset
-        case .none: return geometry.height + NotchGeometry.belowMenuBarGap
+        case .none:
+            return geometry.inlineBar
+                ? (geometry.height - NotchGeometry.inlineBodyHeight) / 2
+                : geometry.height + NotchGeometry.belowMenuBarGap
         }
     }
 
@@ -385,10 +396,13 @@ struct NotchLayout {
         switch geometry.style {
         case .notch: tallest = max(geometry.height + 6, 38)
         case .pill: tallest = max(geometry.housingHeight, NotchGeometry.floatingTopInset + NotchGeometry.floatingBodyHeight)
-        case .none: tallest = geometry.height + NotchGeometry.belowMenuBarGap + NotchGeometry.floatingBodyHeight
+        case .none:
+            tallest = geometry.inlineBar
+                ? geometry.height
+                : geometry.height + NotchGeometry.belowMenuBarGap + NotchGeometry.floatingBodyHeight
         }
         return CGSize(
-            width: geometry.widestCenterGap + 2 * widestWing + 2 * shadowMargin,
+            width: geometry.widestCenterGap + 2 * (widestWing + 40) + 2 * shadowMargin,
             height: tallest + shadowMargin
         )
     }
@@ -396,7 +410,10 @@ struct NotchLayout {
     // The shape's frame from the top of the screen, including any
     // transparent top inset.
     static func size(for phase: RecorderPhase, collapsed: Bool, geometry: NotchGeometry) -> CGSize {
-        let wing = wingWidth(for: phase, collapsed: collapsed)
+        var wing = wingWidth(for: phase, collapsed: collapsed)
+        // Title and detail sit side by side in the menu bar, so the left
+        // wing needs more room.
+        if geometry.inlineBar, !collapsed, !phase.isIdle { wing += 40 }
         let width = phase.isIdle && !collapsed
             ? (geometry.hasHousing ? geometry.housingWidth : geometry.centerGap)
             : geometry.centerGap(for: phase) + 2 * wing
@@ -418,7 +435,12 @@ struct NotchLayout {
                 ? geometry.housingHeight
                 : NotchGeometry.floatingTopInset + NotchGeometry.floatingBodyHeight
         case .none:
-            let body: CGFloat = collapsed && !phase.isRecording ? 24 : NotchGeometry.floatingBodyHeight
+            let body: CGFloat
+            if geometry.inlineBar {
+                body = NotchGeometry.inlineBodyHeight
+            } else {
+                body = collapsed && !phase.isRecording ? 24 : NotchGeometry.floatingBodyHeight
+            }
             height = topInset(for: phase, geometry: geometry) + (phase.isIdle ? 0 : body)
         }
         return CGSize(width: width, height: height)
