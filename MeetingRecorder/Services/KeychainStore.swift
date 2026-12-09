@@ -24,6 +24,29 @@ enum KeychainStore {
         return value
     }
 
+    // Whether a key is saved, without reading its value. Reading the secret
+    // can raise a login-password prompt (after an update changes the code
+    // signature, or in a Debug build), and SecItemCopyMatching blocks until
+    // it is answered. Attributes are not covered by the item's access list,
+    // so this check never prompts and is safe on the main thread at launch.
+    static func hasAPIKey() -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        let status = SecItemCopyMatching(query as CFDictionary, nil)
+        return status == errSecSuccess || status == errSecInteractionNotAllowed
+    }
+
+    // Reads the key off the main thread, so a keychain prompt waits for the
+    // user without freezing the notch and the menu bar.
+    static func loadAPIKeyInBackground() async -> String? {
+        await Task.detached(priority: .userInitiated) { loadAPIKey() }.value
+    }
+
     static func saveAPIKey(_ value: String) throws {
         let data = Data(value.utf8)
         let query: [String: Any] = [

@@ -210,9 +210,55 @@ final class AppModel: ObservableObject {
             )
         } else if ProcessInfo.processInfo.arguments.contains("--demo-prompt") {
             phase = .prompt(demoCandidate)
+        } else if let demoPhase = Self.demoPhase(candidate: demoCandidate, store: store) {
+            phase = demoPhase
         }
 #endif
     }
+
+#if DEBUG
+    // `--demo-phase <name>` pins the notch in one state so every state can be
+    // inspected without a real call: preparing, saving, transcribing,
+    // analyzing, completed or failed.
+    private static func demoPhase(candidate: MeetingCandidate, store: TranscriptStore) -> RecorderPhase? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "--demo-phase"),
+              arguments.indices.contains(index + 1)
+        else { return nil }
+        switch arguments[index + 1] {
+        case "preparing":
+            return .preparing(candidate)
+        case "saving":
+            return .saving
+        case "transcribing":
+            return .transcribing(progress: 0.42)
+        case "analyzing":
+            return .analyzing
+        case "completed":
+            return .completed(TranscriptRecord(
+                id: UUID(),
+                title: "Weekly product sync",
+                sourceApplication: candidate.appName,
+                startedAt: .now.addingTimeInterval(-1_860),
+                duration: 1_800,
+                text: "",
+                analysis: nil,
+                cost: 0.03,
+                attendees: [],
+                markdownURL: store.rootURL.appendingPathComponent("demo.md"),
+                audioURL: nil,
+                folder: nil
+            ))
+        case "failed":
+            return .failed(
+                message: "OpenRouter returned 401. Check your API key in Settings.",
+                audioURL: nil
+            )
+        default:
+            return nil
+        }
+    }
+#endif
 
     func offer(_ candidate: MeetingCandidate) {
         switch phase.offerAction(for: candidate, currentSession: currentSession) {
@@ -878,10 +924,10 @@ final class AppModel: ObservableObject {
                 transcriptMarkdown: text,
                 transcriptFilename: nil
             )
-            return try await finalize(note: note, calendarEvent: nil, apiKey: KeychainStore.loadAPIKey(), jobID: job.id)
+            return try await finalize(note: note, calendarEvent: nil, apiKey: await KeychainStore.loadAPIKeyInBackground(), jobID: job.id)
 
         case let .recording(artifacts):
-            guard let apiKey = KeychainStore.loadAPIKey(), !apiKey.isEmpty else {
+            guard let apiKey = await KeychainStore.loadAPIKeyInBackground(), !apiKey.isEmpty else {
                 throw ProcessingError.missingAPIKey
             }
             let (transcriptMarkdown, transcriptionCost) = try await transcribe(artifacts, apiKey: apiKey, jobID: job.id)
@@ -1032,7 +1078,7 @@ final class AppModel: ObservableObject {
     }
 
     func refreshPermissionState() {
-        hasAPIKey = KeychainStore.loadAPIKey()?.isEmpty == false
+        hasAPIKey = KeychainStore.hasAPIKey()
         microphoneAuthorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         screenAuthorized = CGPreflightScreenCaptureAccess()
         calendarAuthorized = EKEventStore.authorizationStatus(for: .event) == .fullAccess
