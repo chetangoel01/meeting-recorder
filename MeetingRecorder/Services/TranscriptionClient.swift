@@ -1,14 +1,21 @@
+import Accelerate
 import AVFoundation
 import Foundation
 
 struct TranscriptionResult: Sendable {
     let text: String
     let cost: Double?
+    // Whisper's own segments, offset from the start of the uploaded audio,
+    // when the provider returned timestamps. Empty otherwise.
+    var segments: [TimedTranscriptChunk] = []
 }
 
 struct TimedTranscriptChunk: Equatable, Sendable {
     let offset: TimeInterval
     let text: String
+    // Segment-level entries are sentences of one turn and read as one
+    // paragraph; chunk-level entries (and failure markers) stand alone.
+    var joinsInline = false
 }
 
 struct DualTrackTranscription: Sendable {
@@ -45,19 +52,31 @@ struct TranscriptionClient: Sendable {
     private let singleTrackChunkDuration: TimeInterval
     private let trackChunkDuration: TimeInterval
     private let retryDelays: [UInt64]
+    private let maxConcurrentRequests: Int
 
-    // Speaker turns interleave at chunk granularity, so per-source tracks use
-    // short chunks; the combined fallback keeps long ones to reduce requests.
+    // Whisper resamples everything to 16 kHz mono before decoding, so chunks
+    // are uploaded in that format: several times smaller than the 48 kHz
+    // stereo capture, with nothing lost that the model would have used.
+    static let uploadSampleRate: Double = 16_000
+
+    // The longest a 429's Retry-After is honored before giving up on a chunk.
+    private static let maximumRetryAfter: TimeInterval = 30
+
+    // Speaker turns interleave at chunk granularity when the provider gives
+    // no segment timestamps, so per-source tracks use short chunks; the
+    // combined fallback keeps long ones to reduce requests.
     init(
         session: URLSession = .shared,
         singleTrackChunkDuration: TimeInterval = 8 * 60,
         trackChunkDuration: TimeInterval = 2 * 60,
-        retryDelays: [UInt64] = [0, 2, 5]
+        retryDelays: [UInt64] = [0, 2, 5],
+        maxConcurrentRequests: Int = 4
     ) {
         self.session = session
         self.singleTrackChunkDuration = singleTrackChunkDuration
         self.trackChunkDuration = trackChunkDuration
         self.retryDelays = retryDelays
+        self.maxConcurrentRequests = max(1, maxConcurrentRequests)
     }
 
     func transcribe(
@@ -70,26 +89,34 @@ struct TranscriptionClient: Sendable {
         let chunks = try await splitIntoChunks(fileURL, chunkDuration: singleTrackChunkDuration)
         defer { cleanUp(chunks, source: fileURL) }
 
+        var failures = ChunkFailures()
+        let results = try await transcribeAll(
+            chunks,
+            apiKey: apiKey,
+            model: model,
+            language: language,
+            failures: &failures,
+            progressBase: 0,
+            progressTotal: chunks.count,
+            progress: progress
+        )
+        try failures.throwIfNothingTranscribed(chunkCount: chunks.count)
+
         var transcriptParts: [String] = []
         var totalCost: Double = 0
         var receivedCost = false
-        var failures = ChunkFailures()
-
-        for (index, chunk) in chunks.enumerated() {
-            do {
-                let result = try await transcribeChunk(chunk.url, apiKey: apiKey, model: model, language: language)
-                transcriptParts.append(result.text)
-                if let cost = result.cost {
+        for (chunk, result) in zip(chunks, results) {
+            switch result {
+            case let .success(transcription):
+                transcriptParts.append(transcription.text)
+                if let cost = transcription.cost {
                     totalCost += cost
                     receivedCost = true
                 }
-            } catch {
-                try failures.record(error)
+            case let .failure(error):
                 transcriptParts.append(Self.failureMarker(for: chunk, error: error))
             }
-            await progress(Double(index + 1) / Double(chunks.count))
         }
-        try failures.throwIfNothingTranscribed(chunkCount: chunks.count)
 
         let text = transcriptParts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw TranscriptionError.emptyTranscript }
@@ -99,7 +126,9 @@ struct TranscriptionClient: Sendable {
     // Transcribes the Me and Them tracks as independent timed chunks. Silent
     // chunks are dropped before upload: Whisper reliably hallucinates filler
     // ("Thank you.") on near-silent audio, and the mic track is silent for
-    // every stretch where the user is just listening.
+    // every stretch where the user is just listening. When the provider
+    // returns segment timestamps, each segment keeps its own time, so the
+    // two tracks interleave turn by turn instead of chunk by chunk.
     func transcribeDualTrack(
         microphoneURL: URL,
         systemURL: URL,
@@ -122,49 +151,121 @@ struct TranscriptionClient: Sendable {
             return DualTrackTranscription(me: [], them: [], cost: nil)
         }
 
-        var completed = 0
+        var failures = ChunkFailures()
+        let microphoneResults = try await transcribeAll(
+            audibleMicrophone,
+            apiKey: apiKey,
+            model: model,
+            language: language,
+            failures: &failures,
+            progressBase: 0,
+            progressTotal: total,
+            progress: progress
+        )
+        let systemResults = try await transcribeAll(
+            audibleSystem,
+            apiKey: apiKey,
+            model: model,
+            language: language,
+            failures: &failures,
+            progressBase: audibleMicrophone.count,
+            progressTotal: total,
+            progress: progress
+        )
+        try failures.throwIfNothingTranscribed(chunkCount: total)
+
         var totalCost: Double = 0
         var receivedCost = false
-        var failures = ChunkFailures()
-
-        func transcribeAll(_ chunks: [AudioChunk]) async throws -> [TimedTranscriptChunk] {
-            var results: [TimedTranscriptChunk] = []
-            for chunk in chunks {
-                do {
-                    let result = try await transcribeChunk(chunk.url, apiKey: apiKey, model: model, language: language)
-                    let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !text.isEmpty {
-                        results.append(TimedTranscriptChunk(offset: chunk.offset, text: text))
-                    }
-                    if let cost = result.cost {
+        func timed(_ chunks: [AudioChunk], _ results: [Result<TranscriptionResult, any Error>]) -> [TimedTranscriptChunk] {
+            var timed: [TimedTranscriptChunk] = []
+            for (chunk, result) in zip(chunks, results) {
+                switch result {
+                case let .success(transcription):
+                    if let cost = transcription.cost {
                         totalCost += cost
                         receivedCost = true
                     }
-                } catch {
-                    try failures.record(error)
-                    results.append(
-                        TimedTranscriptChunk(offset: chunk.offset, text: Self.failureMarker(for: chunk, error: error))
-                    )
+                    if !transcription.segments.isEmpty {
+                        timed += transcription.segments.map {
+                            TimedTranscriptChunk(offset: chunk.offset + $0.offset, text: $0.text, joinsInline: true)
+                        }
+                    } else {
+                        let text = transcription.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !text.isEmpty {
+                            timed.append(TimedTranscriptChunk(offset: chunk.offset, text: text))
+                        }
+                    }
+                case let .failure(error):
+                    timed.append(TimedTranscriptChunk(offset: chunk.offset, text: Self.failureMarker(for: chunk, error: error)))
                 }
-                completed += 1
-                let fraction = Double(completed) / Double(total)
-                await progress(fraction)
             }
-            return results
+            return timed
         }
 
-        let me = try await transcribeAll(audibleMicrophone)
-        let them = try await transcribeAll(audibleSystem)
-        try failures.throwIfNothingTranscribed(chunkCount: total)
+        let me = timed(audibleMicrophone, microphoneResults)
+        let them = timed(audibleSystem, systemResults)
         return DualTrackTranscription(me: me, them: them, cost: receivedCost ? totalCost : nil)
+    }
+
+    // Runs up to `maxConcurrentRequests` chunk requests at once and returns
+    // the results in chunk order. A failed chunk is recorded and the rest go
+    // on; an auth rejection throws, which cancels every request in flight.
+    private func transcribeAll(
+        _ chunks: [AudioChunk],
+        apiKey: String,
+        model: String,
+        language: String?,
+        failures: inout ChunkFailures,
+        progressBase: Int,
+        progressTotal: Int,
+        progress: @escaping @MainActor @Sendable (Double) -> Void
+    ) async throws -> [Result<TranscriptionResult, any Error>] {
+        guard !chunks.isEmpty else { return [] }
+        var results = [Result<TranscriptionResult, any Error>?](repeating: nil, count: chunks.count)
+        let limit = maxConcurrentRequests
+
+        try await withThrowingTaskGroup(of: (Int, Result<TranscriptionResult, any Error>).self) { group in
+            var next = 0
+            var completed = 0
+            func request(_ index: Int) -> @Sendable () async -> (Int, Result<TranscriptionResult, any Error>) {
+                let url = chunks[index].url
+                return {
+                    do {
+                        return (index, .success(try await self.transcribeChunk(url, apiKey: apiKey, model: model, language: language)))
+                    } catch {
+                        return (index, .failure(error))
+                    }
+                }
+            }
+
+            while next < min(limit, chunks.count) {
+                group.addTask(operation: request(next))
+                next += 1
+            }
+            while let finished = try await group.next() {
+                let (index, result) = finished
+                if case let .failure(error) = result {
+                    try Task.checkCancellation()
+                    try failures.record(error)
+                }
+                results[index] = result
+                completed += 1
+                await progress(Double(progressBase + completed) / Double(max(1, progressTotal)))
+                if next < chunks.count {
+                    group.addTask(operation: request(next))
+                    next += 1
+                }
+            }
+        }
+        return results.map { $0 ?? .failure(TranscriptionError.invalidResponse) }
     }
 
     // Language is pinned when the caller knows it: Whisper detects language
     // from the first ~30 seconds of each upload and applies it to the whole
     // file, so one greeting in another language turns an entire chunk into
     // that language. Segments are requested (verbose_json) so hallucinated
-    // filler can be dropped per segment; providers that reject that format
-    // get a plain json retry and a text-level filter instead.
+    // filler can be dropped per segment and turns can be timed; providers
+    // that reject that format get a plain json retry and a text-level filter.
     private func transcribeChunk(
         _ url: URL,
         apiKey: String,
@@ -177,8 +278,11 @@ struct TranscriptionClient: Sendable {
 
         var lastError: (any Error)?
         var verbose = true
+        var retryAfter: TimeInterval?
         for delay in retryDelays {
-            if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+            let wait = max(TimeInterval(delay), retryAfter ?? 0)
+            retryAfter = nil
+            if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
             let requestBody = RequestBody(
                 model: model,
                 language: (pinnedLanguage?.isEmpty ?? true) ? nil : pinnedLanguage,
@@ -203,28 +307,80 @@ struct TranscriptionClient: Sendable {
                     let message = (try? JSONDecoder().decode(ErrorResponse.self, from: data).error.message)
                         ?? String(data: data, encoding: .utf8)
                         ?? "Unknown error"
+                    if httpResponse.statusCode == 429 {
+                        retryAfter = Self.retryAfter(from: httpResponse)
+                    }
                     throw TranscriptionError.server(statusCode: httpResponse.statusCode, message: message)
                 }
 
                 let decoded = try JSONDecoder().decode(ResponseBody.self, from: data)
-                let text: String
-                if let segments = decoded.segments, !segments.isEmpty {
-                    text = TranscriptHallucinationFilter.clean(segments: segments.map(\.text))
-                        .joined(separator: " ")
-                } else {
-                    text = TranscriptHallucinationFilter.clean(text: decoded.text)
-                }
-                return TranscriptionResult(text: text, cost: decoded.usage?.cost)
+                return Self.result(from: decoded)
             } catch {
                 lastError = error
-                if case TranscriptionError.server(let status, _) = error {
-                    if status == 401 || status == 402 { throw error }
-                    // Only OpenAI-compatible providers accept verbose_json.
-                    if status == 400, verbose { verbose = false }
+                if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    throw error
+                }
+                if case let TranscriptionError.server(status, _) = error {
+                    switch status {
+                    case 401, 402:
+                        throw error
+                    case 400 where verbose:
+                        // Only OpenAI-compatible providers accept verbose_json.
+                        verbose = false
+                    case 400, 404, 413, 422:
+                        // The same request will be rejected the same way.
+                        throw error
+                    default:
+                        break
+                    }
+                } else if error is DecodingError {
+                    throw error
                 }
             }
         }
         throw lastError ?? TranscriptionError.invalidResponse
+    }
+
+    // Turns a decoded response into cleaned text plus timed segments. Timing
+    // is kept only when every segment has a start time.
+    private static func result(from decoded: ResponseBody) -> TranscriptionResult {
+        let cost = decoded.usage?.cost
+        guard let segments = decoded.segments, !segments.isEmpty else {
+            return TranscriptionResult(text: TranscriptHallucinationFilter.clean(text: decoded.text), cost: cost)
+        }
+        if segments.allSatisfy({ $0.start != nil }) {
+            let timed = TranscriptHallucinationFilter.clean(
+                segments.map { TimedTranscriptChunk(offset: $0.start ?? 0, text: $0.text) },
+                text: \.text
+            ).map {
+                TimedTranscriptChunk(
+                    offset: $0.offset,
+                    text: $0.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                    joinsInline: true
+                )
+            }
+            return TranscriptionResult(
+                text: timed.map(\.text).joined(separator: " "),
+                cost: cost,
+                segments: timed
+            )
+        }
+        let text = TranscriptHallucinationFilter.clean(segments: segments.map(\.text)).joined(separator: " ")
+        return TranscriptionResult(text: text, cost: cost)
+    }
+
+    private static func retryAfter(from response: HTTPURLResponse) -> TimeInterval? {
+        guard let value = response.value(forHTTPHeaderField: "Retry-After") else { return nil }
+        let seconds: TimeInterval?
+        if let number = TimeInterval(value.trimmingCharacters(in: .whitespaces)) {
+            seconds = number
+        } else {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+            seconds = formatter.date(from: value).map { $0.timeIntervalSinceNow }
+        }
+        return seconds.map { min(max(0, $0), maximumRetryAfter) }
     }
 
     private struct AudioChunk: Sendable {
@@ -262,38 +418,106 @@ struct TranscriptionClient: Sendable {
         return "_[Transcription failed for \(start)–\(end): \(error.localizedDescription)]_"
     }
 
+    // Every chunk, including a file short enough to be a single chunk, is
+    // re-encoded to 16 kHz mono AAC for upload. Imported files can be
+    // mp3/wav/etc.; the upload is always m4a.
     private func splitIntoChunks(_ url: URL, chunkDuration: TimeInterval) async throws -> [AudioChunk] {
         let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration).seconds
-        // Imported files can be mp3/wav/etc.; every uploaded chunk is m4a, so
-        // short non-m4a sources fall through to the export loop (one pass).
-        guard duration > chunkDuration || url.pathExtension.lowercased() != "m4a" else {
-            return [AudioChunk(offset: 0, duration: duration, url: url)]
-        }
+        guard duration.isFinite, duration > 0 else { throw TranscriptionError.couldNotSplitAudio }
 
         var chunks: [AudioChunk] = []
         var offset: TimeInterval = 0
         while offset < duration {
-            guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
-                throw TranscriptionError.couldNotSplitAudio
-            }
             let outputURL = FileManager.default.temporaryDirectory
                 .appending(path: "meeting-recorder-\(UUID().uuidString).m4a")
             let remaining = min(chunkDuration, duration - offset)
-            exporter.timeRange = CMTimeRange(
+            let timeRange = CMTimeRange(
                 start: CMTime(seconds: offset, preferredTimescale: 600),
                 duration: CMTime(seconds: remaining, preferredTimescale: 600)
             )
             do {
-                try await exporter.export(to: outputURL, as: .m4a)
-                chunks.append(AudioChunk(offset: offset, duration: remaining, url: outputURL))
+                try await Self.exportUploadChunk(from: asset, timeRange: timeRange, to: outputURL)
             } catch {
-                cleanUp(chunks, source: url)
-                throw TranscriptionError.couldNotSplitAudio
+                // The compact encode is an optimization; a file it can't read
+                // still uploads at its original quality.
+                try? FileManager.default.removeItem(at: outputURL)
+                do {
+                    try await Self.exportPresetChunk(from: asset, timeRange: timeRange, to: outputURL)
+                } catch {
+                    cleanUp(chunks, source: url)
+                    throw TranscriptionError.couldNotSplitAudio
+                }
             }
+            chunks.append(AudioChunk(offset: offset, duration: remaining, url: outputURL))
             offset += remaining
         }
         return chunks
+    }
+
+    static func exportUploadChunk(from asset: AVURLAsset, timeRange: CMTimeRange, to url: URL) async throws {
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+            throw TranscriptionError.couldNotSplitAudio
+        }
+        let reader = try AVAssetReader(asset: asset)
+        reader.timeRange = timeRange
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: uploadSampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ])
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { throw TranscriptionError.couldNotSplitAudio }
+        reader.add(output)
+
+        try? FileManager.default.removeItem(at: url)
+        let writer = try AVAssetWriter(url: url, fileType: .m4a)
+        let input = AVAssetWriterInput(
+            mediaType: .audio,
+            outputSettings: AACEncodingSettings.outputSettings(sourceSampleRate: uploadSampleRate, channelCount: 1)
+        )
+        input.expectsMediaDataInRealTime = false
+        guard writer.canAdd(input) else { throw TranscriptionError.couldNotSplitAudio }
+        writer.add(input)
+
+        guard reader.startReading() else { throw reader.error ?? TranscriptionError.couldNotSplitAudio }
+        guard writer.startWriting() else {
+            reader.cancelReading()
+            throw writer.error ?? TranscriptionError.couldNotSplitAudio
+        }
+        writer.startSession(atSourceTime: timeRange.start)
+
+        while let buffer = output.copyNextSampleBuffer() {
+            while !input.isReadyForMoreMediaData {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            guard input.append(buffer) else {
+                reader.cancelReading()
+                writer.cancelWriting()
+                throw writer.error ?? TranscriptionError.couldNotSplitAudio
+            }
+        }
+        guard reader.status == .completed else {
+            writer.cancelWriting()
+            throw reader.error ?? TranscriptionError.couldNotSplitAudio
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        guard writer.status == .completed else {
+            throw writer.error ?? TranscriptionError.couldNotSplitAudio
+        }
+    }
+
+    private static func exportPresetChunk(from asset: AVURLAsset, timeRange: CMTimeRange, to url: URL) async throws {
+        guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+            throw TranscriptionError.couldNotSplitAudio
+        }
+        exporter.timeRange = timeRange
+        try await exporter.export(to: url, as: .m4a)
     }
 
     private func cleanUp(_ chunks: [AudioChunk], source: URL) {
@@ -321,12 +545,8 @@ struct TranscriptionClient: Sendable {
             let frames = Int(buffer.frameLength)
             guard frames > 0, let channels = buffer.floatChannelData else { break }
             for channel in 0..<Int(format.channelCount) {
-                var sum: Float = 0
-                let data = channels[channel]
-                for index in 0..<frames {
-                    sum += data[index] * data[index]
-                }
-                if (sum / Float(frames)).squareRoot() > threshold { return true }
+                let samples = UnsafeBufferPointer(start: channels[channel], count: frames)
+                if vDSP.rootMeanSquare(samples) > threshold { return true }
             }
         }
         return false
@@ -361,6 +581,8 @@ private struct ResponseBody: Decodable {
 
     struct Segment: Decodable {
         let text: String
+        let start: Double?
+        let end: Double?
     }
 
     let text: String

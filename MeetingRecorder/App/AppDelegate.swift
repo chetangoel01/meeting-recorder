@@ -9,14 +9,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notchController = NotchPanelController(model: .shared)
         notchController?.show()
         AppModel.shared.start()
-
-        let isDemo = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--demo-") }
-        if AppModel.shared.settingsPresented, !isDemo {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-                NSApp.activate(ignoringOtherApps: true)
-            }
-        }
     }
 
     // Finder "Open With", drag-to-Dock, and `open -a` all land here. Imports

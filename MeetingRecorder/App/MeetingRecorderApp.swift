@@ -9,7 +9,7 @@ struct MeetingRecorderApp: App {
         MenuBarExtra {
             MenuBarContent(model: model)
         } label: {
-            MenuBarIcon(symbolName: menuBarSymbol)
+            MenuBarIcon(model: model, symbolName: menuBarSymbol)
         }
         .menuBarExtraStyle(.menu)
 
@@ -70,11 +70,24 @@ private struct LibraryCommands: Commands {
 }
 
 private struct MenuBarIcon: View {
+    @ObservedObject var model: AppModel
     let symbolName: String
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+    @State private var handledSettingsRequest = 0
 
     var body: some View {
         Label("Meeting Recorder", systemImage: symbolName)
+            // The label lives for the whole session, so it is the one view
+            // that can always reach openSettings — including at launch, when
+            // AppModel asks for Settings before any window exists.
+            .task(id: model.settingsOpenRequest) {
+                guard model.settingsOpenRequest > handledSettingsRequest else { return }
+                handledSettingsRequest = model.settingsOpenRequest
+                try? await Task.sleep(for: .milliseconds(400))
+                NSApp.activate(ignoringOtherApps: true)
+                openSettings()
+            }
             .task {
 #if DEBUG
                 let arguments = ProcessInfo.processInfo.arguments

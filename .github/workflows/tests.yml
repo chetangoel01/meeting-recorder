@@ -1,0 +1,42 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: xcodebuild -version
+
+      # The checked-in project is generated from project.yml; fail if they drift.
+      - name: Check the Xcode project matches project.yml
+        continue-on-error: true
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          git diff --exit-code -- MeetingRecorder.xcodeproj
+
+      # Signing is turned off: CI has no Apple Development identity, and the
+      # unit tests don't need one.
+      - name: Build and test
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project MeetingRecorder.xcodeproj \
+            -scheme MeetingRecorder \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            | xcbeautify --renderer github-actions

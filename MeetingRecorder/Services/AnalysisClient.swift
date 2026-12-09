@@ -52,6 +52,20 @@ struct AnalysisOutcome: Equatable, Sendable {
     }
 }
 
+enum AnalysisError: LocalizedError {
+    case invalidResponse
+    case emptyResponse
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidResponse:
+            return "OpenRouter returned an unreadable response to the notes request."
+        case .emptyResponse:
+            return "The analysis model returned no notes."
+        }
+    }
+}
+
 struct AnalysisClient: Sendable {
     private let session: URLSession
     private let endpoint = URL(string: "https://openrouter.ai/api/v1/chat/completions")!
@@ -98,7 +112,7 @@ struct AnalysisClient: Sendable {
             do {
                 let (data, response) = try await session.data(for: request)
                 guard let httpResponse = response as? HTTPURLResponse else {
-                    throw TranscriptionError.invalidResponse
+                    throw AnalysisError.invalidResponse
                 }
                 guard (200..<300).contains(httpResponse.statusCode) else {
                     let message = (try? JSONDecoder().decode(ErrorResponse.self, from: data).error.message)
@@ -108,7 +122,7 @@ struct AnalysisClient: Sendable {
                 }
                 let decoded = try JSONDecoder().decode(ResponseBody.self, from: data)
                 guard let content = decoded.choices.first?.message.content, !content.isEmpty else {
-                    throw TranscriptionError.invalidResponse
+                    throw AnalysisError.emptyResponse
                 }
                 return (
                     AnalysisOutcome.parse(content, existingFolders: context.existingFolders),
@@ -121,7 +135,7 @@ struct AnalysisClient: Sendable {
                 }
             }
         }
-        throw lastError ?? TranscriptionError.invalidResponse
+        throw lastError ?? AnalysisError.invalidResponse
     }
 
     // The user-editable half of the system prompt. The reply-shape contract

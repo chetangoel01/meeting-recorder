@@ -100,12 +100,24 @@ final class CalendarMeetingMonitor {
             calendars: nil
         )
 
-        let best = eventStore.events(matching: predicate)
-            .filter { !$0.isAllDay && $0.status != .canceled }
+        // Skip events that can't be the call: declined invitations and
+        // blocks marked free (focus time, reminders). Among the rest, an
+        // event with a meeting link or other attendees beats a solo block
+        // that merely overlaps more, so lunch doesn't title the standup.
+        let candidates = eventStore.events(matching: predicate)
+            .filter { event in
+                !event.isAllDay
+                    && event.status != .canceled
+                    && event.availability != .free
+                    && !Self.currentUserDeclined(event)
+                    && overlap(of: event, start: start, end: end) > 0
+            }
+        let meetingLike = candidates.filter { Self.looksLikeMeeting($0) }
+        let best = (meetingLike.isEmpty ? candidates : meetingLike)
             .max { lhs, rhs in
                 overlap(of: lhs, start: start, end: end) < overlap(of: rhs, start: start, end: end)
             }
-        guard let best, overlap(of: best, start: start, end: end) > 0 else { return nil }
+        guard let best else { return nil }
 
         let attendees = (best.attendees ?? [])
             .filter { $0.participantType == .person && !$0.isCurrentUser }
@@ -120,6 +132,15 @@ final class CalendarMeetingMonitor {
     private func overlap(of event: EKEvent, start: Date, end: Date) -> TimeInterval {
         guard let eventStart = event.startDate, let eventEnd = event.endDate else { return 0 }
         return max(0, min(end, eventEnd).timeIntervalSince(max(start, eventStart)))
+    }
+
+    static func looksLikeMeeting(_ event: EKEvent) -> Bool {
+        providerName(for: event) != nil
+            || (event.attendees ?? []).contains { $0.participantType == .person && !$0.isCurrentUser }
+    }
+
+    static func currentUserDeclined(_ event: EKEvent) -> Bool {
+        (event.attendees ?? []).contains { $0.isCurrentUser && $0.participantStatus == .declined }
     }
 
     static func stableIdentifier(for event: EKEvent) -> String {

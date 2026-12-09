@@ -36,7 +36,7 @@ First launch: enter an [OpenRouter](https://openrouter.ai) API key in Settings, 
 - Runs on Macs without a camera notch. Only the idle bar assumes one: **Rest at the camera notch when idle** in Settings turns it off, so nothing sits across the menu bar between meetings. Prompts, recording controls, processing, and error states are unchanged — they expand at the same place either way.
 - During recording, microphone and call-audio buttons independently include or exclude each source from the saved recording.
 - Captures system audio and microphone samples directly through ScreenCaptureKit, then writes independent two-minute M4A recovery chunks instead of relying on ScreenCaptureKit's recording-output wrapper.
-- Transcribes the microphone and call-audio tracks separately when both sides spoke, interleaving them into **Me** / **Them** blocks with timestamps at two-minute granularity. Near-silent chunks are dropped before upload so Whisper cannot hallucinate filler on them. Single-source recordings fall back to a plain combined transcript in eight-minute chunks.
+- Transcribes the microphone and call-audio tracks separately when both sides spoke, interleaving them turn by turn into timestamped **Me** / **Them** blocks using Whisper's segment timestamps (or at two-minute granularity when the model returns none). Chunks are uploaded as compact 16 kHz mono audio, several at a time. Near-silent chunks are dropped before upload so Whisper cannot hallucinate filler on them. Single-source recordings fall back to a plain combined transcript in eight-minute chunks.
 - Runs an LLM analysis pass after every transcription (optional, on by default): a detailed narrative summary, key details, decisions, action items, and open questions, plus a short title and a suggested folder. The notes prompt is fully editable in Settings — change the sections, tone, language, or detail level; titling and folder routing keep working regardless. Analysis failures degrade to a plain transcript; they never lose one.
 - Names meetings from the overlapping calendar event when Calendar access is granted, including attendees in the analysis context.
 - Stores each meeting as two Markdown files: the note (frontmatter + analysis) and a linked `.transcript.md` sibling, in `~/Library/Application Support/Meeting Recorder/Transcripts` with one subdirectory per folder. The library viewer switches between Notes and Transcript tabs. Notes created by older versions load unchanged.
@@ -83,7 +83,8 @@ Audio and transcripts stay on this Mac except for audio chunks sent to OpenRoute
 - If recording succeeds but the API key is missing, the audio is retained and the notch offers Retry.
 - If OpenRouter or the network fails, the audio is retained and can be retried.
 - The notch does not enter Recording until both microphone and system-audio sample flow is verified. If either stream or the file writer stops during a meeting, recording stops with a visible error and keeps the completed audio chunks.
-- Before transcription, the saved media duration is checked against the visible recording timer. A silent early cutoff is reported as a failure instead of being uploaded as if it were complete.
+- Before transcription, the span of audio actually captured is checked against the visible recording timer. A silent early cutoff is reported as a failure instead of being uploaded as if it were complete.
+- If the captured chunks cannot be merged into one file, every chunk is kept and the next launch recovers the whole meeting.
 - New meeting detections replace an old completion banner and are queued while saving or transcribing, so status UI cannot swallow the next meeting prompt. A failure that still offers Retry holds the screen instead: the next meeting waits behind it until you choose Retry or Dismiss, because presenting over it would drop the only route back to that audio.
 - Calendar backup covers supported meeting links when a browser or native client has not yet opened its microphone. Calendar and audio detections for the same active call are coalesced instead of queuing a second prompt.
 - Calendar monitoring resumes when access is granted in System Settings, and unsaved EventKit entries are deduplicated so they cannot re-prompt every polling interval.
@@ -113,7 +114,7 @@ Bump `CFBundleShortVersionString` in `MeetingRecorder/Resources/Info.plist`, com
 
 - Browser detection requires simultaneous input and output, so a meeting that starts completely silent may rely on its calendar prompt or appear only when call audio begins.
 - Recording includes all system audio playing on the selected display while capture is active. This avoids missing browser helper-process audio, but unrelated app sounds during the meeting can be included.
-- The currently open two-minute recovery chunk still needs normal finalization. If the app or Mac crashes, earlier finalized chunks remain in the hidden capture work directory, but automatic crash-recovery UI is not yet implemented.
+- If the app or Mac crashes mid-recording, the next launch finalizes the earlier two-minute chunks and runs them through the normal pipeline. The chunk that was still open at the crash is usually lost.
 - Golden Gate is beta software. Audio-process behavior should be retested after each major beta update.
 
 ## License

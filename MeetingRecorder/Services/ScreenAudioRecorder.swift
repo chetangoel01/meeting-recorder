@@ -17,6 +17,7 @@ enum RecordingError: LocalizedError {
     case captureInterrupted(String)
     case durationMismatch(expected: TimeInterval, actual: TimeInterval)
     case exportFailed(String)
+    case mergeFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -38,6 +39,8 @@ enum RecordingError: LocalizedError {
             return "The saved audio is only \(Self.duration(actual)) of a \(Self.duration(expected)) recording. Partial audio was kept."
         case let .exportFailed(reason):
             return "The captured meeting could not be converted to an audio file: \(reason)"
+        case let .mergeFailed(reason):
+            return "The captured audio could not be merged (\(reason)). Every segment was kept and will be recovered the next time Meeting Recorder opens."
         }
     }
 
@@ -207,7 +210,10 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
         self.preferredMicrophoneID = microphoneID
         self.wantsMicrophone = microphoneAuthorized
         captureFailure = nil
+        // A new session must never inherit the previous one's audio: a failed
+        // stop falls back to these, and Retry would transcribe the wrong meeting.
         recoverableURL = nil
+        lastArtifacts = nil
         isStopping = false
         isRestarting = false
         hasStartedHealthyCapture = false
@@ -393,6 +399,11 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
         // All three mixes share one timeline origin so transcript timestamps
         // from the per-source tracks line up with the combined recording.
         let origin = result.segments.map(\.sourceStartTime).min() ?? .zero
+        // Measured before the merge pads the file out to the timer length:
+        // the padded file always matches the timer, so it cannot reveal an
+        // early cutoff. The span runs from the first captured sample to the
+        // end of the last segment, so gaps from stream restarts still count.
+        let capturedDuration = await Self.capturedSpan(of: result.segments, origin: origin)
         let audioURL = try store.newRecordingURL(extension: "m4a")
         do {
             try await Self.mixAudioSegments(
@@ -403,10 +414,14 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
             )
             recoverableURL = audioURL
         } catch {
-            recoverableURL = result.segments.first?.url
+            // Leave the work directory (and every segment in it) in place.
+            // Pointing Retry at a single segment would quietly produce a
+            // transcript of the first two minutes; the launch-time recovery
+            // sweep finalizes the whole directory instead.
+            recoverableURL = nil
+            try? FileManager.default.removeItem(at: audioURL)
             Self.logger.error("Audio merge failed: \(error.localizedDescription, privacy: .public)")
-            if let recordingError = error as? RecordingError { throw recordingError }
-            throw RecordingError.exportFailed(error.localizedDescription)
+            throw RecordingError.mergeFailed(error.localizedDescription)
         }
 
         let artifacts = RecordingArtifacts(
@@ -417,18 +432,32 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
         lastArtifacts = artifacts
         try? FileManager.default.removeItem(at: workDirectory)
 
-        let actualDuration = try await Self.duration(of: audioURL)
+        let mergedDuration = try await Self.duration(of: audioURL)
         Self.logger.info(
-            "Finalized recording. expected=\(expectedDuration, privacy: .public)s actual=\(actualDuration, privacy: .public)s segments=\(result.segments.count, privacy: .public)"
+            "Finalized recording. expected=\(expectedDuration, privacy: .public)s captured=\(capturedDuration, privacy: .public)s merged=\(mergedDuration, privacy: .public)s segments=\(result.segments.count, privacy: .public)"
         )
 
         if let failure = reportedCaptureFailure ?? result.failure {
             throw RecordingError.captureInterrupted(failure.localizedDescription)
         }
-        guard RecordingDurationValidator.isComplete(expected: expectedDuration, actual: actualDuration) else {
-            throw RecordingError.durationMismatch(expected: expectedDuration, actual: actualDuration)
+        guard RecordingDurationValidator.isComplete(expected: expectedDuration, actual: capturedDuration) else {
+            throw RecordingError.durationMismatch(expected: expectedDuration, actual: capturedDuration)
         }
         return artifacts
+    }
+
+    // How much of the timeline the segments actually cover: from the origin
+    // to the end of the latest segment. Unreadable segments are skipped, so a
+    // lost tail shows up as a shorter span.
+    fileprivate static func capturedSpan(of segments: [AudioSegment], origin: CMTime) async -> TimeInterval {
+        var end = origin
+        for segment in segments {
+            guard let duration = try? await AVURLAsset(url: segment.url).load(.duration),
+                  duration.isNumeric
+            else { continue }
+            end = CMTimeMaximum(end, segment.sourceStartTime + duration)
+        }
+        return max(0, (end - origin).seconds)
     }
 
     // Per-source tracks are best-effort: a failed track mix degrades speaker
@@ -567,12 +596,7 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
     }
 
     private static func captureDisplay(in content: SCShareableContent) -> SCDisplay? {
-        let builtInScreen = NSScreen.screens.first {
-            $0.localizedName.localizedCaseInsensitiveContains("built-in")
-        } ?? NSScreen.main
-        let displayID = builtInScreen?.deviceDescription[
-            NSDeviceDescriptionKey("NSScreenNumber")
-        ] as? CGDirectDisplayID
+        let displayID = (NSScreen.builtIn ?? NSScreen.main)?.displayID
         return content.displays.first { $0.displayID == displayID } ?? content.displays.first
     }
 
@@ -1007,6 +1031,7 @@ private final class AudioSegmentWriter: @unchecked Sendable {
     private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
     private let sourceFormat: CMFormatDescription
+    private var droppedBuffers = 0
 
     init(
         directory: URL,
@@ -1107,8 +1132,18 @@ private final class AudioSegmentWriter: @unchecked Sendable {
     }
 
     func append(_ sampleBuffer: CMSampleBuffer) throws {
+        // A real-time input that is briefly not ready (the encoder catching up
+        // under load) costs one buffer of audio; ending the whole recording for
+        // it would cost the meeting. Only a failed writer is fatal.
         guard input.isReadyForMoreMediaData else {
-            throw writer.error ?? AudioCaptureError.writerBackpressure
+            if writer.status == .failed {
+                throw writer.error ?? AudioCaptureError.writerBackpressure
+            }
+            droppedBuffers += 1
+            if droppedBuffers == 1 || droppedBuffers.isMultiple(of: 100) {
+                Self.logger.error("\(self.segment.source.rawValue, privacy: .public) writer not ready; dropped \(self.droppedBuffers, privacy: .public) buffer(s) in this segment")
+            }
+            return
         }
         guard input.append(sampleBuffer) else {
             throw writer.error ?? AudioCaptureError.sampleWriteFailed
@@ -1185,6 +1220,22 @@ private final class SegmentFinalizer: @unchecked Sendable {
         } else {
             self.result = result
             lock.unlock()
+        }
+    }
+}
+
+// MARK: - Displays
+
+extension NSScreen {
+    var displayID: CGDirectDisplayID? {
+        deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    }
+
+    // The MacBook's own panel, found by hardware flag rather than by name:
+    // localizedName is translated ("Integriertes Display", "内蔵ディスプレイ").
+    static var builtIn: NSScreen? {
+        screens.first { screen in
+            screen.displayID.map { CGDisplayIsBuiltin($0) != 0 } ?? false
         }
     }
 }

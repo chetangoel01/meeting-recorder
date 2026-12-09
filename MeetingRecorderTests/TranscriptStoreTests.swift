@@ -218,6 +218,63 @@ final class TranscriptStoreTests: XCTestCase {
         XCTAssertEqual(store.loadTranscripts().first?.attendees, ["Sam Doe", "riya@example.com"])
     }
 
+    func testAttendeeNamesWithCommasSurvive() throws {
+        var note = makeNote(analysis: "## Summary\n\nNotes.")
+        note.attendees = ["Doe, Jane", "Sam \"Sammy\" Lee"]
+
+        _ = try store.save(note, folder: nil)
+        XCTAssertEqual(store.loadTranscripts().first?.attendees, ["Doe, Jane", "Sam \"Sammy\" Lee"])
+    }
+
+    func testReadsCommaJoinedAttendeesFromOlderNotes() {
+        let text = """
+        ---
+        id: \(UUID().uuidString)
+        title: "Sync"
+        attendees: "Sam Doe, riya@example.com"
+        ---
+
+        # Sync
+        """
+        let note = MeetingNote.parse(text, fileURL: URL(filePath: "/tmp/sync.md"), fallbackDate: .now)
+        XCTAssertEqual(note.attendees, ["Sam Doe", "riya@example.com"])
+    }
+
+    func testTitlesWithQuotesAndNewlinesRoundTrip() throws {
+        var note = makeNote(analysis: "## Summary\n\nNotes.")
+        note.title = "The \"big\" launch\nplan"
+
+        _ = try store.save(note, folder: nil)
+        XCTAssertEqual(store.loadTranscripts().first?.title, "The \"big\" launch plan")
+    }
+
+    func testAnalysisInAnyShapeLoadsFromTwoFileNotes() throws {
+        let bullets = "- Shipped the smaller version\n- Spec update owed by Me"
+        _ = try store.save(makeNote(analysis: bullets), folder: nil)
+        XCTAssertEqual(store.loadTranscripts().first?.analysis, bullets)
+    }
+
+    func testTranscriptNamedHeadingIsNotATranscriptBoundary() throws {
+        let analysis = "## Summary\n\nShipped.\n\n## Transcript highlights\n\n- \"Ship it\""
+        _ = try store.save(makeNote(analysis: analysis), folder: nil)
+        XCTAssertEqual(store.loadTranscripts().first?.analysis, analysis)
+    }
+
+    func testLongTitlesStillProduceValidFilenames() throws {
+        var note = makeNote()
+        note.title = String(repeating: "会議の議事録とアクションアイテム", count: 12)
+
+        let record = try store.save(note, folder: nil)
+        let name = record.markdownURL.deletingPathExtension().lastPathComponent + TranscriptStore.transcriptSuffix
+        XCTAssertLessThanOrEqual(name.utf8.count, 255)
+        XCTAssertEqual(store.loadTranscripts().count, 1)
+    }
+
+    func testFilenameSlugCollapsesSeparators() {
+        XCTAssertEqual(TranscriptStore.safeFilename("Q3 --- Planning: (draft)!"), "q3-planning-draft")
+        XCTAssertEqual(TranscriptStore.safeFilename("!!!"), "meeting")
+    }
+
     func testAnalysisPlaceholderDetection() {
         XCTAssertEqual(
             AnalysisPlaceholder.message(in: AnalysisPlaceholder.unavailable("The server said no.")),
