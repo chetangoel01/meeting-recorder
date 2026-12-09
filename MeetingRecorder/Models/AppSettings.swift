@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 @MainActor
 final class AppSettings: ObservableObject {
@@ -14,6 +14,7 @@ final class AppSettings: ObservableObject {
         static let analysisPrompt = "analysisPrompt"
         static let obsidianVaultPath = "obsidianVaultPath"
         static let showsIdleNotchBar = "showsIdleNotchBar"
+        static let showsNotchOverlay = "showsNotchOverlay"
     }
 
     @Published var launchAtLogin: Bool {
@@ -68,6 +69,16 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(showsIdleNotchBar, forKey: Key.showsIdleNotchBar) }
     }
 
+    // The live overlay around the camera. On by default on Macs with a camera
+    // housing (the pill on OLED MacBook Pros, the notch on earlier ones),
+    // where it plays the role of the Dynamic Island: the meeting prompt and
+    // the recording controls appear there. Without a housing it is off by
+    // default, because the middle of the menu bar belongs to app menus; the
+    // menu bar item and notifications carry everything instead.
+    @Published var showsNotchOverlay: Bool {
+        didSet { defaults.set(showsNotchOverlay, forKey: Key.showsNotchOverlay) }
+    }
+
     static let transcriptionLanguages: [(code: String, name: String)] = [
         ("", "Auto-detect"),
         ("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"),
@@ -82,7 +93,12 @@ final class AppSettings: ObservableObject {
 
     private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard) {
+    static func builtInDisplayHasCameraHousing() -> Bool {
+        guard let screen = NSScreen.builtIn else { return false }
+        return screen.auxiliaryTopLeftArea != nil && screen.auxiliaryTopRightArea != nil
+    }
+
+    init(defaults: UserDefaults = .standard, hasCameraHousing: Bool? = nil) {
         self.defaults = defaults
         launchAtLogin = defaults.object(forKey: Key.launchAtLogin) as? Bool ?? true
         calendarBackup = defaults.object(forKey: Key.calendarBackup) as? Bool ?? true
@@ -95,5 +111,7 @@ final class AppSettings: ObservableObject {
         analysisPrompt = defaults.string(forKey: Key.analysisPrompt) ?? AnalysisClient.defaultInstructions
         obsidianVaultPath = defaults.string(forKey: Key.obsidianVaultPath) ?? ""
         showsIdleNotchBar = defaults.object(forKey: Key.showsIdleNotchBar) as? Bool ?? true
+        showsNotchOverlay = defaults.object(forKey: Key.showsNotchOverlay) as? Bool
+            ?? (hasCameraHousing ?? Self.builtInDisplayHasCameraHousing())
     }
 }

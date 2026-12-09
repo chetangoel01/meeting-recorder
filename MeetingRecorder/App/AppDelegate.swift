@@ -2,12 +2,15 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notchController: NotchPanelController?
+    private var notifier: SystemNotifier?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         if AppRelocator.offerMoveIfNeeded() { return }
         notchController = NotchPanelController(model: .shared)
         notchController?.show()
+        notifier = SystemNotifier(model: .shared)
+        notifier?.start()
         AppModel.shared.start()
     }
 

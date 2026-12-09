@@ -75,13 +75,14 @@ final class NotchPanelController {
     }
 
     private func observeModel() {
-        Publishers.CombineLatest3(
+        Publishers.CombineLatest4(
             model.$phase.removeDuplicates(),
             model.$notchCollapsed.removeDuplicates(),
-            model.settings.$showsIdleNotchBar.removeDuplicates()
+            model.settings.$showsIdleNotchBar.removeDuplicates(),
+            model.settings.$showsNotchOverlay.removeDuplicates()
         )
             .receive(on: RunLoop.main)
-            .sink { [weak self] _, _, _ in
+            .sink { [weak self] _, _, _, _ in
                 // Published values change in willSet; read them after.
                 DispatchQueue.main.async { self?.applyCurrentVisibility() }
             }
@@ -96,6 +97,15 @@ final class NotchPanelController {
     }
 
     private func applyCurrentVisibility() {
+        // The overlay is opt-in; notifications and the menu bar item carry
+        // everything when it is off.
+        guard model.settings.showsNotchOverlay else {
+            hideWork?.cancel()
+            hideWork = nil
+            panel.orderOut(nil)
+            updatePointer()
+            return
+        }
         guard let screen = Self.preferredScreen else { return }
         updateGeometry(NotchGeometry.measure(screen))
         placeCanvas(on: screen)
@@ -365,15 +375,17 @@ struct NotchLayout {
         if collapsed { return 22 }
         switch phase {
         case .idle: return 0
-        case .prompt: return 200
-        case .recording: return 150
-        case .preparing, .saving, .transcribing, .analyzing: return 112
-        case .completed: return 160
-        case .failed: return 200
+        // Dynamic Island proportions: each wing is only as wide as its
+        // content (control 26 pt, spacing 5–7 pt, 14 pt inset).
+        case .prompt: return 132
+        case .recording: return 72
+        case .preparing, .saving, .transcribing, .analyzing: return 100
+        case .completed: return 116
+        case .failed: return 150
         }
     }
 
-    static let widestWing: CGFloat = 200
+    static let widestWing: CGFloat = 150
     // Room around the shape.
     static let shadowMargin: CGFloat = 16
 

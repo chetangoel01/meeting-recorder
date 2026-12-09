@@ -41,6 +41,20 @@ Use the macOS system font. The notch uses 11 to 13 point labels with semibold em
 
 ## Components
 
+### Surfaces: which moment goes where
+
+Each moment uses the surface macOS expects for it:
+
+- **Live moments (meeting prompt, recording controls, recording warnings): the camera overlay.** On Macs with a camera housing it plays the role of the Dynamic Island, which the 27.2 SDK doesn't open to Mac apps (ActivityKit and WidgetKit's Dynamic Island API are macOS-unavailable). On by default where there is a housing; off by default without one, because the middle of the menu bar belongs to app menus. With the overlay off, the prompt and warnings arrive as notifications instead.
+- **Ongoing state: the menu bar item.** A template symbol at rest, a question badge while a meeting waits for an answer, and a red dot with a running timer while recording. Its menu repeats the open question and holds Microphone, System Audio and Stop Recording.
+- **Results (notes saved, failures): notifications,** always. They stay in Notification Center with their actions (Open selects the meeting in the library; Try Again when audio was kept) after the overlay has gone. A newer result replaces the last one, and an answered prompt is withdrawn.
+
+Revisit Live Activities when a later SDK opens them on macOS.
+
+### System controls only
+
+Every control in the overlay is a system one: `Button` with the Liquid Glass styles (`.glass`, `.glassProminent`) on macOS 26 and `.bordered`/`.borderedProminent` before, `Toggle` in `.button` style for Microphone and Call Audio, `ProgressView` for progress, `Text(_:style: .timer)` for the elapsed time, SF Symbols with system symbol effects (breathe for the recording dot, bounce for the saved check), the meeting app's own icon from Launch Services, and text styles with `.primary`/`.secondary`. Two pieces are not stock: the black surface, which has to match the camera hardware and has no system material or API, and the fill on the one primary action per state (Record, Stop, Retry). The overlay panel is never key so it never takes keyboard focus from the call, and AppKit greys out prominent and tinted-glass buttons in a non-key window, so the primary action is a system `Button` with a solid system-colour fill, as Dynamic Island and Control Center draw theirs. The menu bar item is a `MenuBarExtra` (a system status item with a native menu), and results use UserNotifications.
+
 ### Per-Mac geometry
 
 Nothing about the housing is hard-coded. The overlay measures the screen it sits on (`NotchGeometry`): the housing's width and depth from the auxiliary top areas, and the menu bar's height. Every state is that centre gap plus a wing either side, so content hugs a 59 pt OLED camera pill and a 185 pt notch alike. Expanded states end flush with the menu bar. A screen with no housing (Mac mini, iMac, external display) gets wings that meet in the middle, and no idle surface.
@@ -87,4 +101,6 @@ Explains the failed step in plain language and offers one relevant recovery acti
 
 ### Motion
 
-The overlay is a fixed transparent canvas; the black shape morphs inside it. Growing uses a spring of 0.38 s with bounce 0.1, shrinking 0.28 s with none: nothing here carries the momentum of a flick, so overshoot stays a hint. Content leaves in 120 ms with a 2 pt blur and enters from 0.96 scale 200 ms after the shape starts growing, so it never runs ahead of its container. Buttons press to 0.97 in 100 ms. Colours are system colours with white hierarchy levels on pure black, and there is no shadow. Haptics fire when recording actually starts or stops. Reduce Motion keeps a 150 ms ease-out on size and crossfades content.
+The overlay is a fixed transparent canvas; the black shape morphs inside it. Growing uses a critically damped spring of 0.35 s (a state change carries no momentum), shrinking 0.28 s, also without bounce; only the drag release springs with a little bounce, because it follows a gesture. Content leaves in 120 ms with a 2 pt blur and enters from 0.96 scale 80 ms after the shape starts growing, so it never runs ahead of its container. Buttons use the system press feedback. Colours are system colours with .primary/.secondary on pure black, and there is no shadow.
+
+Proportions follow Dynamic Island: each wing is only as wide as its content. Prompt shows the app icon and name on the left and an icon-only dismiss plus Record on the right; recording shows the dot and time on the left and Microphone plus Stop on the right (call audio is in the menu bar menu); "Notes saved" is one line with icon-only Copy and dismiss. On the M5 camera pill the expanded recording is 282 pt wide including the capture indicator gap. Haptics fire when recording actually starts or stops. Reduce Motion keeps a 150 ms ease-out on size and crossfades content.

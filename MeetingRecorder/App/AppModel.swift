@@ -65,6 +65,10 @@ final class AppModel: ObservableObject {
     // permissions). The menu bar label observes it and calls openSettings:
     // SwiftUI removed the showSettingsWindow: action route in macOS 14.
     @Published private(set) var settingsOpenRequest = 0
+    // Bumped to open the Meeting Library from outside a view (a notification
+    // action); requestedRecordID is the meeting to select there, if any.
+    @Published private(set) var libraryOpenRequest = 0
+    @Published private(set) var requestedRecordID: UUID?
     @Published private(set) var regeneratingNoteIDs: Set<UUID> = []
     @Published var libraryAlert: String?
     @Published var noteTab: NoteTab = .notes
@@ -416,6 +420,11 @@ final class AppModel: ObservableObject {
     // reach openSettings; the notch asks for it through the same counter.
     func openSettings() {
         settingsOpenRequest += 1
+    }
+
+    func openLibrary(selecting recordID: UUID?) {
+        requestedRecordID = recordID
+        libraryOpenRequest += 1
     }
 
     func expandNotch() {

@@ -6,6 +6,33 @@ struct MenuBarContent: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        // A meeting waiting for an answer comes first, so the question is
+        // still here after its notification banner has gone.
+        if case let .prompt(candidate) = model.phase {
+            Section(candidate.trigger == .calendar ? "\(candidate.appName) is starting" : "\(candidate.appName) call detected") {
+                Button("Record This Meeting", systemImage: "record.circle", action: model.recordPromptedMeeting)
+                Button("Not Now", systemImage: "xmark", action: model.dismissPrompt)
+            }
+            Divider()
+        }
+
+        if case let .recording(session) = model.phase {
+            Section("Recording \(session.candidate.appName)") {
+                if let warning = model.recordingWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                }
+                Toggle("Microphone", isOn: Binding(
+                    get: { model.microphoneIncluded },
+                    set: { _ in model.toggleMicrophoneIncluded() }
+                ))
+                Toggle("System Audio", isOn: Binding(
+                    get: { model.systemAudioIncluded },
+                    set: { _ in model.toggleSystemAudioIncluded() }
+                ))
+            }
+            Divider()
+        }
+
         if let status = model.processingStatus {
             Text("\(status.title): \(status.detail)")
         }
@@ -15,7 +42,7 @@ struct MenuBarContent: View {
                 : "\(model.processingQueue.queuedCount) meetings waiting to transcribe")
         }
         if !model.processingQueue.failed.isEmpty {
-            Button("\(model.processingQueue.failed.count) failed — open library", systemImage: "exclamationmark.triangle") {
+            Button("\(model.processingQueue.failed.count) Failed — Open Library", systemImage: "exclamationmark.triangle") {
                 openWindow(id: "transcripts")
                 NSApp.activate(ignoringOtherApps: true)
             }
@@ -25,22 +52,22 @@ struct MenuBarContent: View {
         }
 
         if model.phase.isRecording {
-            Button("Stop recording", systemImage: "stop.circle.fill", action: model.stopRecording)
+            Button("Stop Recording", systemImage: "stop.circle.fill", action: model.stopRecording)
         } else {
-            Button("Start recording", systemImage: "record.circle", action: model.startManualRecording)
+            Button("Start Recording", systemImage: "record.circle", action: model.startManualRecording)
                 .disabled(!model.canStartWork)
         }
 
-        Button("Import meeting…", systemImage: "square.and.arrow.down", action: model.presentImportPanel)
+        Button("Import Meeting…", systemImage: "square.and.arrow.down", action: model.presentImportPanel)
             .disabled(!model.canStartWork)
 
         Divider()
 
-        Button("Meeting library…", systemImage: "text.document") {
+        Button("Meeting Library…", systemImage: "text.document") {
             openWindow(id: "transcripts")
             NSApp.activate(ignoringOtherApps: true)
         }
-        Button("Show transcript folder", systemImage: "folder", action: model.revealTranscripts)
+        Button("Show Transcript Folder", systemImage: "folder", action: model.revealTranscripts)
 
         Divider()
 

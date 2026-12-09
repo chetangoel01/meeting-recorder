@@ -21,7 +21,7 @@ final class NotchLayoutTests: XCTestCase {
         let narrow = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: narrowNotch)
         let wide = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: wideNotch)
 
-        XCTAssertEqual(narrow.width, 59 + 20 + 2 * 200)
+        XCTAssertEqual(narrow.width, 59 + 20 + 2 * NotchLayout.wingWidth(for: .prompt(candidate), collapsed: false))
         XCTAssertEqual(wide.width - narrow.width, 185 - 59)
     }
 
@@ -69,7 +69,22 @@ final class NotchLayoutTests: XCTestCase {
 
     func testWithoutHousingTheWingsMeetInTheMiddle() {
         let size = NotchLayout.size(for: .transcribing(progress: 0.4), collapsed: false, geometry: noNotch)
-        XCTAssertEqual(size.width, NotchGeometry.seamGap + 2 * 112)
+        XCTAssertEqual(size.width, NotchGeometry.seamGap + 2 * NotchLayout.wingWidth(for: .analyzing, collapsed: false))
+    }
+
+    func testPromptNamesTheServiceNotTheBrowser() {
+        XCTAssertEqual(NotchView.serviceName("Google Meet in Arc"), "Google Meet")
+        XCTAssertEqual(NotchView.serviceName("Zoom"), "Zoom")
+    }
+
+    // The expanded recording stays about as compact as an expanded Dynamic
+    // Island, even with the capture indicator's gap in the middle.
+    func testExpandedRecordingStaysCompactOnTheCameraPill() {
+        let session = RecordingSession(candidate: candidate, startedAt: .now)
+        let size = NotchLayout.size(for: .recording(session), collapsed: false, geometry: narrowNotch)
+        XCTAssertLessThanOrEqual(size.width, 300)
+        let prompt = NotchLayout.size(for: .prompt(candidate), collapsed: false, geometry: narrowNotch)
+        XCTAssertLessThanOrEqual(prompt.width, 350)
     }
 
     func testIdleBarNeverShowsWithoutAHousing() {

@@ -26,8 +26,15 @@ struct MeetingRecorderApp: App {
         }
     }
 
+    private static let promptSymbol = ["record.circle.badge.questionmark", "smallcircle.filled.circle"]
+        .first { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil } ?? "record.circle"
+
     private var menuBarSymbol: String {
-        if model.phase.isRecording {
+        if case .prompt = model.phase {
+            // A meeting is waiting for an answer; the badge persists after
+            // the notification banner has gone.
+            Self.promptSymbol
+        } else if model.phase.isRecording {
             "record.circle.fill"
         } else if model.processingStatus != nil {
             "waveform.circle"
@@ -69,15 +76,18 @@ private struct LibraryCommands: Commands {
     }
 }
 
-private struct MenuBarIcon: View {
+struct MenuBarIcon: View {
     @ObservedObject var model: AppModel
     let symbolName: String
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @State private var handledSettingsRequest = 0
 
+    @State private var handledLibraryRequest = 0
+    @State private var now = Date.now
+
     var body: some View {
-        Label("Meeting Recorder", systemImage: symbolName)
+        label
             // The label lives for the whole session, so it is the one view
             // that can always reach openSettings — including at launch, when
             // AppModel asks for Settings before any window exists.
@@ -87,6 +97,12 @@ private struct MenuBarIcon: View {
                 try? await Task.sleep(for: .milliseconds(400))
                 NSApp.activate(ignoringOtherApps: true)
                 openSettings()
+            }
+            .task(id: model.libraryOpenRequest) {
+                guard model.libraryOpenRequest > handledLibraryRequest else { return }
+                handledLibraryRequest = model.libraryOpenRequest
+                openWindow(id: "transcripts")
+                NSApp.activate(ignoringOtherApps: true)
             }
             .task {
 #if DEBUG
@@ -106,5 +122,76 @@ private struct MenuBarIcon: View {
                 }
 #endif
             }
+    }
+
+    // While recording, the item becomes a red dot and a running timer — the
+    // ongoing state macOS apps keep in the menu bar. Everything else uses a
+    // template symbol that follows the menu bar's appearance.
+    //
+    // A MenuBarExtra label only renders a single image or text reliably; an
+    // HStack or an open-ended timer Text collapses the item to nothing. So
+    // the dot and the time are drawn into one image, re-rendered each second.
+    @ViewBuilder
+    private var label: some View {
+        if case .recording = model.phase, model.settings.showsNotchOverlay {
+            // The overlay beside the camera already shows the time; the menu
+            // bar keeps only the red dot, so the time isn't shown twice.
+            Image(nsImage: Self.recordingDotOnly)
+                .accessibilityLabel("Meeting Recorder, recording")
+        } else if case let .recording(session) = model.phase {
+            Image(nsImage: Self.recordingImage(elapsed: now.timeIntervalSince(session.startedAt)))
+                .accessibilityLabel("Meeting Recorder, recording")
+                .task(id: session.startedAt) {
+                    now = .now
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(1))
+                        now = .now
+                    }
+                }
+        } else {
+            Label("Meeting Recorder", systemImage: symbolName)
+        }
+    }
+
+    private static let recordingDotOnly: NSImage = {
+        let dot: CGFloat = 8
+        let image = NSImage(size: NSSize(width: dot, height: 16), flipped: false) { rect in
+            NSColor.systemRed.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 0, y: (rect.height - dot) / 2, width: dot, height: dot)).fill()
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = "Recording"
+        return image
+    }()
+
+    static func elapsedText(_ elapsed: TimeInterval) -> String {
+        let total = max(0, Int(elapsed))
+        let hours = total / 3600, minutes = (total % 3600) / 60, seconds = total % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
+            : String(format: "%d:%02d", minutes, seconds)
+    }
+
+    // The dot keeps its red; the digits are drawn at draw time in the label
+    // colour, so they follow a light or dark menu bar.
+    private static func recordingImage(elapsed: TimeInterval) -> NSImage {
+        let text = elapsedText(elapsed) as NSString
+        let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        let textSize = text.size(withAttributes: [.font: font])
+        let dot: CGFloat = 8, gap: CGFloat = 5
+        let size = NSSize(width: ceil(dot + gap + textSize.width), height: max(16, ceil(textSize.height)))
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.systemRed.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 0, y: (rect.height - dot) / 2, width: dot, height: dot)).fill()
+            text.draw(
+                at: NSPoint(x: dot + gap, y: (rect.height - textSize.height) / 2),
+                withAttributes: [.font: font, .foregroundColor: NSColor.labelColor]
+            )
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = "Recording, \(elapsedText(elapsed))"
+        return image
     }
 }
