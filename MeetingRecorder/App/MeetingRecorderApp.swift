@@ -133,9 +133,10 @@ struct MenuBarIcon: View {
     // the dot and the time are drawn into one image, re-rendered each second.
     @ViewBuilder
     private var label: some View {
-        if case .recording = model.phase, model.settings.showsNotchOverlay {
-            // The overlay beside the camera already shows the time; the menu
-            // bar keeps only the red dot, so the time isn't shown twice.
+        if case .recording = model.phase, model.settings.showsNotchOverlay || model.liveActivityOwnsControls {
+            // The overlay beside the camera, or the system Live Activity,
+            // already shows the time; the menu bar keeps only the red dot,
+            // so the time isn't shown twice.
             Image(nsImage: Self.recordingDotOnly)
                 .accessibilityLabel("Meeting Recorder, recording")
         } else if case let .recording(session) = model.phase {

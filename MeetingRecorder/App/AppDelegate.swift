@@ -3,6 +3,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notchController: NotchPanelController?
     private var notifier: SystemNotifier?
+    private var liveActivity: LiveActivityPresenter?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -11,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notchController?.show()
         notifier = SystemNotifier(model: .shared)
         notifier?.start()
+        liveActivity = LiveActivityPresenter(model: .shared)
+        liveActivity?.start()
         AppModel.shared.start()
     }
 

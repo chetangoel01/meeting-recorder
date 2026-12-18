@@ -88,6 +88,14 @@ final class NotchPanelController {
             }
             .store(in: &cancellables)
 
+        // The system Live Activity takes over the moments it can show.
+        model.$liveActivityOwnsControls.removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.applyCurrentVisibility() }
+            }
+            .store(in: &cancellables)
+
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -98,8 +106,9 @@ final class NotchPanelController {
 
     private func applyCurrentVisibility() {
         // The overlay is opt-in; notifications and the menu bar item carry
-        // everything when it is off.
-        guard model.settings.showsNotchOverlay else {
+        // everything when it is off. While the system Live Activity shows a
+        // phase, the overlay leaves the screen to it.
+        guard model.settings.showsNotchOverlay, !model.liveActivityOwnsControls else {
             hideWork?.cancel()
             hideWork = nil
             panel.orderOut(nil)

@@ -86,9 +86,15 @@ private struct GeneralSettingsPane: View {
                 LabeledContent("Notifications") {
                     Button("Open Notification Settings…", action: openNotificationSettings)
                 }
+                if #available(macOS 27.3, *) {
+                    Toggle(isOn: $settings.usesSystemLiveActivity) {
+                        Text("Show live controls as a Live Activity")
+                        Text("In the Dynamic Island, or in the menu bar on Macs without one.")
+                    }
+                }
                 Toggle(isOn: $settings.showsNotchOverlay) {
                     Text("Show live controls at the top of the screen")
-                    Text("Off: the meeting prompt arrives as a notification.")
+                    Text(overlayFootnote)
                 }
                 Toggle("Rest at the camera notch when idle", isOn: $settings.showsIdleNotchBar)
                     .disabled(!settings.showsNotchOverlay)
@@ -96,6 +102,13 @@ private struct GeneralSettingsPane: View {
 
         }
         .formStyle(.grouped)
+    }
+
+    private var overlayFootnote: String {
+        if model.systemLiveActivityAvailable {
+            return "Used when macOS can't show the Live Activity."
+        }
+        return "Off: the meeting prompt arrives as a notification."
     }
 
     private func openNotificationSettings() {

@@ -156,13 +156,13 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
         if case .prompt = phase {} else {
             withdraw("prompt")
         }
-        let overlay = model.settings.showsNotchOverlay
+        let overlay = model.showsLiveControls
         guard let notice = SystemNotice.forPhase(phase), notice.isPosted(withOverlay: overlay) else { return }
         post(notice, quietly: !notice.bannerShown(withOverlay: overlay))
     }
 
     private func recordingWarningDidChange(to warning: String?) {
-        guard let warning, SystemNotice.forRecordingWarning(warning).isPosted(withOverlay: model.settings.showsNotchOverlay) else {
+        guard let warning, SystemNotice.forRecordingWarning(warning).isPosted(withOverlay: model.showsLiveControls) else {
             withdraw("warning")
             return
         }

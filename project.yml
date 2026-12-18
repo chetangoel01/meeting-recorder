@@ -15,6 +15,16 @@ targets:
     platform: macOS
     sources:
       - path: MeetingRecorder
+      - path: Shared
+    dependencies:
+      # The Live Activity (macOS 27.3+). It loads only where the system has
+      # ActivityKit; on earlier macOS it is ignored and the camera overlay
+      # carries the live controls.
+      - target: MeetingRecorderLiveActivity
+        embed: true
+        codeSign: true
+      - sdk: ActivityKit.framework
+        weak: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.chetangoel.MeetingRecorder
@@ -28,6 +38,26 @@ targets:
     scheme:
       testTargets:
         - MeetingRecorderTests
+  MeetingRecorderLiveActivity:
+    type: app-extension
+    platform: macOS
+    deploymentTarget: "27.3"
+    sources:
+      - path: MeetingRecorderLiveActivity
+      - path: Shared
+    dependencies:
+      - sdk: SwiftUI.framework
+      - sdk: WidgetKit.framework
+      - sdk: ActivityKit.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.chetangoel.MeetingRecorder.LiveActivity
+        PRODUCT_NAME: MeetingRecorderLiveActivity
+        INFOPLIST_FILE: MeetingRecorderLiveActivity/Info.plist
+        CODE_SIGN_ENTITLEMENTS: MeetingRecorderLiveActivity/MeetingRecorderLiveActivity.entitlements
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
   MeetingRecorderTests:
     type: bundle.unit-test
     platform: macOS

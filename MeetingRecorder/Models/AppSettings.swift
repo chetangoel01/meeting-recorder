@@ -15,6 +15,7 @@ final class AppSettings: ObservableObject {
         static let obsidianVaultPath = "obsidianVaultPath"
         static let showsIdleNotchBar = "showsIdleNotchBar"
         static let showsNotchOverlay = "showsNotchOverlay"
+        static let usesSystemLiveActivity = "usesSystemLiveActivity"
     }
 
     @Published var launchAtLogin: Bool {
@@ -79,6 +80,14 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(showsNotchOverlay, forKey: Key.showsNotchOverlay) }
     }
 
+    // On macOS 27.3 and later, live controls are a system Live Activity: in
+    // the Dynamic Island on Macs that have one, in the menu bar on the rest.
+    // On by default on every Mac, because the system places it where it
+    // belongs; the camera overlay above covers earlier macOS.
+    @Published var usesSystemLiveActivity: Bool {
+        didSet { defaults.set(usesSystemLiveActivity, forKey: Key.usesSystemLiveActivity) }
+    }
+
     static let transcriptionLanguages: [(code: String, name: String)] = [
         ("", "Auto-detect"),
         ("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"),
@@ -113,5 +122,6 @@ final class AppSettings: ObservableObject {
         showsIdleNotchBar = defaults.object(forKey: Key.showsIdleNotchBar) as? Bool ?? true
         showsNotchOverlay = defaults.object(forKey: Key.showsNotchOverlay) as? Bool
             ?? (hasCameraHousing ?? Self.builtInDisplayHasCameraHousing())
+        usesSystemLiveActivity = defaults.object(forKey: Key.usesSystemLiveActivity) as? Bool ?? true
     }
 }

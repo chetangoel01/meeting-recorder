@@ -426,7 +426,7 @@ struct NotchView: View {
         return ("Needs attention", firstSentence)
     }
 
-    private static func isAPIKeyProblem(_ message: String) -> Bool {
+    nonisolated static func isAPIKeyProblem(_ message: String) -> Bool {
         let lowered = message.lowercased()
         return lowered.contains("api key") || lowered.contains("401")
     }
