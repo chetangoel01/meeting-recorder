@@ -444,6 +444,8 @@ final class AppModel: ObservableObject {
         switch action {
         case .record:
             recordPromptedMeeting()
+        case .recordManually:
+            startManualRecording()
         case .notAMeeting:
             dismissPrompt()
         case .stop:

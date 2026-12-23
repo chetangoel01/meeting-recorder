@@ -3,6 +3,7 @@ import Foundation
 import ActivityKit
 #endif
 import AppIntents
+import SwiftUI
 
 // What the system Live Activity shows. Compiled into both the app, which
 // starts and updates the activity, and the widget extension, which draws it.
@@ -78,6 +79,7 @@ struct MeetingActivityAttributes: ActivityAttributes {
 // model. In the widget extension the router has no handler and does nothing.
 enum MeetingActivityAction: String, AppEnum, Sendable {
     case record
+    case recordManually
     case notAMeeting
     case stop
     case toggleMicrophone
@@ -90,6 +92,7 @@ enum MeetingActivityAction: String, AppEnum, Sendable {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Meeting Recorder Action"
     static let caseDisplayRepresentations: [MeetingActivityAction: DisplayRepresentation] = [
         .record: "Record",
+        .recordManually: "Start Recording",
         .notAMeeting: "Not a Meeting",
         .stop: "Stop Recording",
         .toggleMicrophone: "Microphone",
@@ -99,6 +102,25 @@ enum MeetingActivityAction: String, AppEnum, Sendable {
         .openSettings: "Settings",
         .dismiss: "Dismiss",
     ]
+}
+
+// A button that, on macOS 27.3, runs its action through the intent. macOS
+// starts a Live Activity only for the app in front, or for work a
+// LiveActivityIntent started, so a recording begun this way can show in the
+// Dynamic Island even though the app is in the background.
+struct MeetingActivityButton: View {
+    let title: String
+    let systemImage: String
+    let action: MeetingActivityAction
+    let fallback: () -> Void
+
+    var body: some View {
+        if #available(macOS 27.3, *) {
+            Button(title, systemImage: systemImage, intent: MeetingActivityActionIntent(action))
+        } else {
+            Button(title, systemImage: systemImage, action: fallback)
+        }
+    }
 }
 
 @MainActor

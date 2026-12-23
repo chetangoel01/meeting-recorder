@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import Foundation
 #if canImport(ActivityKit)
-import ActivityKit
+@preconcurrency import ActivityKit
 #endif
 
 // On macOS 27.3 and later the prompt, the recording controls and the
@@ -26,8 +26,12 @@ final class LiveActivityPresenter {
 
     init(model: AppModel) {
         self.model = model
-        MeetingActivityActionRouter.handler = { [weak model] action in
+        MeetingActivityActionRouter.handler = { [weak self, weak model] action in
             model?.performLiveActivityAction(action)
+            // Request the activity now, inside the intent's perform: macOS
+            // lets work a LiveActivityIntent started begin an activity even
+            // when the app isn't in front, but only while that work runs.
+            self?.sync()
         }
 #if canImport(ActivityKit)
         if #available(macOS 27.3, *) {

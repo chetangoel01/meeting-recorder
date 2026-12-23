@@ -214,11 +214,16 @@ struct NotchView: View {
             } right: {
                 HStack(spacing: 6) {
                     iconButton("Not a Meeting", systemImage: "xmark", action: model.dismissPrompt)
-                    primaryButton(
-                        "Record",
+                    MeetingActivityButton(
+                        title: "Record",
                         systemImage: "record.circle",
-                        action: model.recordPromptedMeeting
+                        action: .record,
+                        fallback: model.recordPromptedMeeting
                     )
+                    .modifier(SystemButtonStyle(prominent: true, tint: actionColor))
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .help("Record")
                 }
             }
 
