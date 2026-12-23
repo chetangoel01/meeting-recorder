@@ -40,11 +40,15 @@ struct MeetingLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     if state.stage == .recording, let start = state.startedAt {
+                        // A timer Text claims its widest possible width
+                        // and wraps when framed; one line, sized to fit.
                         Text(start, style: .timer)
                             .font(.title3.weight(.semibold).monospacedDigit())
                             .foregroundStyle(.red)
-                            .multilineTextAlignment(.trailing)
-                            .frame(maxWidth: 72)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.trailing, 4)
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
@@ -108,7 +112,8 @@ private struct CompactTrailing: View {
             if let start = state.startedAt {
                 Text(start, style: .timer)
                     .monospacedDigit()
-                    .frame(maxWidth: 48)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
         case .transcribing:
             Text(state.detail)
