@@ -86,7 +86,7 @@ The default transcription model is `openai/whisper-large-v3` and the default mod
 
 1. Open `MeetingRecorder.xcodeproj` in Xcode.
 2. Select the MeetingRecorder scheme and your Mac as the destination.
-3. The project uses the owner's Apple Development team so macOS privacy grants persist across local updates. Choose your own Development Team under Signing & Capabilities if you build it on another account.
+3. The project uses the owner's Apple Development team so macOS privacy grants persist across local updates. Choose your own Development Team under Signing & Capabilities if you build it on another account. A build without a team records like any other, but macOS doesn't run its actions in Spotlight and Shortcuts or its control in Control Center.
 4. Build and run.
 5. Follow the welcome window. macOS may ask you to reopen the app once system audio recording is allowed. A permission that was refused before opens the matching pane in System Settings instead.
 6. Leave **Open at Login** on so meeting detection is always running.
@@ -130,7 +130,7 @@ xcodebuild test -project MeetingRecorder.xcodeproj -scheme MeetingRecorder -dest
 
 ## Releasing
 
-Bump `CFBundleShortVersionString` in `MeetingRecorder/Resources/Info.plist`, commit, then run `./scripts/release.sh`. The script archives with Developer ID signing, notarizes and staples, builds the styled DMG, tags the version, publishes a GitHub release with the DMG attached, and bumps the cask in [chetangoel01/homebrew-tap](https://github.com/chetangoel01/homebrew-tap). Pass `--no-publish` to stop after the DMG. Requires the `meeting-recorder` notarytool keychain profile, `create-dmg`, and an authenticated `gh` CLI.
+Bump `CFBundleShortVersionString` in `MeetingRecorder/Resources/Info.plist` and `MeetingRecorderLiveActivity/Info.plist`, commit, then run `./scripts/release.sh`. The script archives with Developer ID signing, notarizes and staples, builds the styled DMG, tags the version, publishes a GitHub release with the DMG attached, and bumps the cask in [chetangoel01/homebrew-tap](https://github.com/chetangoel01/homebrew-tap). Pass `--no-publish` to stop after the DMG. Requires the `meeting-recorder` notarytool keychain profile, `create-dmg`, and an authenticated `gh` CLI.
 
 ## Known limitations
 
