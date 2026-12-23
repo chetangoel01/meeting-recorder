@@ -1,106 +1,121 @@
 # Meeting Recorder Design System
 
+## Principle
+
+As native as macOS allows: system controls, system symbols, system text styles and system colours, in the places where macOS puts them. One piece is custom, the black surface beside the camera, because it has to match the hardware and AppKit has no material or API for it.
+
+Each moment has one home, says what is going on in the user's words, and offers the step that comes next.
+
+## Where each moment goes
+
+| Moment | Where it shows | Decided in |
+| --- | --- | --- |
+| A question, a running recording, the end of a call, "Saved", what keeps a recording from starting | Beside the camera, or the system Live Activity | `LiveMoment` |
+| The state of the app at a glance | Menu bar icon | `MenuBarIconState` |
+| Everything that can be done right now | Menu bar menu | `MenuContent` |
+| Notes that are ready, a meeting that couldn't be finished | A notification each, and the library | `SystemNotice`, `MeetingList` |
+| Progress of transcription and notes | Menu and library, never beside the camera | `MenuContent`, `UnfinishedMeeting` |
+
+These types are plain values without a view, so their words and their order are tested.
+
+**The Live Activity comes first, the overlay stands in for it.** On macOS 27.3 and later, ActivityKit shows the live moments in the Dynamic Island, or in the menu bar on Macs without one. macOS starts an activity only for the app in front or for something the user pressed, so a question about a call that just began usually appears in the overlay. The overlay also serves earlier macOS and anyone who turns the Live Activity off. Both use the same words, and only one of them is on screen.
+
+**Notifications stand in for both.** A question, a call that ended, and a missing microphone become a notification when neither shows them where the user is looking: with the overlay off, on another display, or after the activity was closed. An answered question is withdrawn. Results always get a notification, one for each meeting, except for the meeting that is open in front.
+
+### The menu bar icon
+
+| State | Symbol |
+| --- | --- |
+| At rest | `waveform` |
+| A call waits for an answer | `phone.badge.waveform.fill` |
+| Starting | `record.circle`, red |
+| Recording | `record.circle.fill`, red, with the time only while nothing else on screen shows it |
+| Microphone off, or missing | The same with `microphone.slash.fill`, or a yellow `exclamationmark.triangle.fill` |
+| The call ended, or a second one waits | The same with `phone.badge.waveform.fill` |
+| Saving, transcribing, writing notes | `waveform`, filling up from left to right |
+| Only the user can fix something | `waveform.badge.exclamationmark` |
+
+Something only the user can fix outranks progress, which goes on without them.
+
+### The menu
+
+It starts with what someone opened it for: what is missing from the setup, then what is happening now, then what goes on in the background, then what needs attention, then the last three meetings. The library, Settings and Quit are at the end. A line that doesn't lead anywhere is not a button. A failure has its reason as a second line, and a fix that would help several meetings is offered once.
+
+## Words
+
+- A meeting is called what the calendar calls it. Without an event it's called after the app ("Zoom Call"), with its time wherever the name alone could be any of today's calls. It has the same name everywhere.
+- A failure says why in a few words that also read well after "because", and offers the one step that helps: Sign In to OpenRouter, Add Credits, Choose a Model, Open System Settings (`MeetingFailure`). Errors from a server are never shown as they are.
+- Questions are answered with verbs: Record and Don't Record, Stop and Keep Recording.
+- Costs are for an hour of meeting, never for a million tokens.
+
+## The end of a call
+
+A recording follows the app its call is in. When that app has used no audio for 20 seconds, the recording asks whether to stop. After two more quiet minutes it stops by itself. People who go on talking keep it running, for up to half an hour. **Keep Recording** settles it for the rest of the recording, and a call that comes back withdraws the question (`CallEndPolicy`).
+
 ## Theme
 
-The primary surface is a compact, opaque notch extension used during video calls in varied ambient light. It uses a near-black neutral that visually joins the physical camera housing and remains legible in both light and dark desktop environments.
+The surface beside the camera is used during video calls in varied ambient light. It is pure black, so the panel and the camera housing read as one surface, and OLED MacBook Pros switch its pixels off. Its content is always drawn in the dark appearance. Windows, the menu and notifications follow the system.
 
-## Color
+## Colour
 
-- Notch surface: pure black (`oklch(0 0 0)`), so the panel merges with the camera housing, and on OLED MacBook Pros switches its pixels off
-- Elevated surface: `oklch(0.22 0.010 265)`
-- Primary text: `oklch(0.94 0.006 265)`
-- Secondary text: `oklch(0.80 0.010 265)`, never below 10 pt
-- Recording: `oklch(0.64 0.20 25)`
-- Action: `oklch(0.72 0.13 235)`
-- Success: `oklch(0.72 0.14 150)`
-- Warning: `oklch(0.80 0.13 82)`
+System colours only, with `.primary` and `.secondary` for text.
 
-Use recording red only for active capture and stop controls. Use blue only for the primary affirmative action. State is always reinforced with text and iconography.
+- Red: capturing right now, and the buttons that stop it.
+- Accent colour: the one affirmative action, and what is selected.
+- Green: saved.
+- Yellow beside the camera, orange in windows: something the user should know.
 
-## App Icon
+State is always reinforced with text and a symbol.
 
-The app icon is deliberately lighter than the recording overlay: one continuous sky-blue waveform wrapped around a coral recording dot on a warm cream superellipse. The mark stays to two shapes so it remains recognizable at menu and Dock sizes. Production sizes and the 1024-point source are kept together in `MeetingRecorder/Resources/Assets.xcassets/AppIcon.appiconset`.
+## App icon
+
+The app icon is deliberately lighter than the overlay: one continuous sky-blue waveform wrapped around a coral recording dot on a warm cream superellipse. The mark stays to two shapes so it remains recognizable at menu and Dock sizes. Production sizes and the 1024-point source are kept together in `MeetingRecorder/Resources/Assets.xcassets/AppIcon.appiconset`.
 
 ## Typography
 
-Use the macOS system font. The notch uses 11 to 13 point labels with semibold emphasis for the active state or meeting source. Transcript history uses native body, headline, and caption styles so Dynamic Type and accessibility settings remain effective.
+System text styles everywhere, so accessibility settings remain effective. The overlay uses `.callout` and `.subheadline`, semibold for what is going on and regular for the detail, and never less than `.caption`. Times use monospaced digits and read the way the Clock app writes them: 9:41, 1:02:05.
 
-## Shape and Elevation
+## Beside the camera
 
-- The notch surface has square top corners and 18 to 22 point bottom corners, visually extending the camera housing.
-- Compact buttons use native capsule shapes.
-- Avoid nested cards. Transcript rows use spacing and separators.
-- The overlay is opaque by default. Reduced transparency therefore does not materially change it.
+### Geometry
 
-## Motion
+Nothing about the housing is hard-coded. The overlay measures the screen it sits on (`NotchGeometry`): the housing's width and depth from the auxiliary top areas, and the menu bar's height. Every state is that centre gap plus a wing on either side, so content hugs a 59 pt OLED camera pill and a 185 pt notch alike. A wing is only as wide as its content.
 
-- State changes use a critically damped spring with approximately 0.32 second response and no overshoot.
-- The surface expands horizontally into left and right wings around the physical notch. It moves upward along the same path when dismissed or tucked away.
-- Reduced Motion replaces geometry animation with a short opacity transition.
-- No looping decorative animation. The recording waveform reflects real microphone level when available; otherwise show a static recording mark.
-
-## Components
-
-### Surfaces: which moment goes where
-
-Each moment uses the surface macOS expects for it:
-
-- **Live moments (meeting prompt, recording controls, recording warnings): the camera overlay.** On Macs with a camera housing it plays the role of the Dynamic Island, which the 27.2 SDK doesn't open to Mac apps (ActivityKit and WidgetKit's Dynamic Island API are macOS-unavailable). On by default where there is a housing; off by default without one, because the middle of the menu bar belongs to app menus. With the overlay off, the prompt and warnings arrive as notifications instead.
-- **Ongoing state: the menu bar item.** A template symbol at rest, a question badge while a meeting waits for an answer, and a red dot with a running timer while recording. Its menu repeats the open question and holds Microphone, System Audio and Stop Recording.
-- **Results (notes saved, failures): notifications,** always. They stay in Notification Center with their actions (Open selects the meeting in the library; Try Again when audio was kept) after the overlay has gone. A newer result replaces the last one, and an answered prompt is withdrawn.
-
-Revisit Live Activities when a later SDK opens them on macOS.
-
-### System controls only
-
-Every control in the overlay is a system one: `Button` with the Liquid Glass styles (`.glass`, `.glassProminent`) on macOS 26 and `.bordered`/`.borderedProminent` before, `Toggle` in `.button` style for Microphone and Call Audio, `ProgressView` for progress, `Text(_:style: .timer)` for the elapsed time, SF Symbols with system symbol effects (breathe for the recording dot, bounce for the saved check), the meeting app's own icon from Launch Services, and text styles with `.primary`/`.secondary`. Two pieces are not stock: the black surface, which has to match the camera hardware and has no system material or API, and the fill on the one primary action per state (Record, Stop, Retry). The overlay panel is never key so it never takes keyboard focus from the call, and AppKit greys out prominent and tinted-glass buttons in a non-key window, so the primary action is a system `Button` with a solid system-colour fill, as Dynamic Island and Control Center draw theirs. The menu bar item is a `MenuBarExtra` (a system status item with a native menu), and results use UserNotifications.
-
-### Per-Mac geometry
-
-Nothing about the housing is hard-coded. The overlay measures the screen it sits on (`NotchGeometry`): the housing's width and depth from the auxiliary top areas, and the menu bar's height. Every state is that centre gap plus a wing either side, so content hugs a 59 pt OLED camera pill and a 185 pt notch alike. Expanded states end flush with the menu bar. A screen with no housing (Mac mini, iMac, external display) gets wings that meet in the middle, and no idle surface.
-
-Three forms, chosen from the measured screen:
-
-- **Camera pill** (OLED MacBook Pros): every state is a floating capsule around the pill, 4 pt below the top edge; idle sits exactly on the pill. Nothing ever attaches to the edge.
+- **Camera pill** (OLED MacBook Pros): every state is a floating capsule around the pill, 4 pt below the top edge. While audio is captured, macOS draws its own indicator around the pill, and content stays clear of it.
 - **Classic notch**: every state hangs from the top edge with square top corners, merged with the notch.
-- **No housing** (Mac mini, iMac, external display): a floating capsule 6 pt below the menu bar, so no menu bar item is covered. No idle surface.
+- **No housing** (Mac mini, iMac, external display): a floating capsule 6 pt below the menu bar, so no menu bar item is covered. Off from the start, because the middle of the menu bar belongs to app menus.
 
-`--notch-style pill|notch|none` previews each form in Debug builds.
+Between meetings nothing is on screen. `--notch-style pill|notch|none` previews each form in Debug builds, and `--demo-phase question|starting|recording|saving|saved|cannot-record` holds one state.
 
-### Recording
+### States
 
-Expanded: a red dot that swells slightly with the microphone level, and the elapsed time with the meeting source on the left wing; microphone, call audio and stop on the right. Five seconds after it opens (1.5 s after a hover peek), the strip tucks to the dot and timer either side of the housing, and opens again while the pointer rests on it or on click. A capture warning keeps it open.
+- **Question**: the call app's icon and the meeting's name on the left, Don't Record and Record on the right.
+- **Starting, saving**: what is happening on the left, which meeting on the right.
+- **Recording**: a red dot and the time on the left, microphone and Stop on the right. Call audio is in the menu. After five seconds it tucks itself to the dot and the time. It opens while the pointer rests on it, or on a click, and tucks again 1.5 s later. A microphone that went missing shows in yellow and keeps it open until the pointer has been there.
+- **Call ended**: "Stop recording?" with Keep Recording and Stop.
+- **Saved**: a check, and what happens next ("Writing notes…"). It leaves after three seconds.
+- **Can't record**: why, and the button that fixes it. Only something the user can't fix leaves by itself.
 
-### Idle notch
+A red dot must never stand for an unverified capture: the recording state begins only once microphone and system-audio samples arrive.
 
-The idle surface matches the measured camera housing instead of extending beyond it. It should visually disappear into the physical notch; prompts and active states provide the expansion and controls. A Mac without that housing has nothing for it to disappear into, so the idle surface alone is optional: switched off, the overlay stays off screen until a state needs it and shrinks back into the notch on its way out. Every other state is unchanged.
+### Controls
 
-### Meeting prompt
-
-Shows the detected client, the question “Record this meeting?”, a primary Record action, and a secondary Not a meeting action. Content occupies left and right wings beside the physical notch; the prompt extends no more than a few points below the menu-bar height.
-
-### Recording state
-
-Shows an explicit recording label, elapsed time, source client, a visible minimize chevron, microphone inclusion, call-audio inclusion, and Stop action. The tucked variant retains only the red recording light, microphone mute, and Stop; the light restores the full controls. The visible state must remain present on every Space. The app enters this state only after microphone and system-audio sample flow has been verified; a red recording indicator must never represent an unverified capture pipeline.
-
-### Notch gesture
-
-An upward drag tracks the pointer directly and returns with a critically damped spring when it does not cross the threshold. On a prompt, committing the gesture means Not a meeting and suppresses that audio session. During capture, it switches to the recording safety strip without changing the operation. During processing, it leaves a small clickable handle below the notch. Completion and error states dismiss through the same upward path.
-
-### Analyzing state
-
-After transcription the notch shows an Analyzing state while the LLM writes the note's summary sections. It uses the same quiet status treatment as Saving; the transcript is already safe on disk before this state begins.
-
-### Processing state
-
-Shows whether the app is saving audio or transcribing. Processing may continue after the notch collapses, but status remains available from the menu bar.
-
-### Error state
-
-Explains the failed step in plain language and offers one relevant recovery action. Locally retained audio is stated explicitly. Capture-health and saved-duration failures take precedence over a misleading success state.
+Every control is a system one: `Button` with the Liquid Glass style (`.glass`) on macOS 26 and `.bordered` before, `Toggle` in `.button` style for the microphone, `Text(_:style: .timer)` for the time, SF Symbols with system symbol effects (breathe for the dot, bounce for the check), and the meeting app's own icon from Launch Services. The one primary action of each state has a solid system-colour fill, as Dynamic Island and Control Center draw theirs: the panel is never key, so that it never takes the keyboard from the call, and AppKit greys out prominent and tinted-glass buttons in a window that isn't.
 
 ### Motion
 
-The overlay is a fixed transparent canvas; the black shape morphs inside it. Growing uses a critically damped spring of 0.35 s (a state change carries no momentum), shrinking 0.28 s, also without bounce; only the drag release springs with a little bounce, because it follows a gesture. Content leaves in 120 ms with a 2 pt blur and enters from 0.96 scale 80 ms after the shape starts growing, so it never runs ahead of its container. Buttons use the system press feedback. Colours are system colours with .primary/.secondary on pure black, and there is no shadow.
+The panel is a fixed transparent canvas, and the black shape morphs inside it. Growing uses a critically damped spring of 0.35 s, shrinking 0.28 s, both without bounce, because a state change carries no momentum. Only a released drag springs with a little bounce. Content leaves in 120 ms with a 2 pt blur and enters from 0.96 scale 80 ms after the shape starts growing, so it never runs ahead of its container. The shape grows out of the housing and shrinks back into it.
 
-Proportions follow Dynamic Island: each wing is only as wide as its content. Prompt shows the app icon and name on the left and an icon-only dismiss plus Record on the right; recording shows the dot and time on the left and Microphone plus Stop on the right (call audio is in the menu bar menu); "Notes saved" is one line with icon-only Copy and dismiss. On the M5 camera pill the expanded recording is 282 pt wide including the capture indicator gap. Haptics fire when recording actually starts or stops. Reduce Motion keeps a 150 ms ease-out on size and crossfades content.
+An upward drag follows the pointer directly. Past the threshold, or with a flick, it does what giving the space back means in that state: a recording tucks, a question is answered with Don't Record, the end of a call with Keep Recording, and a status goes away.
+
+Haptics confirm that recording has started or stopped, not the press. Reduce Motion keeps a 150 ms ease-out on size and crossfades content. Nothing loops for decoration.
+
+VoiceOver speaks the moments that need an answer, because the panel never takes the focus.
+
+## Windows
+
+- **Library**: opening the app opens it. While it is open the app is one like any other, with its icon in the Dock and its menus in the menu bar. At login only the menu bar icon appears.
+- **Welcome**: shown until it has been finished. It says what each permission is for before macOS asks, and asks only when its button is pressed. Nothing is asked at launch.
+- **Settings**: General, Recording, Transcription, Notes. Each pane is as tall as its content, and the window opens on the pane where something needs doing. A permission has a check mark, or the one button that changes it.
+
+See `docs/DESIGN.md` for how the library gains depth without more chrome.
