@@ -22,6 +22,8 @@ These types are plain values without a view, so their words and their order are 
 
 **Notifications stand in for both.** A question, a call that ended, and a missing microphone become a notification when neither shows them where the user is looking: with the overlay off, on another display, or after the activity was closed. An answered question is withdrawn. Results always get a notification, one for each meeting, except for the meeting that is open in front.
 
+**A recording can't count on notifications.** While it runs, macOS treats the Mac as sharing its screen and hides the banners of every app, unless System Settings allows them. So whatever happens during a recording also shows in the menu bar icon, and nothing waits for an answer: a recording whose call ended stops by itself.
+
 ### The menu bar icon
 
 | State | Symbol |

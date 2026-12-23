@@ -136,6 +136,7 @@ Bump `CFBundleShortVersionString` in `MeetingRecorder/Resources/Info.plist` and 
 
 - Browser detection requires simultaneous input and output, so a meeting that starts completely silent may rely on its calendar prompt or appear only when call audio begins.
 - Recording includes all system audio playing on the selected display while capture is active. This avoids missing browser helper-process audio, but unrelated app sounds during the meeting can be included.
+- While a meeting is recorded, macOS treats the Mac as sharing its screen and hides the notification banners of every app. What you missed is in Notification Center, and the menu bar says "Call Ended" when a recording can be stopped. To see banners anyway, allow notifications when mirroring or sharing the display, in System Settings > Notifications.
 - If the app or Mac crashes mid-recording, the next launch finalizes the earlier two-minute chunks and runs them through the normal pipeline. The chunk that was still open at the crash is usually lost.
 
 ## License
