@@ -45,7 +45,7 @@ struct MenuBarLabel: View {
                     NSApp.activate(ignoringOtherApps: true)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                         NSApp.windows
-                            .first { $0.title == "Meeting Library" }?
+                            .first { $0.identifier?.rawValue.contains("transcripts") == true }?
                             .setFrame(NSRect(x: 236, y: 160, width: 1040, height: 640), display: true)
                     }
                 }

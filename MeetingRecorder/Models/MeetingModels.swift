@@ -245,6 +245,9 @@ extension RecorderPhase {
 // One meeting waiting for, or going through, transcription and analysis.
 // Jobs run one at a time in the background, independent of capture, and are
 // persisted so a relaunch resumes them and a failure keeps its Retry.
+//
+// The finished meeting takes over the job's ID, so a link to one still works
+// when it has become the other.
 struct ProcessingJob: Identifiable, Equatable, Codable, Sendable {
     enum Source: Equatable, Codable, Sendable {
         case recording(RecordingArtifacts)
@@ -269,9 +272,8 @@ struct ProcessingJob: Identifiable, Equatable, Codable, Sendable {
     let session: RecordingSession
     let source: Source
     var state: State
-    // Set once the transcript is on disk. From then on the meeting is in the
-    // library, so a job interrupted by a quit is dropped instead of re-run
-    // (which would pay for and file the meeting twice).
+    // Set once the transcript is on disk. A job that is interrupted after
+    // that only has its notes left to write.
     var transcriptSaved = false
 
     init(id: UUID = UUID(), session: RecordingSession, source: Source, state: State = .queued) {
@@ -288,6 +290,12 @@ struct ProcessingJob: Identifiable, Equatable, Codable, Sendable {
     var audioURL: URL? {
         if case let .recording(artifacts) = source { return artifacts.combinedURL }
         return nil
+    }
+
+    // The recording and its separate tracks.
+    var audioURLs: [URL] {
+        guard case let .recording(artifacts) = source else { return [] }
+        return [artifacts.combinedURL] + artifacts.trackURLs
     }
 }
 
@@ -334,12 +342,19 @@ struct ProcessingQueue: Equatable, Codable, Sendable {
     }
 
     // The queue as it should resume after a relaunch: work that was running
-    // when the app quit starts over, except jobs whose transcript was already
-    // saved, and jobs whose audio is gone are dropped.
-    func resumed(fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }) -> ProcessingQueue {
+    // when the app quit goes on. Without its audio a meeting can't be
+    // transcribed, and one that has been transcribed may have been deleted.
+    func resumed(
+        isInLibrary: (UUID) -> Bool,
+        fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
+    ) -> ProcessingQueue {
         var resumed = ProcessingQueue()
-        for var job in jobs where !job.transcriptSaved {
-            if let audioURL = job.audioURL, !fileExists(audioURL) { continue }
+        for var job in jobs {
+            if job.transcriptSaved {
+                guard isInLibrary(job.id) else { continue }
+            } else if let audioURL = job.audioURL, !fileExists(audioURL) {
+                continue
+            }
             if job.state.isRunning { job.state = .queued }
             resumed.add(job)
         }

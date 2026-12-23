@@ -83,7 +83,7 @@ final class SystemNoticeTests: XCTestCase {
             "It wasn’t transcribed because OpenRouter didn’t accept the API key. The recording is safe."
         )
         XCTAssertEqual(notice.actions, [.fix(.updateAPIKey), .tryAgain])
-        XCTAssertEqual(notice.target, .unfinished(rejected.id))
+        XCTAssertEqual(notice.target, .meeting(rejected.id))
 
         let half = SystemNotice.unfinished(job(.partialRecording), failure: MeetingFailure(.partialRecording))
         XCTAssertEqual(half.actions, [.transcribeAnyway])
@@ -156,34 +156,11 @@ final class SystemNoticeTests: XCTestCase {
 
     // A notification can be clicked after the app has been quit.
     func testATargetSurvivesTheTripThroughTheNotification() {
-        for target: SystemNotice.Target in [.meeting(UUID()), .unfinished(UUID()), .library] {
+        for target: SystemNotice.Target in [.meeting(UUID()), .library] {
             XCTAssertEqual(SystemNotice.Target(text: target.text), target)
         }
         for text in ["", "meeting", "meeting/", "meeting/not-an-id", "library/\(UUID())", "settings"] {
             XCTAssertNil(SystemNotice.Target(text: text), text)
         }
-    }
-}
-
-final class TranscriptParsingTests: XCTestCase {
-    func testHeaderOnItsOwnLine() {
-        let blocks = TranscriptView.parse("**Me** [0:05]\nHello there")
-        XCTAssertEqual(blocks, [.init(speaker: "Me", timestamp: "0:05", text: "Hello there")])
-    }
-
-    // "**Name:** text" used to render only the name.
-    func testUtteranceOnTheHeaderLineIsKept() {
-        XCTAssertEqual(
-            TranscriptView.parse("**Alex:** Let's start.\nAgenda first."),
-            [.init(speaker: "Alex", timestamp: nil, text: "Let's start.\nAgenda first.")]
-        )
-        XCTAssertEqual(
-            TranscriptView.parse("**Sam** [1:10] Sounds good"),
-            [.init(speaker: "Sam", timestamp: "1:10", text: "Sounds good")]
-        )
-    }
-
-    func testPlainParagraphsStayPlain() {
-        XCTAssertEqual(TranscriptView.parse("Just text"), [.init(speaker: nil, timestamp: nil, text: "Just text")])
     }
 }

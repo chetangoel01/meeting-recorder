@@ -14,7 +14,6 @@ enum MenuCommand: Hashable, Sendable {
     case stopAndRecordOtherCall
     case toggleMicrophone
     case toggleCallAudio
-    case showUnfinished(UUID)
     case tryAgain
     case openMeeting(UUID)
     case openLibrary
@@ -175,7 +174,7 @@ struct MenuContent {
         let failed = queue.failed
         guard !failed.isEmpty else { return nil }
         var items = failed.suffix(Self.shownFailures).reversed().map { job in
-            MenuItem(title: label(job), detail: job.failure?.reason, command: .showUnfinished(job.id))
+            MenuItem(title: label(job), detail: job.failure?.reason, command: .openMeeting(job.id))
         }
         if failed.count > Self.shownFailures {
             items.append(MenuItem(title: "\(failed.count - Self.shownFailures) More in the Library", command: .openLibrary))
@@ -265,8 +264,7 @@ struct MenuContent {
                     .month(.abbreviated).day()
             )
         }
-        guard meeting.duration > 0 else { return day }
-        return "\(day) · \(max(1, Int(meeting.duration / 60))) min"
+        return [day, MeetingLength.text(meeting.duration)].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

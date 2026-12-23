@@ -5,12 +5,12 @@ import CoreGraphics
 import EventKit
 import Foundation
 import ServiceManagement
-import UniformTypeIdentifiers
 import UserNotifications
 
 enum ProcessingError: LocalizedError {
     case missingAPIKey
     case unreadableTranscript
+    case unsupportedFile
 
     var errorDescription: String? {
         switch self {
@@ -18,13 +18,16 @@ enum ProcessingError: LocalizedError {
             return "Add your OpenRouter API key in Settings to transcribe. The audio has been kept."
         case .unreadableTranscript:
             return "The file is empty or isn’t plain text."
+        case .unsupportedFile:
+            return "Only audio, video and text files can be imported."
         }
     }
 }
 
-enum NoteTab: String {
-    case notes = "Notes"
-    case transcript = "Transcript"
+// Something that went wrong in the library window.
+struct LibraryAlert: Equatable, Sendable {
+    let title: String
+    let message: String
 }
 
 @MainActor
@@ -79,21 +82,28 @@ final class AppModel: ObservableObject {
     // permissions). The menu bar label observes it and calls openSettings:
     // SwiftUI removed the showSettingsWindow: action route in macOS 14.
     @Published private(set) var settingsOpenRequest = 0
-    // Bumped to open the Meeting Library from outside a view (a notification,
-    // the menu); requestedItem is what to select there, if anything.
+    // Bumped to open the library from outside a view (a notification, the
+    // menu); requestedMeeting is what to select there, if anything.
     @Published private(set) var libraryOpenRequest = 0
-    @Published private(set) var requestedItem: LibraryItem?
-    @Published private(set) var regeneratingNoteIDs: Set<UUID> = []
+    @Published private(set) var requestedMeeting: UUID?
     // Finished since the user last looked at them.
     @Published private(set) var newMeetings: Set<UUID> = []
-    @Published var libraryAlert: String?
+    @Published var libraryAlert: LibraryAlert?
     @Published var libraryIsOpen = false
-    @Published var noteTab: NoteTab = .notes
-    @Published private(set) var searchFocusToken = 0
+    // The meeting the user is reading at this moment. What happens to it
+    // needs no notification.
+    var meetingInFront: UUID? {
+        didSet {
+            guard let meetingInFront, meetingInFront != oldValue else { return }
+            markSeen(meetingInFront)
+        }
+    }
 
     // Meetings waiting for or going through transcription and analysis.
     // Persisted, so a relaunch resumes them and failures keep their Retry.
     @Published private(set) var processingQueue = ProcessingQueue()
+    // Finished meetings whose notes are being written once more.
+    @Published private var rewritingNotes: Set<UUID> = []
     // OpenRouter's model list and prices, for the Settings pickers.
     let modelCatalog = ModelCatalog()
 
@@ -144,7 +154,7 @@ final class AppModel: ObservableObject {
 
     let settings: AppSettings
 
-    private let store: TranscriptStore
+    let store: TranscriptStore
     private let recorder: ScreenAudioRecorder
     private let transcriptionClient: TranscriptionClient
     private let analysisClient: AnalysisClient
@@ -224,7 +234,7 @@ final class AppModel: ObservableObject {
             // A microphone that went missing has to be seen once.
             if microphone.hasProblem { notchCollapsed = false }
         }
-        processingQueue = store.loadProcessingQueue().resumed()
+        processingQueue = store.loadProcessingQueue().resumed { id in transcripts.contains { $0.id == id } }
         persistProcessingQueue()
         recoverOrphanedRecordings()
         runProcessingQueue()
@@ -613,8 +623,8 @@ final class AppModel: ObservableObject {
         settingsOpenRequest += 1
     }
 
-    func openLibrary(selecting item: LibraryItem? = nil) {
-        requestedItem = item
+    func openLibrary(selecting meeting: UUID? = nil) {
+        requestedMeeting = meeting
         libraryOpenRequest += 1
     }
 
@@ -637,19 +647,16 @@ final class AppModel: ObservableObject {
     // A click on a notification.
     func open(_ target: SystemNotice.Target) {
         switch target {
-        case let .meeting(id): openLibrary(selecting: .meeting(id))
-        case let .unfinished(id): openLibrary(selecting: .unfinished(id))
+        case let .meeting(id): openLibrary(selecting: id)
         case .library: openLibrary()
         }
     }
 
     // A button on a notification. It may be pressed long after the
-    // notification arrived, so a meeting that is gone by then is left alone.
+    // notification arrived, so it acts on the meeting as it is by then.
     func perform(_ action: SystemNotice.Action, on target: SystemNotice.Target?) {
-        let record: TranscriptRecord? = {
-            guard case let .meeting(id) = target else { return nil }
-            return transcripts.first { $0.id == id }
-        }()
+        let meeting: UUID? = if case let .meeting(id) = target { id } else { nil }
+        let record = transcripts.first { $0.id == meeting }
         switch action {
         case .record: recordPromptedMeeting()
         case .dontRecord: dismissPrompt()
@@ -658,10 +665,10 @@ final class AppModel: ObservableObject {
         case .copyNotes: record.map(copyNotes)
         case .copyTranscript: record.map(copyTranscript)
         case .tryAgain, .transcribeAnyway:
-            if case let .unfinished(id) = target {
-                retryJob(id)
+            if let meeting, processingQueue.job(meeting) != nil {
+                retryJob(meeting)
             } else if let record {
-                regenerateNotes(for: record)
+                rewriteNotes(for: record)
             }
         case let .fix(fix): self.fix(fix)
         }
@@ -726,12 +733,23 @@ final class AppModel: ObservableObject {
         runProcessingQueue()
     }
 
-    // Drops a failed job from the queue. Its audio stays in the Recordings
-    // folder; nothing the user recorded is deleted here.
-    func removeJob(_ id: UUID) {
-        guard let job = processingQueue.job(id), !job.state.isRunning else { return }
-        processingQueue.remove(id)
-        settledNotices.send(.meeting(id))
+    // An unfinished meeting is its recording, so that is what goes to the
+    // Trash.
+    func trashUnfinished(_ job: ProcessingJob) {
+        guard let current = processingQueue.job(job.id), !current.state.isRunning else { return }
+        do {
+            for url in job.audioURLs where FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            }
+        } catch {
+            libraryAlert = LibraryAlert(
+                title: "“\(job.title)” couldn’t be moved to the Trash",
+                message: error.localizedDescription
+            )
+            return
+        }
+        processingQueue.remove(job.id)
+        settledNotices.send(.meeting(job.id))
         persistProcessingQueue()
     }
 
@@ -815,90 +833,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func revealTranscripts() {
-        try? store.prepareDirectories()
-        NSWorkspace.shared.activateFileViewerSelecting([store.transcriptsURL])
-    }
-
-    func revealAudio(_ url: URL) {
-        NSWorkspace.shared.activateFileViewerSelecting([url])
-    }
-
-    func copyTranscript(_ record: TranscriptRecord) {
-        copy(record.text)
-    }
-
-    func copyNotes(_ record: TranscriptRecord) {
-        copy(record.analysis ?? record.text)
-    }
-
-    private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
-
-    // MARK: - Import
-
-    func presentImportPanel() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.message = "Choose a recording or transcript to import."
-        panel.prompt = "Import"
-        panel.allowedContentTypes = [.audio, .plainText]
-        NSApp.activate(ignoringOtherApps: true)
-        panel.begin { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            Task { @MainActor in self?.importMeeting(from: url) }
-        }
-    }
-
-    // Files only join the queue, so this works in the middle of a recording.
-    func importMeeting(from url: URL) {
-        let name = url.deletingPathExtension().lastPathComponent
-        let kind = ImportKind.classify(url)
-        let session = RecordingSession(
-            candidate: MeetingCandidate(
-                id: kind == .transcript ? "import:text" : "import:audio",
-                appName: kind == .transcript ? "Imported transcript" : "Imported recording",
-                bundleIdentifier: nil,
-                processIdentifier: nil,
-                trigger: .manual,
-                fileName: name
-            ),
-            startedAt: Self.fileDate(of: url)
-        )
-        do {
-            enqueue(ProcessingJob(session: session, source: try importedSource(url, kind: kind, title: name)))
-        } catch {
-            let notice = SystemNotice.notImported(name, reason: error.localizedDescription)
-            if libraryIsOpen {
-                libraryAlert = "\(notice.title). \(notice.body)"
-            } else {
-                notices.send(notice)
-            }
-        }
-    }
-
-    private func importedSource(_ url: URL, kind: ImportKind, title: String) throws -> ProcessingJob.Source {
-        switch kind {
-        case .transcript:
-            let text = (try? String(contentsOf: url, encoding: .utf8))?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !text.isEmpty else { throw ProcessingError.unreadableTranscript }
-            return .transcript(title: title, text: text)
-        case .audio:
-            let fileExtension = url.pathExtension.isEmpty ? "m4a" : url.pathExtension
-            let copyURL = try store.newRecordingURL(extension: fileExtension, suffix: "import")
-            try FileManager.default.copyItem(at: url, to: copyURL)
-            return .recording(RecordingArtifacts(combinedURL: copyURL, microphoneURL: nil, systemURL: nil))
-        }
-    }
-
-    private static func fileDate(of url: URL) -> Date {
-        (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .now
-    }
-
     // MARK: - Library
 
     func reloadTranscripts() {
@@ -906,164 +840,30 @@ final class AppModel: ObservableObject {
         folders = store.folders()
     }
 
+    // One meeting changed. Reading them all again would take longer than a
+    // click on a check box should.
+    func replace(_ record: TranscriptRecord) {
+        guard let index = transcripts.firstIndex(where: { $0.id == record.id }) else { return }
+        transcripts[index] = record
+    }
+
+    func isWritingNotes(for id: UUID) -> Bool {
+        rewritingNotes.contains(id) || processingQueue.job(id)?.state == .analyzing
+    }
+
     // The user has this meeting in front of them, so it's no longer news.
     func markSeen(_ id: UUID) {
+        settledNotices.send(.meeting(id))
         guard newMeetings.remove(id) != nil else { return }
         settings.newMeetings = newMeetings
-        settledNotices.send(.meeting(id))
     }
 
-    private func markNew(_ id: UUID) {
+    // Says that there is something new to read in a meeting.
+    private func announce(_ id: UUID) {
+        guard meetingInFront != id, let record = transcripts.first(where: { $0.id == id }) else { return }
         newMeetings.insert(id)
         settings.newMeetings = newMeetings
-    }
-
-    func moveTranscript(_ record: TranscriptRecord, toFolder folder: String?) {
-        do {
-            _ = try store.move(record, toFolder: folder)
-        } catch {
-            libraryAlert = "The meeting couldn't be moved: \(error.localizedDescription)"
-        }
-        reloadTranscripts()
-    }
-
-    @discardableResult
-    func createFolder(_ name: String) -> String? {
-        do {
-            let created = try store.createFolder(name)
-            reloadTranscripts()
-            return created
-        } catch {
-            libraryAlert = "The folder couldn't be created: \(error.localizedDescription)"
-            return nil
-        }
-    }
-
-    func deleteTranscript(_ record: TranscriptRecord) {
-        do {
-            try store.trash(record)
-        } catch {
-            libraryAlert = "The meeting couldn't be moved to the Trash: \(error.localizedDescription)"
-        }
-        reloadTranscripts()
-    }
-
-    func renameTranscript(_ record: TranscriptRecord, to title: String) {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != record.title else { return }
-        do {
-            _ = try store.rename(record, to: trimmed)
-            reloadTranscripts()
-        } catch {
-            libraryAlert = "The meeting couldn't be renamed: \(error.localizedDescription)"
-        }
-    }
-
-    @discardableResult
-    func renameFolder(_ name: String, to newName: String) -> String? {
-        do {
-            let renamed = try store.renameFolder(name, to: newName)
-            reloadTranscripts()
-            return renamed
-        } catch let error as CocoaError where error.code == .fileWriteFileExists {
-            libraryAlert = "A folder named “\(newName)” already exists."
-            return nil
-        } catch {
-            libraryAlert = "The folder couldn't be renamed: \(error.localizedDescription)"
-            return nil
-        }
-    }
-
-    func deleteFolder(_ name: String) {
-        do {
-            try store.deleteFolder(name)
-            reloadTranscripts()
-        } catch {
-            libraryAlert = "The folder couldn't be removed: \(error.localizedDescription)"
-            reloadTranscripts()
-        }
-    }
-
-    // Re-runs the LLM over an existing meeting with the current prompt and
-    // model. The title and folder are deliberately left alone — the user may
-    // have renamed or refiled the meeting, and regeneration must not undo that.
-    func regenerateNotes(for record: TranscriptRecord) {
-        guard !regeneratingNoteIDs.contains(record.id) else { return }
-        guard let apiKey = KeychainStore.loadAPIKey(), !apiKey.isEmpty else {
-            libraryAlert = "Add your OpenRouter API key in Settings to write meeting notes."
-            return
-        }
-        guard var note = store.note(for: record),
-              !note.transcriptMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else {
-            libraryAlert = "This meeting has no transcript to analyze."
-            return
-        }
-        regeneratingNoteIDs.insert(record.id)
-
-        Task {
-            do {
-                let context = AnalysisContext(
-                    fallbackTitle: record.title,
-                    sourceApplication: record.sourceApplication,
-                    startedAt: record.startedAt,
-                    duration: record.duration,
-                    calendarEvent: nil,
-                    existingFolders: store.folders()
-                )
-                let (outcome, analysisCost) = try await analysisClient.analyze(
-                    transcript: note.transcriptMarkdown,
-                    context: context,
-                    apiKey: apiKey,
-                    model: settings.analysisModel,
-                    instructions: settings.analysisPrompt
-                )
-                note.analysisMarkdown = outcome.analysisMarkdown
-                if note.cost != nil || analysisCost != nil {
-                    note.cost = (note.cost ?? 0) + (analysisCost ?? 0)
-                }
-                _ = try store.update(record, with: note)
-                reloadTranscripts()
-            } catch {
-                libraryAlert = "Notes couldn't be regenerated: \(error.localizedDescription)"
-            }
-            regeneratingNoteIDs.remove(record.id)
-        }
-    }
-
-    func requestSearchFocus() {
-        searchFocusToken += 1
-    }
-
-    // MARK: - Obsidian vault link
-
-    var obsidianVaultURL: URL? {
-        settings.obsidianVaultPath.isEmpty ? nil : URL(filePath: settings.obsidianVaultPath)
-    }
-
-    var obsidianVaultLinked: Bool {
-        guard let vault = obsidianVaultURL else { return false }
-        return ObsidianVaultLink.isLinked(vaultRoot: vault, transcriptsURL: store.transcriptsURL)
-    }
-
-    func linkObsidianVault(at vaultRoot: URL) throws {
-        try store.prepareDirectories()
-        _ = try ObsidianVaultLink.link(vaultRoot: vaultRoot, transcriptsURL: store.transcriptsURL)
-        settings.obsidianVaultPath = vaultRoot.path
-    }
-
-    func unlinkObsidianVault() {
-        if let vault = obsidianVaultURL {
-            try? ObsidianVaultLink.unlink(vaultRoot: vault, transcriptsURL: store.transcriptsURL)
-        }
-        settings.obsidianVaultPath = ""
-    }
-
-    func openInObsidian(_ record: TranscriptRecord) {
-        guard let vault = obsidianVaultURL,
-              let url = ObsidianVaultLink.openURL(for: record, vaultRoot: vault)
-        else { return }
-        NSWorkspace.shared.open(url)
+        notices.send(.finished(record))
     }
 
     // MARK: - Crash recovery
@@ -1106,7 +906,7 @@ final class AppModel: ObservableObject {
                     )
                     enqueue(ProcessingJob(session: session, source: .recording(recovered.artifacts)))
                 } catch {
-                    libraryAlert = "A recording interrupted by a crash couldn't be recovered: \(error.localizedDescription)"
+                    notices.send(.notRecovered)
                 }
             }
         }
@@ -1114,7 +914,7 @@ final class AppModel: ObservableObject {
 
     // MARK: - Background processing
 
-    private func enqueue(_ job: ProcessingJob) {
+    func enqueue(_ job: ProcessingJob) {
         processingQueue.add(job)
         persistProcessingQueue()
         runProcessingQueue()
@@ -1156,33 +956,55 @@ final class AppModel: ObservableObject {
     }
 
     private func process(_ job: ProcessingJob) async {
-        setJobState(job.id, job.audioURL == nil ? .analyzing : .transcribing(progress: 0))
+        setJobState(job.id, job.transcriptSaved || job.audioURL == nil ? .analyzing : .transcribing(progress: 0))
         do {
-            let record = try await runPipeline(for: job)
+            try await runPipeline(for: job)
             processingQueue.remove(job.id)
             persistProcessingQueue()
             reloadTranscripts()
-            markNew(record.id)
-            // The analysis may have filed the note into a folder; announce
-            // the record as it now sits on disk.
-            notices.send(.finished(transcripts.first { $0.id == record.id } ?? record))
+            announce(job.id)
         } catch {
             let failure = MeetingFailure(error)
             setJobState(job.id, .failed(message: failure.message))
-            notices.send(.unfinished(job, failure: failure))
+            if meetingInFront != job.id { notices.send(.unfinished(job, failure: failure)) }
         }
     }
 
-    // The full pipeline for one job: transcribe (Me/Them tracks when both
-    // exist), save the raw note immediately, then analyze, retitle, file into
-    // a folder. Analysis failures degrade the note, never lose it.
-    private func runPipeline(for job: ProcessingJob) async throws -> TranscriptRecord {
+    // The full pipeline for one meeting: transcribe it, save the transcript
+    // right away, then write the notes, name the meeting and file it. A
+    // meeting whose notes fail still has its transcript.
+    private func runPipeline(for job: ProcessingJob) async throws {
+        let apiKey = await KeychainStore.loadAPIKeyInBackground()
+        var event = job.session.candidate.event
+        if !job.transcriptSaved {
+            let (note, matched) = try await transcribedNote(for: job, apiKey: apiKey)
+            event = matched
+            _ = try store.save(note, folder: nil)
+            processingQueue.update(job.id) { $0.transcriptSaved = true }
+            persistProcessingQueue()
+            reloadTranscripts()
+        }
+        if settings.analysisEnabled { await writeFirstNotes(for: job, event: event, apiKey: apiKey) }
+
+        guard case let .recording(artifacts) = job.source else { return }
+        let keepsAudio = transcripts.first { $0.id == job.id }?.audioURL != nil
+        for url in keepsAudio ? artifacts.trackURLs : job.audioURLs {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    // A meeting with its transcript, and the calendar event it belongs to.
+    private func transcribedNote(
+        for job: ProcessingJob,
+        apiKey: String?
+    ) async throws -> (MeetingNote, MatchedCalendarEvent?) {
+        let candidate = job.session.candidate
         switch job.source {
         case let .transcript(title, text):
             let note = MeetingNote(
-                id: UUID(),
+                id: job.id,
                 title: title,
-                sourceApplication: job.session.candidate.appName,
+                sourceApplication: candidate.appName,
                 startedAt: job.session.startedAt,
                 duration: 0,
                 cost: nil,
@@ -1191,13 +1013,11 @@ final class AppModel: ObservableObject {
                 transcriptMarkdown: text,
                 transcriptFilename: nil
             )
-            return try await finalize(note: note, calendarEvent: nil, apiKey: await KeychainStore.loadAPIKeyInBackground(), jobID: job.id)
+            return (note, nil)
 
         case let .recording(artifacts):
-            guard let apiKey = await KeychainStore.loadAPIKeyInBackground(), !apiKey.isEmpty else {
-                throw ProcessingError.missingAPIKey
-            }
-            let (transcriptMarkdown, transcriptionCost) = try await transcribe(artifacts, apiKey: apiKey, jobID: job.id)
+            guard let apiKey, !apiKey.isEmpty else { throw ProcessingError.missingAPIKey }
+            let (transcriptMarkdown, cost) = try await transcribe(artifacts, apiKey: apiKey, jobID: job.id)
 
             let duration = try await AVURLAsset(url: artifacts.combinedURL).load(.duration).seconds
             guard duration.isFinite, duration > 0 else {
@@ -1208,94 +1028,128 @@ final class AppModel: ObservableObject {
             // calendar is asked again now that the length is known. Imported
             // files carry transfer dates, not meeting times, so calendar
             // matching would confidently mistitle them.
-            let candidate = job.session.candidate
-            let calendarEvent = job.isImport || !settings.calendarBackup
+            let event = job.isImport || !settings.calendarBackup
                 ? nil
                 : candidate.event ?? calendarMonitor.eventMatching(
                     start: job.session.startedAt,
                     end: job.session.startedAt.addingTimeInterval(duration)
                 )
-            let keepsAudio = settings.keepRecordings
             let note = MeetingNote(
-                id: UUID(),
-                title: calendarEvent?.title ?? candidate.name,
+                id: job.id,
+                title: event?.title ?? candidate.name,
                 sourceApplication: candidate.appName,
                 startedAt: job.session.startedAt,
                 duration: duration,
-                cost: transcriptionCost,
-                audioFilename: keepsAudio ? artifacts.combinedURL.lastPathComponent : nil,
+                cost: cost,
+                audioFilename: settings.keepRecordings ? artifacts.combinedURL.lastPathComponent : nil,
                 analysisMarkdown: nil,
                 transcriptMarkdown: transcriptMarkdown,
-                transcriptFilename: nil
+                transcriptFilename: nil,
+                attendees: event?.attendees ?? []
             )
-            let record = try await finalize(note: note, calendarEvent: calendarEvent, apiKey: apiKey, jobID: job.id)
-
-            if !keepsAudio {
-                try? FileManager.default.removeItem(at: artifacts.combinedURL)
-            }
-            for trackURL in artifacts.trackURLs {
-                try? FileManager.default.removeItem(at: trackURL)
-            }
-            return record
+            return (note, event)
         }
     }
 
-    // Shared tail for recordings and imports: save the raw note first, then
-    // analyze, retitle, and file. Analysis failures degrade the note, never
-    // lose it.
-    private func finalize(
-        note: MeetingNote,
-        calendarEvent: MatchedCalendarEvent?,
-        apiKey: String?,
-        jobID: UUID
-    ) async throws -> TranscriptRecord {
-        var note = note
-        note.attendees = calendarEvent?.attendees ?? []
-        var record = try store.save(note, folder: nil)
-        note.transcriptFilename = record.markdownURL
-            .deletingPathExtension().lastPathComponent + TranscriptStore.transcriptSuffix
-        processingQueue.update(jobID) { $0.transcriptSaved = true }
-        persistProcessingQueue()
-        reloadTranscripts()
+    // MARK: - Notes
 
-        if settings.analysisEnabled, let apiKey, !apiKey.isEmpty {
-            setJobState(jobID, .analyzing)
-            do {
-                let context = AnalysisContext(
-                    fallbackTitle: note.title,
-                    sourceApplication: note.sourceApplication,
-                    startedAt: note.startedAt,
-                    duration: note.duration,
-                    calendarEvent: calendarEvent,
-                    existingFolders: store.folders()
-                )
-                let (outcome, analysisCost) = try await analysisClient.analyze(
-                    transcript: note.transcriptMarkdown,
-                    context: context,
-                    apiKey: apiKey,
-                    model: settings.analysisModel,
-                    instructions: settings.analysisPrompt
-                )
-                if calendarEvent == nil, let title = outcome.title {
-                    note.title = title
-                }
-                note.analysisMarkdown = outcome.analysisMarkdown
-                if note.cost != nil || analysisCost != nil {
-                    note.cost = (note.cost ?? 0) + (analysisCost ?? 0)
-                }
-                record = try store.update(record, with: note)
-                if let folder = outcome.suggestedFolder {
-                    _ = try? store.move(record, toFolder: folder)
-                }
-            } catch {
-                note.analysisMarkdown = AnalysisPlaceholder.unavailable(MeetingFailure(error).message)
-                record = (try? store.update(record, with: note)) ?? record
-            }
-        } else if settings.analysisEnabled {
-            note.analysisMarkdown = AnalysisPlaceholder.skipped
-            record = (try? store.update(record, with: note)) ?? record
+    // The first notes also name the meeting, unless the calendar did, and
+    // pick its folder.
+    private func writeFirstNotes(for job: ProcessingJob, event: MatchedCalendarEvent?, apiKey: String?) async {
+        guard let record = transcripts.first(where: { $0.id == job.id }), let note = store.note(for: record) else { return }
+        guard let apiKey, !apiKey.isEmpty else {
+            _ = try? addNotes(AnalysisPlaceholder.skipped, to: job.id)
+            return
         }
-        return record
+        setJobState(job.id, .analyzing)
+        do {
+            let (outcome, cost) = try await writtenNotes(for: note, event: event, apiKey: apiKey)
+            // One that was interrupted here may have its name already.
+            let isNamed = event != nil || note.title != job.session.name
+            let updated = try addNotes(
+                outcome.analysisMarkdown,
+                cost: cost,
+                title: isNamed ? nil : outcome.title,
+                to: job.id
+            )
+            if let folder = outcome.suggestedFolder { _ = try? store.move(updated, toFolder: folder) }
+        } catch {
+            _ = try? addNotes(AnalysisPlaceholder.unavailable(MeetingFailure(error).message), to: job.id)
+        }
+    }
+
+    // Writes the notes of a finished meeting once more, with the prompt and
+    // model as they are now. Its name and folder stay: the user may have
+    // changed them.
+    func rewriteNotes(for record: TranscriptRecord) {
+        guard !isWritingNotes(for: record.id) else { return }
+        rewritingNotes.insert(record.id)
+        settledNotices.send(.meeting(record.id))
+        Task {
+            defer { rewritingNotes.remove(record.id) }
+            do {
+                guard let apiKey = await KeychainStore.loadAPIKeyInBackground(), !apiKey.isEmpty else {
+                    throw ProcessingError.missingAPIKey
+                }
+                guard let note = store.note(for: record), !note.transcriptMarkdown.isEmpty else {
+                    throw ProcessingError.unreadableTranscript
+                }
+                let (outcome, cost) = try await writtenNotes(for: note, event: nil, apiKey: apiKey)
+                _ = try addNotes(outcome.analysisMarkdown, cost: cost, to: record.id)
+            } catch {
+                let failure = MeetingFailure(error)
+                // Notes that are there already are better than none.
+                if record.notesState == .written {
+                    libraryAlert = LibraryAlert(title: "The notes couldn’t be written again", message: failure.reason + ".")
+                    return
+                }
+                _ = try? addNotes(AnalysisPlaceholder.unavailable(failure.message), to: record.id)
+            }
+            reloadTranscripts()
+            announce(record.id)
+        }
+    }
+
+    private func writtenNotes(
+        for note: MeetingNote,
+        event: MatchedCalendarEvent?,
+        apiKey: String
+    ) async throws -> (outcome: AnalysisOutcome, cost: Double?) {
+        let known = note.attendees.isEmpty
+            ? nil
+            : MatchedCalendarEvent(title: note.title, attendees: note.attendees, calendarName: nil)
+        let context = AnalysisContext(
+            fallbackTitle: note.title,
+            sourceApplication: note.sourceApplication,
+            startedAt: note.startedAt,
+            duration: note.duration,
+            calendarEvent: event ?? known,
+            existingFolders: store.folders()
+        )
+        return try await analysisClient.analyze(
+            transcript: note.transcriptMarkdown,
+            context: context,
+            apiKey: apiKey,
+            model: settings.analysisModel,
+            instructions: settings.analysisPrompt
+        )
+    }
+
+    // Reads the meeting's file again first: it may have been renamed or moved
+    // while the notes were being written.
+    private func addNotes(
+        _ markdown: String,
+        cost: Double? = nil,
+        title: String? = nil,
+        to id: UUID
+    ) throws -> TranscriptRecord {
+        guard let record = transcripts.first(where: { $0.id == id }), var note = store.note(for: record) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        note.analysisMarkdown = markdown
+        if let title { note.title = title }
+        if let cost { note.cost = (note.cost ?? 0) + cost }
+        return try store.update(record, with: note)
     }
 
     private func transcribe(

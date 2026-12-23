@@ -17,7 +17,7 @@ extension AppModel {
             canRecordMicrophone: microphoneAccessState != .notAsked,
             hasAPIKey: hasAPIKey,
             queue: processingQueue,
-            recent: transcripts.prefix(3).map { record in
+            recent: MeetingList.finished(transcripts, queue: processingQueue).prefix(3).map { record in
                 RecentMeeting(
                     id: record.id,
                     title: record.title,
@@ -40,9 +40,8 @@ extension AppModel {
         case .stopAndRecordOtherCall: stopAndRecordOtherCall()
         case .toggleMicrophone: toggleMicrophoneIncluded()
         case .toggleCallAudio: toggleSystemAudioIncluded()
-        case let .showUnfinished(id): openLibrary(selecting: .unfinished(id))
         case .tryAgain: retryAllJobs()
-        case let .openMeeting(id): openLibrary(selecting: .meeting(id))
+        case let .openMeeting(id): openLibrary(selecting: id)
         case .openLibrary: openLibrary()
         case .importMeeting: presentImportPanel()
         case .settings: openSettings()

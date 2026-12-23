@@ -140,17 +140,25 @@ final class ProcessingQueueTests: XCTestCase {
     func testResumingAfterRelaunch() {
         var queue = ProcessingQueue()
         let interrupted = job("Zoom", state: .transcribing(progress: 0.7), audio: "/tmp/zoom.m4a")
-        var alreadySaved = job("Teams", state: .analyzing, audio: "/tmp/teams.m4a")
-        alreadySaved.transcriptSaved = true
+        // Its audio may already be gone: only the notes are missing.
+        var withoutNotes = job("Teams", state: .analyzing, audio: "/tmp/gone.m4a")
+        withoutNotes.transcriptSaved = true
+        var deleted = job("Meet", state: .analyzing)
+        deleted.transcriptSaved = true
         let audioGone = job("Webex", state: .queued, audio: "/tmp/gone.m4a")
         let failed = job("FaceTime", state: .failed(message: "503"), audio: "/tmp/facetime.m4a")
         let imported = job("Notes")
-        [interrupted, alreadySaved, audioGone, failed, imported].forEach { queue.add($0) }
+        [interrupted, withoutNotes, deleted, audioGone, failed, imported].forEach { queue.add($0) }
 
-        let resumed = queue.resumed { $0.lastPathComponent != "gone.m4a" }
+        let resumed = queue.resumed(
+            isInLibrary: { $0 == withoutNotes.id },
+            fileExists: { $0.lastPathComponent != "gone.m4a" }
+        )
 
-        XCTAssertEqual(resumed.jobs.map(\.id), [interrupted.id, failed.id, imported.id])
+        XCTAssertEqual(resumed.jobs.map(\.id), [interrupted.id, withoutNotes.id, failed.id, imported.id])
         XCTAssertEqual(resumed.job(interrupted.id)?.state, .queued, "interrupted work starts over")
+        XCTAssertEqual(resumed.job(withoutNotes.id)?.state, .queued)
+        XCTAssertEqual(resumed.job(withoutNotes.id)?.transcriptSaved, true, "the transcript isn't paid for twice")
         XCTAssertEqual(resumed.job(failed.id)?.state, .failed(message: "503"), "failures keep their Retry")
     }
 

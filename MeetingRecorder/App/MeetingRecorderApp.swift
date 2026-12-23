@@ -4,6 +4,7 @@ import SwiftUI
 struct MeetingRecorderApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel.shared
+    @StateObject private var library = LibraryState()
 
     var body: some Scene {
         MenuBarExtra {
@@ -14,46 +15,19 @@ struct MeetingRecorderApp: App {
         .menuBarExtraStyle(.menu)
 
         Window("Meeting Library", id: "transcripts") {
-            TranscriptHistoryView(model: model)
+            LibraryView(model: model, library: library)
         }
         .defaultSize(width: 1040, height: 640)
+        // The app delegate decides when it opens. At login it doesn't, also
+        // when it was still open at the last logout.
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
         .commands {
-            LibraryCommands(model: model)
+            LibraryCommands(model: model, library: library)
         }
 
         Settings {
             SettingsView(model: model)
-        }
-    }
-}
-
-private struct LibraryCommands: Commands {
-    @ObservedObject var model: AppModel
-
-    var body: some Commands {
-        CommandGroup(replacing: .newItem) {
-            Button("Import Meeting…", action: model.presentImportPanel)
-                .keyboardShortcut("o")
-        }
-        CommandGroup(after: .pasteboard) {
-            Divider()
-            Button("Find", action: model.requestSearchFocus)
-                .keyboardShortcut("f")
-        }
-        CommandGroup(before: .toolbar) {
-            Button("Show Notes") { model.noteTab = .notes }
-                .keyboardShortcut("1")
-            Button("Show Transcript") { model.noteTab = .transcript }
-                .keyboardShortcut("2")
-            Divider()
-        }
-        CommandGroup(replacing: .help) {
-            Button("Meeting Recorder Help") {
-                NSWorkspace.shared.open(AppLinks.help)
-            }
-            Button("Report an Issue…") {
-                NSWorkspace.shared.open(AppLinks.issues)
-            }
         }
     }
 }

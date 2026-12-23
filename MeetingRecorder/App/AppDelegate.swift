@@ -24,8 +24,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showInDockWhileLibraryIsOpen(model)
         model.start()
         hasStarted = true
+        if !isLoginLaunch, !isDemo { model.openLibrary() }
         for url in pendingOpens { model.importMeeting(from: url) }
         pendingOpens = []
+    }
+
+    // Opened at login, the app is only its icon. Opened by hand, it shows the
+    // library, as any app shows its window.
+    private var isLoginLaunch: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == kAEOpenApplication else {
+            return false
+        }
+        return event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+
+    private var isDemo: Bool {
+#if DEBUG
+        ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--") }
+#else
+        false
+#endif
     }
 
     // Finder "Open With", drag-to-Dock, and `open -a` all land here. Each

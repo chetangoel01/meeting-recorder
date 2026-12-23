@@ -57,8 +57,8 @@ struct SystemNotice: Equatable, Sendable {
     // What clicking the notification itself opens. Its buttons act on the
     // same thing.
     enum Target: Equatable, Sendable {
+        // Unfinished or finished: a meeting keeps its ID.
         case meeting(UUID)
-        case unfinished(UUID)
         case library
 
         // A notification outlives the app that posted it, so it carries its
@@ -66,7 +66,6 @@ struct SystemNotice: Equatable, Sendable {
         var text: String {
             switch self {
             case let .meeting(id): "meeting/\(id.uuidString)"
-            case let .unfinished(id): "unfinished/\(id.uuidString)"
             case .library: "library"
             }
         }
@@ -75,7 +74,6 @@ struct SystemNotice: Equatable, Sendable {
             let parts = text.split(separator: "/", maxSplits: 1).map(String.init)
             switch (parts.first, parts.dropFirst().first.flatMap(UUID.init)) {
             case let ("meeting", id?): self = .meeting(id)
-            case let ("unfinished", id?): self = .unfinished(id)
             case ("library", nil): self = .library
             default: return nil
             }
@@ -91,6 +89,7 @@ struct SystemNotice: Equatable, Sendable {
         // One per meeting, so a result never replaces another meeting's.
         case meeting(UUID)
         case importing
+        case recovery
 
         var identifier: String {
             switch self {
@@ -100,6 +99,7 @@ struct SystemNotice: Equatable, Sendable {
             case .capture: "capture"
             case let .meeting(id): "meeting-\(id.uuidString)"
             case .importing: "import"
+            case .recovery: "recovery"
             }
         }
     }
@@ -124,7 +124,7 @@ struct SystemNotice: Equatable, Sendable {
     var isLiveMoment: Bool {
         switch topic {
         case .question, .callEnded, .microphone, .capture: true
-        case .meeting, .importing: false
+        case .meeting, .importing, .recovery: false
         }
     }
 
@@ -256,7 +256,7 @@ extension SystemNotice {
                 title: title,
                 body: "The recording stopped early. The part until then is safe.",
                 actions: [.transcribeAnyway],
-                target: .unfinished(job.id)
+                target: .meeting(job.id)
             )
         }
         let isRecording = job.audioURL != nil
@@ -270,13 +270,20 @@ extension SystemNotice {
             title: title,
             body: body,
             actions: (failure.fix.map { [.fix($0)] } ?? []) + [.tryAgain],
-            target: .unfinished(job.id)
+            target: .meeting(job.id)
         )
     }
 
     static func notImported(_ name: String, reason: String) -> SystemNotice {
         SystemNotice(topic: .importing, title: "“\(name)” Wasn’t Imported", body: reason, target: .library)
     }
+
+    // The pieces of the recording stay on disk, and every launch tries again.
+    static let notRecovered = SystemNotice(
+        topic: .recovery,
+        title: "A Recording Couldn’t Be Recovered",
+        body: "It was cut off when Meeting Recorder quit. The app tries again the next time it opens."
+    )
 }
 
 // What there is to read in a finished meeting.

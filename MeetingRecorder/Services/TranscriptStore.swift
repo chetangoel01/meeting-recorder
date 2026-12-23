@@ -432,6 +432,18 @@ struct TranscriptStore: Sendable {
         return note
     }
 
+    // Ticks one task and leaves the rest of the file as it is, whatever else
+    // has been written into it.
+    func setTask(_ task: NotesDocument.Task, done: Bool, in record: TranscriptRecord) throws -> TranscriptRecord {
+        let text = try String(contentsOf: record.markdownURL, encoding: .utf8)
+        guard let changed = NotesDocument.setting(task, done: done, in: text) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        try changed.write(to: record.markdownURL, atomically: true, encoding: .utf8)
+        guard let note = note(for: record) else { throw CocoaError(.fileReadCorruptFile) }
+        return self.record(for: note, at: record.markdownURL, folder: record.folder)
+    }
+
     // Retitles the note in place. The filename keeps its original slug so the
     // audio link, transcript sibling, and any Obsidian copies stay valid.
     func rename(_ record: TranscriptRecord, to title: String) throws -> TranscriptRecord {
