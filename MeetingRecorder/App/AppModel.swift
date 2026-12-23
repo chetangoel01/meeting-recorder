@@ -245,9 +245,9 @@ final class AppModel: ObservableObject {
         // Meetings deleted in Finder since then aren't news either.
         newMeetings = settings.newMeetings.intersection(transcripts.map(\.id))
         refreshAccess()
-        recorder.failureHandler = { [weak self] error in
-            self?.activeRecordingDidFail(error)
-        }
+        // The sound is lost for good. Stopping keeps what there is until then
+        // and says that it's only a part.
+        recorder.failureHandler = { [weak self] _ in self?.stopRecording() }
         recorder.warningHandler = { [weak self] warning in
             guard let self else { return }
             captureWarning = warning
@@ -383,7 +383,7 @@ final class AppModel: ObservableObject {
 
     func stopRecording() {
         guard case let .recording(session) = phase else { return }
-        finishCapture(session: session, failure: nil)
+        finishCapture(session: session)
     }
 
     // The call is over, but the meeting isn't.
@@ -395,7 +395,7 @@ final class AppModel: ObservableObject {
     func stopAndRecordOtherCall() {
         guard case let .recording(session) = phase, let call = otherCall else { return }
         otherCall = nil
-        finishCapture(session: session, failure: nil, thenRecord: call)
+        finishCapture(session: session, thenRecord: call)
     }
 
     private func startRecording(_ candidate: MeetingCandidate) {
@@ -468,11 +468,7 @@ final class AppModel: ObservableObject {
     // Stops the capture and hands its audio to the background queue. The
     // screen is free again as soon as the audio is saved, so the next meeting
     // can be recorded while this one transcribes.
-    private func finishCapture(
-        session: RecordingSession,
-        failure: (any Error)?,
-        thenRecord next: MeetingCandidate? = nil
-    ) {
+    private func finishCapture(session: RecordingSession, thenRecord next: MeetingCandidate? = nil) {
         callWatch?.cancel()
         callHasEnded = false
         phase = .saving(session)
@@ -481,26 +477,20 @@ final class AppModel: ObservableObject {
             let expectedDuration = Date().timeIntervalSince(session.startedAt)
             do {
                 let artifacts = try await recorder.stop(expectedDuration: expectedDuration)
-                if let failure {
-                    // The stream died mid-meeting: keep what was captured as
-                    // an unfinished meeting, so the user decides whether a
-                    // partial recording is worth transcribing.
-                    addUnfinished(session, artifacts, failure: MeetingFailure(failure))
-                    phase = .idle
-                } else {
-                    enqueue(ProcessingJob(session: session, source: .recording(artifacts)))
-                    phase = .saved(session)
-                    expire(after: .seconds(3))
-                }
+                enqueue(ProcessingJob(session: session, source: .recording(artifacts)))
+                phase = .saved(session)
+                expire(after: .seconds(3))
             } catch {
                 // Audio that was finalized but failed a check (a short file,
-                // an interrupted capture) is kept; when nothing usable was
-                // produced there is nothing to keep.
+                // an interrupted capture) is kept as an unfinished meeting,
+                // so the user decides whether part of a recording is worth
+                // transcribing. When nothing usable was produced there is
+                // nothing to keep.
                 if let artifacts = recorder.lastArtifacts {
-                    addUnfinished(session, artifacts, failure: MeetingFailure(failure ?? error))
+                    addUnfinished(session, artifacts, failure: MeetingFailure(error))
                     phase = .idle
                 } else {
-                    show(CaptureProblem(stopError: failure ?? error))
+                    show(CaptureProblem(stopError: error))
                 }
             }
             activityMonitor.setRecording(false)
@@ -540,11 +530,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func activeRecordingDidFail(_ error: any Error) {
-        guard case let .recording(session) = phase else { return }
-        finishCapture(session: session, failure: error)
-    }
-
     // The call that waited is asked about as soon as the screen is free.
     private func presentOtherCall(or fallback: RecorderPhase) {
         guard let call = otherCall else {
@@ -569,7 +554,7 @@ final class AppModel: ObservableObject {
     func finishBeforeQuitting() async {
         otherCall = nil
         while isCapturing {
-            if case let .recording(session) = phase { finishCapture(session: session, failure: nil) }
+            stopRecording()
             try? await Task.sleep(for: .milliseconds(100))
         }
     }

@@ -128,7 +128,10 @@ extension MeetingFailure {
         }
         let lowered = text.lowercased()
         func says(_ phrases: String...) -> Bool { phrases.contains { lowered.contains($0) } }
-        if says("partial audio was kept") {
+        if says(
+            "partial audio was kept", "audio capture stopped", "audio samples stopped",
+            "audio writer stopped", "audio sample could not"
+        ) {
             self.init(.partialRecording)
         } else if says("api key") {
             self.init(.keyMissing)
@@ -216,7 +219,7 @@ extension MeetingFailure {
 
 // MARK: - What can stop a recording
 
-// Why a recording couldn't start, or ended with nothing to keep.
+// Why a recording couldn't start, or ended with nothing to show.
 enum CaptureProblem: Equatable, Sendable {
     case systemAudioOff
     case noDisplay
@@ -224,6 +227,7 @@ enum CaptureProblem: Equatable, Sendable {
     case nothingRecorded
     // The pieces are on disk; the next launch puts them together.
     case notFinished
+    // It didn't start, for a reason in macOS's own words.
     case other(String)
 
     var title: String {
@@ -250,7 +254,7 @@ enum CaptureProblem: Equatable, Sendable {
         case .systemAudioOff: "System audio is off"
         case .noDisplay: "No display connected"
         case .noCallAudio, .nothingRecorded: "No call audio arrived"
-        case .notFinished: "Recovered at next launch"
+        case .notFinished: "The audio is safe"
         case let .other(text): text
         }
     }
@@ -285,11 +289,13 @@ extension CaptureProblem {
         }
     }
 
+    // For a recording that left nothing to transcribe: its pieces couldn't be
+    // put together, or there are none.
     init(stopError error: any Error) {
-        switch error {
-        case RecordingError.noAudioCaptured: self = .nothingRecorded
-        case RecordingError.mergeFailed: self = .notFinished
-        default: self = .other(error.localizedDescription)
+        if case RecordingError.mergeFailed = error {
+            self = .notFinished
+        } else {
+            self = .nothingRecorded
         }
     }
 }

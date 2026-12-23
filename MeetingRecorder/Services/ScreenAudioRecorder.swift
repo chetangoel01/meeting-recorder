@@ -390,7 +390,12 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
         // early cutoff. The span runs from the first captured sample to the
         // end of the last segment, so gaps from stream restarts still count.
         let capturedDuration = await Self.capturedSpan(of: result.segments, origin: origin)
-        let audioURL = try store.newRecordingURL(extension: "m4a")
+        let audioURL: URL
+        do {
+            audioURL = try store.newRecordingURL(extension: "m4a")
+        } catch {
+            throw RecordingError.mergeFailed(error.localizedDescription)
+        }
         do {
             try await Self.mixAudioSegments(
                 result.segments,
@@ -836,7 +841,7 @@ private final class SegmentedAudioCapture: NSObject, SCStreamOutput, @unchecked 
         }
         guard includedSources.contains(source), !hasWriterFailure(source) else { return }
 
-        if let level = Self.rootMeanSquare(of: sampleBuffer) {
+        if let level = sampleBuffer.loudness {
             statusLock.withLock { peakLevel = max(peakLevel, level) }
         }
 
@@ -849,34 +854,6 @@ private final class SegmentedAudioCapture: NSObject, SCStreamOutput, @unchecked 
                 reportFailure(error)
             }
         }
-    }
-
-    // Float32 PCM only, which is what ScreenCaptureKit delivers; anything
-    // else leaves the level where it was rather than guessing.
-    private static func rootMeanSquare(of sampleBuffer: CMSampleBuffer) -> Float? {
-        guard let format = CMSampleBufferGetFormatDescription(sampleBuffer),
-              let description = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
-              description.mFormatFlags & kAudioFormatFlagIsFloat != 0,
-              description.mBitsPerChannel == 32
-        else { return nil }
-
-        var blockBuffer: CMBlockBuffer?
-        var bufferList = AudioBufferList()
-        let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
-            sampleBuffer,
-            bufferListSizeNeededOut: nil,
-            bufferListOut: &bufferList,
-            bufferListSize: MemoryLayout<AudioBufferList>.size,
-            blockBufferAllocator: nil,
-            blockBufferMemoryAllocator: nil,
-            flags: 0,
-            blockBufferOut: &blockBuffer
-        )
-        guard status == noErr, let data = bufferList.mBuffers.mData else { return nil }
-        let count = Int(bufferList.mBuffers.mDataByteSize) / MemoryLayout<Float>.size
-        guard count > 0 else { return nil }
-        let samples = UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self), count: count)
-        return vDSP.rootMeanSquare(samples)
     }
 
     // The microphone is optional: a segment that cannot be written (an
@@ -1369,6 +1346,37 @@ enum AACEncodingSettings {
         default: monoCeiling = 256_000
         }
         return min(preferredBitRate, monoCeiling * max(1, channelCount))
+    }
+}
+
+// MARK: - Loudness
+
+extension CMSampleBuffer {
+    // How loud this piece of sound is (RMS, from 0 to 1), or nil for a format
+    // this can't read. ScreenCaptureKit delivers the left and the right side
+    // of the call in a buffer each, so the louder one counts.
+    var loudness: Float? {
+        guard let format = formatDescription?.audioStreamBasicDescription else { return nil }
+        return try? withAudioBufferList { buffers, _ in
+            buffers.compactMap { $0.rootMeanSquare(format) }.max()
+        }
+    }
+}
+
+private extension AudioBuffer {
+    func rootMeanSquare(_ format: AudioStreamBasicDescription) -> Float? {
+        guard let mData, mDataByteSize > 0 else { return nil }
+        let bytes = UnsafeRawBufferPointer(start: mData, count: Int(mDataByteSize))
+        switch (format.mFormatFlags & kAudioFormatFlagIsFloat != 0, format.mBitsPerChannel) {
+        case (true, 32):
+            return vDSP.rootMeanSquare(bytes.bindMemory(to: Float.self))
+        // Some microphones deliver whole numbers.
+        case (false, 16):
+            let samples = vDSP.integerToFloatingPoint(bytes.bindMemory(to: Int16.self), floatingPointType: Float.self)
+            return vDSP.rootMeanSquare(samples) / Float(Int16.max)
+        default:
+            return nil
+        }
     }
 }
 

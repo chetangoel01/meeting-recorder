@@ -49,6 +49,10 @@ final class MeetingFailureTests: XCTestCase {
             ("OpenRouter returned an empty transcript.", .noSpeech),
             ("The captured meeting could not be converted to an audio file: The audio file is empty or unreadable.", .unreadableAudio),
             ("The saved audio is only 2:10 of a 45:00 recording. Partial audio was kept.", .partialRecording),
+            ("Audio capture stopped and could not be restarted: The display was disconnected.", .partialRecording),
+            ("System audio samples stopped arriving.", .partialRecording),
+            ("The audio writer stopped accepting samples.", .partialRecording),
+            ("An audio sample could not be saved.", .partialRecording),
         ]
         for (message, kind) in saved {
             XCTAssertEqual(MeetingFailure(message: message).kind, kind, message)
@@ -82,7 +86,12 @@ final class MeetingFailureTests: XCTestCase {
         XCTAssertEqual(off, .systemAudioOff)
         XCTAssertEqual(off.fix, .allowSystemAudio)
         XCTAssertNil(CaptureProblem(startError: RecordingError.noAudioCaptured).fix)
-        XCTAssertEqual(CaptureProblem(stopError: RecordingError.noAudioCaptured), .nothingRecorded)
+    }
+
+    func testARecordingThatLeftNothingSaysWhetherItsAudioIsSafe() {
         XCTAssertEqual(CaptureProblem(stopError: RecordingError.mergeFailed("x")), .notFinished)
+        XCTAssertEqual(CaptureProblem(stopError: RecordingError.noAudioCaptured), .nothingRecorded)
+        // The sound broke off before there was any of it.
+        XCTAssertEqual(CaptureProblem(stopError: URLError(.unknown)), .nothingRecorded)
     }
 }
