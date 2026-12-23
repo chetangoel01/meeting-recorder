@@ -63,6 +63,8 @@
 	<string>MIT license. © 2026 Chetan Goel.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Meeting Recorder captures your voice as part of the meeting transcript.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Meeting Recorder needs system audio access to capture the people speaking in your meeting.</string>
 </dict>

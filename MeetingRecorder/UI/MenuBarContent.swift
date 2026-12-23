@@ -17,7 +17,12 @@ struct MenuBarContent: View {
         // still here after its notification banner has gone.
         if case let .prompt(candidate) = model.phase {
             Section(candidate.trigger == .calendar ? "\(candidate.appName) is starting" : "\(candidate.appName) call detected") {
-                Button("Record This Meeting", systemImage: "record.circle", action: model.recordPromptedMeeting)
+                MeetingActivityButton(
+                    title: "Record This Meeting",
+                    systemImage: "record.circle",
+                    action: .record,
+                    fallback: model.recordPromptedMeeting
+                )
                 Button("Not Now", systemImage: "xmark", action: model.dismissPrompt)
             }
             Divider()
@@ -61,7 +66,12 @@ struct MenuBarContent: View {
         if model.phase.isRecording {
             Button("Stop Recording", systemImage: "stop.circle.fill", action: model.stopRecording)
         } else {
-            Button("Start Recording", systemImage: "record.circle", action: model.startManualRecording)
+            MeetingActivityButton(
+                title: "Start Recording",
+                systemImage: "record.circle",
+                action: .recordManually,
+                fallback: model.startManualRecording
+            )
                 .disabled(!model.canStartWork)
         }
 

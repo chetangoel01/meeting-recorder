@@ -64,6 +64,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var microphoneIncluded = true
     @Published private(set) var systemAudioIncluded = true
     @Published private(set) var notchCollapsed = false
+    // macOS 27.3+ with Live Activities allowed and the setting on: the
+    // system Live Activity is how live controls appear.
+    @Published var systemLiveActivityAvailable = false
+    // The system Live Activity is handling the current phase, so the camera
+    // overlay stays out of the way.
+    @Published var liveActivityOwnsControls = false
     // Bumped when Settings should open on its own (first launch, missing
     // permissions). The menu bar label observes it and calls openSettings:
     // SwiftUI removed the showSettingsWindow: action route in macOS 14.
@@ -430,6 +436,40 @@ final class AppModel: ObservableObject {
     func openLibrary(selecting recordID: UUID?) {
         requestedRecordID = recordID
         libraryOpenRequest += 1
+    }
+
+    // A button on the system Live Activity. Each acts on the phase as it is
+    // now, so a press on an activity that is a moment out of date is a no-op.
+    func performLiveActivityAction(_ action: MeetingActivityAction) {
+        switch action {
+        case .record:
+            recordPromptedMeeting()
+        case .recordManually:
+            startManualRecording()
+        case .notAMeeting:
+            dismissPrompt()
+        case .stop:
+            stopRecording()
+        case .toggleMicrophone:
+            toggleMicrophoneIncluded()
+        case .copyTranscript:
+            if case let .completed(record) = phase { copyTranscript(record) }
+        case .retry:
+            if case .failed = phase { retryTranscription() }
+        case .revealAudio:
+            if case let .failed(_, audioURL?) = phase { revealAudio(audioURL) }
+        case .openSettings:
+            openSettings()
+        case .dismiss:
+            if case .completed = phase { dismissStatus() }
+            if case .failed = phase { dismissStatus() }
+        }
+    }
+
+    // Live controls of either kind are on screen: the camera overlay or the
+    // system Live Activity.
+    var showsLiveControls: Bool {
+        settings.showsNotchOverlay || systemLiveActivityAvailable
     }
 
     func expandNotch() {
