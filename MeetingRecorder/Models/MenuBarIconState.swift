@@ -14,6 +14,7 @@ struct MenuBarIconState: Equatable, Sendable {
 
         case symbol(String, Color)
         case time(since: Date)
+        case words(String)
     }
 
     enum Picture: Equatable, Sendable {
@@ -37,7 +38,9 @@ struct MenuBarIconState: Equatable, Sendable {
         running: ProcessingJob.State? = nil,
         needsAttention: Bool = false,
         // The overlay and the Live Activity already show the time.
-        showsTime: Bool = false
+        showsTime: Bool = false,
+        // Nothing else says that the call has ended where the user can see it.
+        asksInWords: Bool = false
     ) -> MenuBarIconState {
         func state(_ picture: Picture, _ words: String) -> MenuBarIconState {
             MenuBarIconState(picture: picture, label: "Meeting Recorder, \(words)")
@@ -51,7 +54,11 @@ struct MenuBarIconState: Equatable, Sendable {
         case let .recording(session):
             var parts: [Part] = [.symbol("record.circle.fill", .red)]
             var words = "recording"
-            if showsTime { parts.append(.time(since: session.startedAt)) }
+            if callEnded, asksInWords {
+                parts.append(.words("Call Ended"))
+            } else if showsTime {
+                parts.append(.time(since: session.startedAt))
+            }
             if microphone.hasProblem {
                 parts.append(.symbol("exclamationmark.triangle.fill", .yellow))
                 words += microphone == .disconnected ? ", microphone disconnected" : ", no microphone"
@@ -60,7 +67,7 @@ struct MenuBarIconState: Equatable, Sendable {
                 words += ", microphone off"
             }
             if callEnded {
-                parts.append(.symbol("phone.badge.waveform.fill", .label))
+                if !asksInWords { parts.append(.symbol("phone.badge.waveform.fill", .label)) }
                 words += ", the call has ended"
             } else if otherCall {
                 parts.append(.symbol("phone.badge.waveform.fill", .label))

@@ -51,21 +51,13 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     // An answered question, or one whose call ended, must not linger.
     private func updateLiveNotice() {
-        let notice = isLiveMomentOnScreen ? nil : SystemNotice.live(model.liveMoment)
+        let notice = model.showsLiveMomentInSight ? nil : SystemNotice.live(model.liveMoment)
         guard notice != liveNotice else { return }
         if let liveNotice, liveNotice.identifier != notice?.identifier {
             withdraw(liveNotice.identifier)
         }
         liveNotice = notice
         if let notice { post(notice) }
-    }
-
-    // The overlay sits beside the camera, which nobody looks at while they
-    // work on another display.
-    private var isLiveMomentOnScreen: Bool {
-        if model.liveActivityOwnsControls { return !model.liveActivityWasClosed }
-        guard model.settings.showsNotchOverlay, let active = NSScreen.main else { return false }
-        return active == NotchPanelController.preferredScreen
     }
 
     private func post(_ notice: SystemNotice) {
@@ -144,6 +136,17 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
                 model.perform(action, on: target)
             }
         }
+    }
+}
+
+extension AppModel {
+    // The overlay or the Live Activity shows the live moment where the user
+    // is looking. The overlay sits beside the camera, which nobody looks at
+    // while they work on another display.
+    var showsLiveMomentInSight: Bool {
+        if liveActivityOwnsControls { return !liveActivityWasClosed }
+        guard settings.showsNotchOverlay, let active = NSScreen.main else { return false }
+        return active == NotchPanelController.preferredScreen
     }
 }
 

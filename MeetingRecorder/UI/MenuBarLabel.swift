@@ -54,7 +54,8 @@ struct MenuBarLabel: View {
             otherCall: model.otherCall != nil,
             running: model.processingQueue.running?.state,
             needsAttention: model.needsAttention,
-            showsTime: !model.showsControlsOnScreen
+            showsTime: !model.showsControlsOnScreen,
+            asksInWords: !model.showsLiveMomentInSight
         )
     }
 }
@@ -102,6 +103,8 @@ private struct MenuBarPicture: View {
                 symbol(name, color: color)
             case let .time(start):
                 text(ElapsedTime.text(now.timeIntervalSince(start)), font: font)
+            case let .words(words):
+                text(words, font: font)
             }
         }
         let width = pictures.map(\.size.width).reduce(0, +) + gap * CGFloat(max(0, pictures.count - 1))

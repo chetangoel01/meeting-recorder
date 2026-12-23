@@ -31,7 +31,7 @@ These types are plain values without a view, so their words and their order are 
 | Starting | `record.circle`, red |
 | Recording | `record.circle.fill`, red, with the time only while nothing else on screen shows it |
 | Microphone off, or missing | The same with `microphone.slash.fill`, or a yellow `exclamationmark.triangle.fill` |
-| The call ended, or a second one waits | The same with `phone.badge.waveform.fill` |
+| The call ended, or a second one waits | The same with `phone.badge.waveform.fill`. When nothing else in sight asks whether to stop, "Call Ended" in words |
 | Saving, transcribing, writing notes | `waveform`, filling up from left to right |
 | Only the user can fix something | `waveform.badge.exclamationmark` |
 

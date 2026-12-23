@@ -84,6 +84,23 @@ final class MenuBarIconStateTests: XCTestCase {
         )
     }
 
+    // While a meeting is recorded, macOS holds back the banners of
+    // notifications, so without the overlay only the menu bar can ask.
+    func testTheEndOfACallIsInWordsWhenNothingElseSaysIt() {
+        XCTAssertEqual(
+            MenuBarIconState.make(phase: recording, callEnded: true, showsTime: true, asksInWords: true).picture,
+            .drawn([.symbol("record.circle.fill", .red), .words("Call Ended")])
+        )
+        XCTAssertEqual(
+            MenuBarIconState.make(phase: recording, callEnded: true).picture,
+            .drawn([.symbol("record.circle.fill", .red), .symbol("phone.badge.waveform.fill", .label)])
+        )
+        XCTAssertEqual(
+            MenuBarIconState.make(phase: recording, asksInWords: true),
+            MenuBarIconState.make(phase: recording)
+        )
+    }
+
     // Progress goes on without the user; a rejected key doesn't fix itself.
     func testAttentionOutranksProgressButNotARecording() {
         XCTAssertEqual(
