@@ -59,7 +59,7 @@ final class MeetingNameTests: XCTestCase {
     }
 
     // Version 0.7 kept the event's title where the app's name is now.
-    func testQueuesFromVersion07StillReadWell() throws {
+    func testCalendarMeetingsFromVersion07KeepTheirTitle() throws {
         let saved = Data("""
         {"candidate": {"id": "calendar:1", "appName": "Design review", "trigger": "calendar"}, "startedAt": 0}
         """.utf8)

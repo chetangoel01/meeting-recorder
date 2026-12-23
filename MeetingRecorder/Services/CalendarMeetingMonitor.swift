@@ -42,6 +42,10 @@ final class CalendarMeetingMonitor {
     func stop() {
         timer?.invalidate()
         timer = nil
+        // Nothing would take its questions away any more.
+        let open = questions.keys
+        questions = [:]
+        for id in open { endedHandler(id) }
     }
 
     private func poll(now: Date = .now) {

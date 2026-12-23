@@ -33,9 +33,10 @@ extension AppModel {
         await captureSettles()
         if case .saving = phase { return .saving }
         if case let .cannotRecord(problem) = phase { throw problem }
-        if let failure = processingQueue.jobs.last(where: { $0.session == session })?.failure {
-            return .unfinished(failure)
+        guard let job = processingQueue.jobs.last(where: { $0.session == session }) else {
+            throw CaptureProblem.other("The recording couldn’t be finished.")
         }
+        if let failure = job.failure { return .unfinished(failure) }
         return hasAPIKey ? .saved(next: nextStep) : .unfinished(MeetingFailure(.keyMissing))
     }
 

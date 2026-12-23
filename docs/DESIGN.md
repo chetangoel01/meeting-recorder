@@ -14,7 +14,7 @@ in **standard mechanisms**, each with an established home:
 | --- | --- |
 | Toolbar | The actions used every session (Notes and Transcript, copy, share, import) |
 | Context menus | Per-item verbs (rename, move, copy, trash) |
-| Main menu + shortcuts | Everything, redundantly: ⌘F, ⌘⌫, File → Import Meeting… |
+| Main menu + shortcuts | Everything, redundantly: ⌘F, Delete, File → Import Meeting… |
 | Drag and drop | Import (files onto the window), filing (rows onto folders) |
 | Info popover | Metadata that informs but isn't read every time (cost, source, attendees, file paths) |
 | List-row states | Pipeline visibility (transcribing, writing notes, failed) in the library itself |

@@ -162,6 +162,31 @@ final class ProcessingQueueTests: XCTestCase {
         XCTAssertEqual(resumed.job(failed.id)?.state, .failed(message: "503"), "failures keep their Retry")
     }
 
+    // As version 0.7 wrote it: an update must not lose a meeting that waits.
+    func testQueuesFromVersion07StillOpen() throws {
+        let saved = Data("""
+        {"jobs": [
+          {"id": "84EED7F8-0178-4C1D-89A8-EC39CDA7618D",
+           "session": {"candidate": {"appName": "Zoom", "bundleIdentifier": "us.zoom.xos", "id": "native:us.zoom.xos",
+                                     "processIdentifier": 501, "trigger": "nativeApp"}, "startedAt": 1},
+           "source": {"recording": {"_0": {"combinedURL": "file:///tmp/zoom.m4a",
+                                           "microphoneURL": "file:///tmp/zoom-microphone.m4a"}}},
+           "state": {"failed": {"message": "OpenRouter returned 503"}},
+           "transcriptSaved": false},
+          {"id": "C3746D85-2B44-4E28-9AAE-57BBC4400AE0",
+           "session": {"candidate": {"appName": "Imported transcript", "id": "import:notes", "trigger": "manual"}, "startedAt": 2},
+           "source": {"transcript": {"text": "Hello", "title": "Board call"}},
+           "state": {"transcribing": {"progress": 0.5}},
+           "transcriptSaved": false}
+        ]}
+        """.utf8)
+        let queue = try JSONDecoder().decode(ProcessingQueue.self, from: saved)
+        XCTAssertEqual(queue.failed.map(\.session.candidate.appName), ["Zoom"])
+        XCTAssertEqual(queue.failed.first?.audioURLs.count, 2)
+        XCTAssertNotNil(queue.failed.first?.failure)
+        XCTAssertEqual(queue.running?.source, .transcript(title: "Board call", text: "Hello"))
+    }
+
     func testQueueRoundTripsThroughTheStore() throws {
         let root = FileManager.default.temporaryDirectory
             .appending(path: "ProcessingQueueTests-\(UUID().uuidString)", directoryHint: .isDirectory)

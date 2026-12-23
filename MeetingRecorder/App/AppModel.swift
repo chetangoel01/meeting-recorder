@@ -490,7 +490,10 @@ final class AppModel: ObservableObject {
                     addUnfinished(session, artifacts, failure: MeetingFailure(error))
                     phase = .idle
                 } else {
-                    show(CaptureProblem(stopError: error))
+                    let problem = CaptureProblem(stopError: error)
+                    // A call that waited takes the screen at once, so then a
+                    // notification says it.
+                    if next == nil, otherCall == nil { show(problem) } else { notices.send(.cannotRecord(problem)) }
                 }
             }
             activityMonitor.setRecording(false)
