@@ -115,7 +115,7 @@ final class MeetingListTests: XCTestCase {
         XCTAssertEqual(list.needsAttention.map(\.id), [newerFailure.id, failed.id])
         XCTAssertEqual(list.inProgress.map(\.id), [running.id, waiting.id])
         XCTAssertEqual(list.order, [newerFailure.id, failed.id, running.id, waiting.id, finished.id])
-        XCTAssertEqual(list.count, 1, "the count is of meetings there is something to read from")
+        XCTAssertEqual(list.count, 5)
         XCTAssertEqual(list.first, finished.id, "the library opens with the latest meeting")
     }
 
@@ -127,7 +127,7 @@ final class MeetingListTests: XCTestCase {
 
         let during = list([saved], queue: queue(meeting))
         XCTAssertEqual(during.order, [meeting.id])
-        XCTAssertEqual(during.count, 0)
+        XCTAssertEqual(during.count, 1)
 
         let after = list([saved])
         XCTAssertEqual(after.order, [meeting.id])

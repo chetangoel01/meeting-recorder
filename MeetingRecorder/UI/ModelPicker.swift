@@ -124,7 +124,7 @@ private struct ModelMenuButton: NSViewRepresentable {
         if !models.contains(where: { $0.id == selection }) {
             let current = NSMenuItem(title: selection.isEmpty ? title : selection, action: nil, keyEquivalent: "")
             current.state = .on
-            current.subtitle = "Not in OpenRouter's list"
+            current.subtitle = "Not in OpenRouter’s list"
             current.representedObject = selection
             menu.addItem(current)
             menu.addItem(.separator())

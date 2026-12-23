@@ -100,7 +100,9 @@ final class OpenRouterAccount: ObservableObject {
     // Opens OpenRouter in the browser. The key it sends back goes straight
     // into the keychain.
     func signIn() {
-        statusBeforeSignIn = status
+        // For someone who then doesn't go through with it. Why the last
+        // attempt failed is old news by then.
+        if case .signedOut = status { statusBeforeSignIn = .signedOut() } else { statusBeforeSignIn = status }
         status = .signingIn
         begin { [client] in
             let attempt = SignInAttempt()

@@ -84,14 +84,14 @@ struct MeetingList {
 
     var isEmpty: Bool { order.isEmpty }
 
-    // Finished meetings only: the number beside the title says how many
-    // there are to read.
-    var count: Int { groups.reduce(0) { $0 + $1.records.count } }
-
     // Everything that can be selected, from top to bottom.
     var order: [UUID] {
         needsAttention.map(\.id) + inProgress.map(\.id) + groups.flatMap { $0.records.map(\.id) }
     }
+
+    // The number under the title is the number of rows, so it never says
+    // "0 meetings" above one that waits for its notes.
+    var count: Int { order.count }
 
     // What to open when nothing was asked for: the latest meeting.
     var first: UUID? { groups.first?.records.first?.id ?? order.first }

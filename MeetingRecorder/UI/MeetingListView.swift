@@ -279,7 +279,7 @@ private struct RecordingRow: View {
                         .labelStyle(.titleAndIcon)
                         .foregroundStyle(.orange)
                         .help(note)
-                } else {
+                } else if session.candidate.isIdentified {
                     Text(session.name)
                         .foregroundStyle(.secondary)
                 }

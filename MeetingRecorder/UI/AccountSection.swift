@@ -70,7 +70,7 @@ struct AccountSection: View {
                         .foregroundStyle(.green)
                 case .warning:
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.yellow)
+                        .foregroundStyle(.orange)
                 }
             }
         } else {
