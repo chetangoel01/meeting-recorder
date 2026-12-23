@@ -145,9 +145,13 @@ final class SignInServerTests: XCTestCase {
 
         let code = try await SignInServer.code(for: attempt) { port in
             Task {
-                await pages.add(try await get("/favicon.ico", port: port))
-                await pages.add(try await get("/signed-in?code=wrong&state=other", port: port))
-                await pages.add(try await get("/signed-in?code=abc&state=\(attempt.state)", port: port))
+                for target in [
+                    "/favicon.ico",
+                    "/signed-in?code=wrong&state=other",
+                    "/signed-in?code=abc&state=\(attempt.state)",
+                ] {
+                    await pages.add((try? await get(target, port: port)) ?? "")
+                }
             }
         }
 
@@ -162,7 +166,7 @@ final class SignInServerTests: XCTestCase {
     func testANoAtOpenRouterEndsTheSignIn() async throws {
         do {
             let code = try await SignInServer.code(for: SignInAttempt()) { port in
-                Task { _ = try await get("/signed-in?error=access_denied", port: port) }
+                Task { try? await get("/signed-in?error=access_denied", port: port) }
             }
             XCTFail("Got \(code)")
         } catch {

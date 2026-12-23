@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import WidgetKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -22,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         liveActivity = LiveActivityPresenter(model: model)
         liveActivity?.start()
         showInDockWhileAWindowIsOpen(model)
+        showInControlCenter(model)
         model.start()
         hasStarted = true
         if !isLoginLaunch, !isDemo { model.openFirstWindow() }
@@ -87,6 +89,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // The menu bar only takes over the app's menus once it is
                 // activated under its new policy.
                 if isOpen { NSApp.activate(ignoringOtherApps: true) }
+            }
+            .store(in: &cancellables)
+    }
+
+    // The control there is on while a meeting is recorded, however that began.
+    private func showInControlCenter(_ model: AppModel) {
+        model.$phase
+            .map(\.isRecording)
+            .removeDuplicates()
+            .sink { isRecording in
+                RecordingStatus.set(isRecording)
+                if #available(macOS 26.0, *) {
+                    ControlCenter.shared.reloadControls(ofKind: RecordingControl.kind)
+                }
             }
             .store(in: &cancellables)
     }

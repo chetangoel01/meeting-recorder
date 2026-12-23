@@ -127,9 +127,8 @@ struct MenuContent {
                     MenuItem(title: "Keep Recording", command: .keepRecording),
                 ])
             }
-            let isNamed = session.candidate.hasOwnName || session.candidate.isCall
             return MenuSection(
-                header: isNamed ? "Recording \(Self.shortened(session.name))" : "Recording",
+                header: session.candidate.isIdentified ? "Recording \(Self.shortened(session.name))" : "Recording",
                 items: [MenuItem(title: "Stop Recording", command: .stop)] + controls
             )
         case .saving:

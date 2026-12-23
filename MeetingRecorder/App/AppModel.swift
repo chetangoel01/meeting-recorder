@@ -148,7 +148,7 @@ final class AppModel: ObservableObject {
     }
 
     // Where a recording goes once it's saved.
-    private var nextStep: String? {
+    var nextStep: String? {
         guard hasAPIKey else { return nil }
         return settings.analysisEnabled ? "Writing notes…" : "Transcribing…"
     }

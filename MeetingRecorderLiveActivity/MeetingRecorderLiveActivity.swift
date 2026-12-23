@@ -10,6 +10,7 @@ import WidgetKit
 struct MeetingRecorderLiveActivityBundle: WidgetBundle {
     var body: some Widget {
         MeetingLiveActivity()
+        RecordMeetingControl()
     }
 }
 

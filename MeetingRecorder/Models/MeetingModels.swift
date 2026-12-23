@@ -65,6 +65,9 @@ struct MeetingCandidate: Identifiable, Equatable, Codable, Sendable {
         event != nil || fileName != nil || trigger == .calendar
     }
 
+    // More is known about it than that something is being recorded.
+    var isIdentified: Bool { hasOwnName || isCall }
+
     // A call app's own audio, which starts and stops with the call. Calendar
     // events and recordings started by hand have none to follow.
     var isCall: Bool { trigger == .nativeApp || trigger == .browser }
@@ -181,6 +184,16 @@ enum RecorderPhase: Equatable, Sendable {
     var isIdle: Bool {
         if case .idle = self { return true }
         return false
+    }
+
+    // Starting and saving take a moment, and then turn into something else.
+    var isBusy: Bool {
+        switch self {
+        case .preparing, .saving:
+            return true
+        case .idle, .prompt, .recording, .saved, .cannotRecord:
+            return false
+        }
     }
 
     // Nothing is being asked, captured or saved, so a new recording or

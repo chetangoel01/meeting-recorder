@@ -6,6 +6,12 @@ struct MeetingRecorderApp: App {
     @StateObject private var model = AppModel.shared
     @StateObject private var library = LibraryState()
 
+    init() {
+        // The control may be what opens the app, so it has to work before
+        // anything else does.
+        RecordingControl.setRecording = { await AppModel.shared.setRecording($0) }
+    }
+
     var body: some Scene {
         MenuBarExtra {
             MenuBarContent(model: model)

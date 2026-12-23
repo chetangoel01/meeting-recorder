@@ -163,7 +163,7 @@ private struct FinishedMeetingView: View {
                     .foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     if let fix = failure.fix {
-                        Button(fix.title) { model.fix(fix) }
+                        Button(fix.title) { model.fix(fix, forNotes: true) }
                             .buttonStyle(.borderedProminent)
                     }
                     Button("Try Again") { model.rewriteNotes(for: record) }
