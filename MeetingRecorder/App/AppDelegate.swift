@@ -11,9 +11,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Files the app was opened with, until the model has read its queue.
     private var pendingOpens: [URL] = []
     private var hasStarted = false
+    private var isInBackground = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // How macOS starts an app that only has to run one of its shortcuts.
+        isInBackground = NSApp.activationPolicy() == .prohibited
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        // The login item brings it back after a restart, for those who want
+        // that.
+        NSApp.disableRelaunchOnLogin()
         if AppRelocator.offerMoveIfNeeded() { return }
         let model = AppModel.shared
         notchController = NotchPanelController(model: model)
@@ -26,37 +35,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showInControlCenter(model)
         model.start()
         hasStarted = true
-        if !isLoginLaunch, !isDemo { model.openFirstWindow() }
-        for url in pendingOpens { model.importMeeting(from: url) }
+        if isOpenedByHand { model.openFirstWindow() }
+        importMeetings(from: pendingOpens)
         pendingOpens = []
     }
 
-    // Opened at login, the app is only its icon. Opened by hand, it shows its
-    // window, as any app does.
-    private var isLoginLaunch: Bool {
-        guard let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == kAEOpenApplication else {
-            return false
-        }
-        return event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
-    }
-
-    // Started with a flag that says what to show or do.
-    private var isDemo: Bool {
+    // Opened by hand, the app shows its window, as any app does. At login it is
+    // only its icon, and also when macOS starts it for a shortcut: a window
+    // would take the focus away from Spotlight, which then drops the shortcut.
+    private var isOpenedByHand: Bool {
 #if DEBUG
-        ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--") && $0 != "--store-root" }
-#else
-        false
+        // Started with a flag that says what to show or do.
+        if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--") && $0 != "--store-root" }) { return false }
 #endif
+        guard !isInBackground,
+              let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventID == kAEOpenApplication
+        else { return false }
+        return event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue != keyAELaunchedAsLogInItem
     }
 
     // Finder "Open With", drag-to-Dock, and `open -a` all land here. Each
     // file becomes a job in the background queue, also while recording.
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard hasStarted else {
+        if hasStarted {
+            importMeetings(from: urls)
+        } else {
             pendingOpens += urls
-            return
         }
+    }
+
+    // The library shows what becomes of them.
+    private func importMeetings(from urls: [URL]) {
+        guard !urls.isEmpty else { return }
         for url in urls { AppModel.shared.importMeeting(from: url) }
+        AppModel.shared.openLibrary()
     }
 
     // MARK: - Windows
@@ -75,6 +88,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showInDockWhileAWindowIsOpen(_ model: AppModel) {
         model.$openWindows
             .map { !$0.isEmpty }
+            // Opened with a file, the app already has its window by now.
+            .prepend(false)
             .removeDuplicates()
             .dropFirst()
             // The library follows the welcome window. In between there is
