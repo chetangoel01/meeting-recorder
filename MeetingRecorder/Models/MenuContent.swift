@@ -3,7 +3,8 @@ import Foundation
 // What the menu bar menu says, as plain values: MenuBarContent draws it and
 // the tests read it. It starts with what is happening now, then what needs
 // the user, then the last meetings, so the first item is always the one
-// someone opening the menu came for.
+// someone opening the menu came for. At rest, that's what is still missing
+// from the setup.
 enum MenuCommand: Hashable, Sendable {
     case fix(MeetingFailure.Fix)
     case record
@@ -67,7 +68,18 @@ struct MenuContent {
     var locale = Locale.current
 
     var sections: [MenuSection] {
-        [setup, live, secondCall, inProgress, needsAttention, recentMeetings, library, app].compactMap { $0 }
+        let first = isLive ? [live, secondCall, setup] : [setup, live]
+        return (first + [inProgress, needsAttention, recentMeetings, library, app]).compactMap { $0 }
+    }
+
+    // A call or a recording that can't wait for the setup. A call that can't
+    // be recorded yet can: allowing it comes first.
+    private var isLive: Bool {
+        switch phase {
+        case .prompt: canRecordCallAudio
+        case .preparing, .recording, .saving: true
+        case .idle, .saved, .cannotRecord: false
+        }
     }
 
     // MARK: - Setup

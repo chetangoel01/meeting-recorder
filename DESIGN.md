@@ -39,7 +39,7 @@ Something only the user can fix outranks progress, which goes on without them.
 
 ### The menu
 
-It starts with what someone opened it for: what is missing from the setup, then what is happening now, then what goes on in the background, then what needs attention, then the last three meetings. The library, Settings and Quit are at the end. A line that doesn't lead anywhere is not a button. A failure has its reason as a second line, and a fix that would help several meetings is offered once.
+It starts with what someone opened it for: the call or the recording that is going on or, at rest, what is missing from the setup. Then come what goes on in the background, what needs attention, and the last three meetings. The library, Settings and Quit are at the end. A line that doesn't lead anywhere is not a button. A failure has its reason as a second line, and a fix that would help several meetings is offered once.
 
 ## Words
 

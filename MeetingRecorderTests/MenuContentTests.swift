@@ -112,6 +112,21 @@ final class MenuContentTests: XCTestCase {
         ])
     }
 
+    func testARecordingDoesNotWaitForTheSetup() {
+        func first(_ phase: RecorderPhase, canRecord: Bool = true) -> String? {
+            menu(phase) {
+                $0.canRecordCallAudio = canRecord
+                $0.hasAPIKey = false
+            }.sections[0].items.first?.title
+        }
+        let session = RecordingSession(candidate: candidate("Zoom"), startedAt: now)
+
+        XCTAssertEqual(first(.recording(session)), "Stop Recording")
+        XCTAssertEqual(first(.prompt(candidate("Zoom"))), "Record This Meeting")
+        XCTAssertEqual(first(.prompt(candidate("Zoom")), canRecord: false), "Allow System Audio Recording…")
+        XCTAssertEqual(first(.idle), "Sign In to OpenRouter…")
+    }
+
     func testProgressNamesTheMeetingAndCountsTheRest() {
         let content = menu {
             $0.queue = queue(job("Zoom", .transcribing(progress: 0.42)), job("Arc", .queued), job("Webex", .queued))
