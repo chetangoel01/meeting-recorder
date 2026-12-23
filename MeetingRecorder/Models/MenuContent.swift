@@ -210,10 +210,13 @@ struct MenuContent {
             fixes.append(fix)
         }
         items += fixes.map { MenuItem(title: $0.title, command: .fix($0)) }
-        items.append(MenuItem(
-            title: failed.count == 1 ? failed[0].failure?.retryTitle ?? "Try Again" : "Try All Again",
-            command: .tryAgain
-        ))
+        // Without a key it could only fail again.
+        if hasAPIKey {
+            items.append(MenuItem(
+                title: failed.count == 1 ? failed[0].failure?.retryTitle ?? "Try Again" : "Try All Again",
+                command: .tryAgain
+            ))
+        }
         return MenuSection(header: "Needs Attention", items: items)
     }
 

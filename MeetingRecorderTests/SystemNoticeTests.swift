@@ -87,6 +87,8 @@ final class SystemNoticeTests: XCTestCase {
 
         let half = SystemNotice.unfinished(job(.partialRecording), failure: MeetingFailure(.partialRecording))
         XCTAssertEqual(half.actions, [.transcribeAnyway])
+        let signedOut = SystemNotice.unfinished(job(.keyMissing), failure: MeetingFailure(.keyMissing))
+        XCTAssertEqual(signedOut.actions, [.fix(.signIn)], "signing in tries it again by itself")
     }
 
     // Two meetings that finish close together both stay readable.

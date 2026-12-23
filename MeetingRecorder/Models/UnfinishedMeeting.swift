@@ -8,10 +8,11 @@ struct UnfinishedMeeting: Equatable, Sendable {
     // Only while there is something to measure.
     var progress: Double?
     var fix: MeetingFailure.Fix?
-    // Nil while the app is still working on it.
+    // Nil while the app is still working on it, and before there is a key,
+    // because then signing in comes first.
     var retryTitle: String?
 
-    init(_ job: ProcessingJob) {
+    init(_ job: ProcessingJob, hasAPIKey: Bool = true) {
         let later = "You can go on working. It appears here when it’s done."
         switch job.state {
         case .queued:
@@ -34,8 +35,8 @@ struct UnfinishedMeeting: Equatable, Sendable {
                 headline = hasRecording ? "Not transcribed yet" : "Not imported yet"
                 explanation = "\(failure.reason)." + (hasRecording ? " The recording is safe." : "")
             }
-            fix = failure.fix
-            retryTitle = failure.retryTitle
+            fix = hasAPIKey ? failure.fix : .signIn
+            retryTitle = hasAPIKey ? failure.retryTitle : nil
         }
     }
 

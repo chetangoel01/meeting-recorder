@@ -269,7 +269,8 @@ extension SystemNotice {
             topic: .meeting(job.id),
             title: title,
             body: body,
-            actions: (failure.fix.map { [.fix($0)] } ?? []) + [.tryAgain],
+            // Signing in tries it again by itself.
+            actions: (failure.fix.map { [.fix($0)] } ?? []) + (failure.kind == .keyMissing ? [] : [.tryAgain]),
             target: .meeting(job.id)
         )
     }

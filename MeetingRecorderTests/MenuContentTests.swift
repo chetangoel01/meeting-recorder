@@ -186,8 +186,9 @@ final class MenuContentTests: XCTestCase {
             $0.hasAPIKey = false
             $0.queue = queue(job("Zoom", .failed(message: MeetingFailure(.keyMissing).message)))
         }
-        let fixes = content.sections.flatMap(\.items).filter { $0.command == .fix(.signIn) }
-        XCTAssertEqual(fixes.count, 1)
+        let items = content.sections.flatMap(\.items)
+        XCTAssertEqual(items.filter { $0.command == .fix(.signIn) }.count, 1)
+        XCTAssertFalse(items.contains { $0.command == .tryAgain }, "it could only fail again")
     }
 
     func testRecentMeetingsSayWhenAndHowLong() throws {

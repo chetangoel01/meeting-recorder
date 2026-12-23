@@ -36,6 +36,15 @@ final class UnfinishedMeetingTests: XCTestCase {
         XCTAssertEqual(half.retryTitle, "Transcribe Anyway")
     }
 
+    // Trying again could only fail again, and signing in does it anyway.
+    func testWithoutAKeySigningInIsTheOnlyStep() {
+        for kind in [MeetingFailure.Kind.keyMissing, .partialRecording, .timedOut] {
+            let meeting = UnfinishedMeeting(job(.failed(message: MeetingFailure(kind).message)), hasAPIKey: false)
+            XCTAssertEqual(meeting.fix, .signIn)
+            XCTAssertNil(meeting.retryTitle)
+        }
+    }
+
     func testWorkInProgressHasNothingToTryAgain() {
         for state: ProcessingJob.State in [.queued, .transcribing(progress: 0.42), .analyzing] {
             let meeting = UnfinishedMeeting(job(state))

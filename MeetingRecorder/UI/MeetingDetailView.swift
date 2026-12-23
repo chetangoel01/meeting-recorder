@@ -22,7 +22,7 @@ struct MeetingDetailView: View {
                 )
                 .id(record.id)
             } else if let job {
-                UnfinishedMeetingView(model: model, job: job)
+                UnfinishedMeetingView(model: model, job: job, hasAPIKey: model.hasAPIKey)
                     .id(job.id)
             } else {
                 nothingSelected
@@ -201,9 +201,10 @@ private struct FinishedMeetingView: View {
 private struct UnfinishedMeetingView: View {
     let model: AppModel
     let job: ProcessingJob
+    let hasAPIKey: Bool
 
     var body: some View {
-        let status = UnfinishedMeeting(job)
+        let status = UnfinishedMeeting(job, hasAPIKey: hasAPIKey)
         let started = job.session.startedAt.formatted(date: .abbreviated, time: .shortened)
 
         MeetingPage(title: job.title, detail: "\(started)  ·  \(job.session.candidate.appName)") {
@@ -224,9 +225,9 @@ private struct UnfinishedMeetingView: View {
                     }
                     if let retryTitle = status.retryTitle {
                         Button(retryTitle) { model.retryJob(job.id) }
-                        if let recording = job.audioURL {
-                            Button("Show Recording") { model.reveal(recording) }
-                        }
+                    }
+                    if job.failure != nil, let recording = job.audioURL {
+                        Button("Show Recording") { model.reveal(recording) }
                     }
                 }
             }
@@ -446,7 +447,7 @@ struct UnfinishedMeetingActions: View {
     let job: ProcessingJob
 
     var body: some View {
-        let status = UnfinishedMeeting(job)
+        let status = UnfinishedMeeting(job, hasAPIKey: model.hasAPIKey)
 
         if let fix = status.fix {
             Button(fix.title) { model.fix(fix) }
