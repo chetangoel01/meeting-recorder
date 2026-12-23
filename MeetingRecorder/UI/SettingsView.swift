@@ -96,8 +96,6 @@ private struct GeneralSettingsPane: View {
                     Text("Show live controls at the top of the screen")
                     Text(overlayFootnote)
                 }
-                Toggle("Rest at the camera notch when idle", isOn: $settings.showsIdleNotchBar)
-                    .disabled(!settings.showsNotchOverlay)
             }
 
         }

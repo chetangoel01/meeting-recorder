@@ -43,18 +43,18 @@ struct TranscriptHistoryView: View {
         }
         .onAppear {
             model.reloadTranscripts()
-            selectedRecordID = model.requestedRecordID ?? selectedRecordID ?? filteredRecords.first?.id
+            if case let .meeting(id) = model.requestedItem { selectedRecordID = id }
+            selectedRecordID = selectedRecordID ?? filteredRecords.first?.id
         }
         // Opened from a "notes saved" notification: show that meeting.
         .onChange(of: model.libraryOpenRequest) {
-            guard let id = model.requestedRecordID else { return }
+            guard case let .meeting(id) = model.requestedItem else { return }
             selection = .all
             selectedRecordID = id
         }
         .dropDestination(for: URL.self) { urls, _ in
-            guard model.canStartWork, let url = urls.first else { return false }
-            model.importMeeting(from: url)
-            return true
+            for url in urls { model.importMeeting(from: url) }
+            return !urls.isEmpty
         }
         .alert("New folder", isPresented: $newFolderPrompted) {
             TextField("Folder name", text: $newFolderName)
@@ -130,7 +130,6 @@ struct TranscriptHistoryView: View {
                 Button(action: model.presentImportPanel) {
                     Image(systemName: "square.and.arrow.down")
                 }
-                .disabled(!model.canStartWork)
                 .help("Import an audio recording or a transcript file — or drop one on this window")
                 Spacer()
                 SettingsLink {
@@ -188,10 +187,6 @@ struct TranscriptHistoryView: View {
             // In-flight work belongs to the whole library, not to a folder
             // or a search, so it doesn't hide those views' empty states.
             if showsActivityRows {
-                if case .saving = model.phase, let status = model.processingStatus {
-                    ProcessingRow(status: status)
-                        .selectionDisabled()
-                }
                 ForEach(model.processingJobs) { job in
                     JobRow(model: model, job: job)
                         .selectionDisabled()
@@ -213,7 +208,7 @@ struct TranscriptHistoryView: View {
             if selectedRecord == nil { selectedRecordID = filteredRecords.first?.id }
         }
         .overlay {
-            if filteredRecords.isEmpty, !showsActivityRows || (model.processingStatus == nil && model.processingJobs.isEmpty), !model.phase.isRecording {
+            if filteredRecords.isEmpty, !showsActivityRows || model.processingJobs.isEmpty, !model.phase.isRecording {
                 if searchText.isEmpty {
                     ContentUnavailableView {
                         Label("No meetings here", systemImage: "waveform")
@@ -221,7 +216,6 @@ struct TranscriptHistoryView: View {
                         Text("Completed meeting notes will appear here. Record from the menu bar, import a file, or drop one on this window.")
                     } actions: {
                         Button("Import Meeting…", action: model.presentImportPanel)
-                            .disabled(!model.canStartWork)
                     }
                 } else {
                     ContentUnavailableView(
@@ -363,7 +357,7 @@ private struct RecordingRow: View {
                     .accessibilityLabel("Stop recording")
                 }
                 HStack(spacing: 8) {
-                    if let warning = model.recordingWarning {
+                    if let warning = model.microphone.note {
                         Label(warning, systemImage: "exclamationmark.triangle.fill")
                             .font(.caption)
                             .foregroundStyle(Color(red: 0.85, green: 0.55, blue: 0.10))
@@ -417,32 +411,6 @@ private struct RecordingRow: View {
     }
 }
 
-private struct ProcessingRow: View {
-    let status: ProcessingStatus
-
-    var body: some View {
-        HStack(spacing: 10) {
-            if let progress = status.progress {
-                ProgressView(value: progress)
-                    .progressViewStyle(.circular)
-                    .controlSize(.small)
-            } else {
-                ProgressView()
-                    .controlSize(.small)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(status.title)
-                    .font(.body.weight(.medium))
-                    .lineLimit(1)
-                Text(status.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 4)
-    }
-}
-
 // A meeting in the background queue: waiting, transcribing, writing notes,
 // or failed with its Retry. Failed jobs stay here until retried or removed,
 // so dismissing a failure on the notch never loses the way back to its audio.
@@ -451,7 +419,6 @@ private struct JobRow: View {
     let job: ProcessingJob
 
     var body: some View {
-        let status = AppModel.status(for: job)
         // The error is the text that matters, so it gets the row's width and
         // the actions sit underneath it.
         VStack(alignment: .leading, spacing: 6) {
@@ -473,11 +440,11 @@ private struct JobRow: View {
                     ProgressView()
                         .controlSize(.small)
                 }
-                Text(status.title)
+                Text(job.title)
                     .font(.body.weight(.medium))
                     .lineLimit(1)
             }
-            Text(status.detail)
+            Text(job.failure?.reason ?? "")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .lineLimit(3)

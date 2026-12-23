@@ -10,61 +10,37 @@ import SwiftUI
 // The state is a plain value so the app can build and test it on any macOS;
 // only the ActivityKit conformance below needs macOS 27.3.
 struct MeetingActivityContent: Codable, Hashable, Sendable {
+    // The live moments, the same ones the camera overlay shows.
     enum Stage: String, Codable, Hashable, Sendable {
-        case prompt
-        case preparing
+        case question
+        case starting
         case recording
+        case callEnded
         case saving
-        case transcribing
-        case analyzing
-        case completed
-        case failed
+        case saved
+        case cannotRecord
+    }
+
+    enum Microphone: String, Codable, Hashable, Sendable {
+        case on
+        case off
+        // It should be recording and isn't.
+        case problem
     }
 
     var stage: Stage
-    // A few words: "Zoom", "Transcribing", "Notes saved".
+    // A few words: the meeting's name, "Call ended", "Saved".
     var title: String
     // One short line under the title, or empty.
-    var detail: String
+    var detail = ""
     // Set while recording, so the extension can run the timer itself
     // instead of the app pushing an update every second.
-    var startedAt: Date?
-    // 0–1 while transcribing; whole percents only, so updates stay rare.
-    var progress: Double?
-    var microphoneOn: Bool
-    var hasWarning: Bool
-    // Which actions the failure offers.
-    var canRetry: Bool
-    var needsSettings: Bool
+    var startedAt: Date? = nil
+    var microphone = Microphone.on
     // The meeting came from a browser rather than a native call app.
-    var fromBrowser: Bool
-
-    init(
-        stage: Stage,
-        title: String,
-        detail: String = "",
-        startedAt: Date? = nil,
-        progress: Double? = nil,
-        microphoneOn: Bool = true,
-        hasWarning: Bool = false,
-        canRetry: Bool = false,
-        needsSettings: Bool = false,
-        fromBrowser: Bool = false
-    ) {
-        self.stage = stage
-        self.title = title
-        self.detail = detail
-        self.startedAt = startedAt
-        self.progress = progress
-        self.microphoneOn = microphoneOn
-        self.hasWarning = hasWarning
-        self.canRetry = canRetry
-        self.needsSettings = needsSettings
-        self.fromBrowser = fromBrowser
-    }
-
-    // The finished states wait for the user; the rest are ongoing.
-    var isResult: Bool { stage == .completed || stage == .failed }
+    var fromBrowser = false
+    // Allowing system audio puts right what stands in the way.
+    var offersSystemAudio = false
 }
 
 #if canImport(ActivityKit)
@@ -79,27 +55,23 @@ struct MeetingActivityAttributes: ActivityAttributes {
 // model. In the widget extension the router has no handler and does nothing.
 enum MeetingActivityAction: String, AppEnum, Sendable {
     case record
-    case recordManually
-    case notAMeeting
+    case dontRecord
+    case start
     case stop
+    case keepRecording
     case toggleMicrophone
-    case copyTranscript
-    case retry
-    case revealAudio
-    case openSettings
+    case allowSystemAudio
     case dismiss
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Meeting Recorder Action"
     static let caseDisplayRepresentations: [MeetingActivityAction: DisplayRepresentation] = [
         .record: "Record",
-        .recordManually: "Start Recording",
-        .notAMeeting: "Not a Meeting",
+        .dontRecord: "Don’t Record",
+        .start: "Start Recording",
         .stop: "Stop Recording",
+        .keepRecording: "Keep Recording",
         .toggleMicrophone: "Microphone",
-        .copyTranscript: "Copy Transcript",
-        .retry: "Retry",
-        .revealAudio: "Show Audio",
-        .openSettings: "Settings",
+        .allowSystemAudio: "Allow System Audio",
         .dismiss: "Dismiss",
     ]
 }
@@ -110,15 +82,24 @@ enum MeetingActivityAction: String, AppEnum, Sendable {
 // Dynamic Island even though the app is in the background.
 struct MeetingActivityButton: View {
     let title: String
-    let systemImage: String
+    var systemImage: String? = nil
     let action: MeetingActivityAction
     let fallback: () -> Void
 
     var body: some View {
         if #available(macOS 27.3, *) {
-            Button(title, systemImage: systemImage, intent: MeetingActivityActionIntent(action))
+            Button(intent: MeetingActivityActionIntent(action)) { label }
         } else {
-            Button(title, systemImage: systemImage, action: fallback)
+            Button(action: fallback) { label }
+        }
+    }
+
+    @ViewBuilder
+    private var label: some View {
+        if let systemImage {
+            Label(title, systemImage: systemImage)
+        } else {
+            Text(title)
         }
     }
 }

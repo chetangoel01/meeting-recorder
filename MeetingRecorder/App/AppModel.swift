@@ -1,18 +1,23 @@
 import AppKit
 import AVFoundation
+import Combine
 import CoreGraphics
 import EventKit
 import Foundation
 import ServiceManagement
 import UniformTypeIdentifiers
+import UserNotifications
 
 enum ProcessingError: LocalizedError {
     case missingAPIKey
+    case unreadableTranscript
 
     var errorDescription: String? {
         switch self {
         case .missingAPIKey:
             return "Add your OpenRouter API key in Settings to transcribe. The audio has been kept."
+        case .unreadableTranscript:
+            return "The file is empty or isn’t plain text."
         }
     }
 }
@@ -22,12 +27,6 @@ enum NoteTab: String {
     case transcript = "Transcript"
 }
 
-struct ProcessingStatus: Equatable {
-    let title: String
-    let detail: String
-    let progress: Double?
-}
-
 @MainActor
 final class AppModel: ObservableObject {
     static let shared = AppModel()
@@ -35,25 +34,22 @@ final class AppModel: ObservableObject {
     @Published private(set) var phase: RecorderPhase = .idle {
         didSet {
             guard oldValue != phase else { return }
-            switch (oldValue, phase) {
-            case (_, .idle):
-                notchCollapsed = false
-            case (.prompt, .prompt),
-                 (.recording, .recording),
-                 (.completed, .completed),
-                 (.failed, .failed):
-                break
-            case (_, .prompt), (_, .recording), (_, .completed), (_, .failed):
-                notchCollapsed = false
-            default:
-                break
-            }
+            // Every moment starts out open. A recording that learns more
+            // about its call is still the same recording.
+            if !(oldValue.isRecording && phase.isRecording) { notchCollapsed = false }
         }
     }
     @Published private(set) var transcripts: [TranscriptRecord] = []
     @Published private(set) var folders: [String] = []
-    // Degraded-capture notice shown while recording (mic missing, reconnecting).
-    @Published private(set) var recordingWarning: String?
+    // What is wrong with the running capture, if anything.
+    @Published private(set) var captureWarning: CaptureWarning?
+    // The microphone in use, as macOS calls it.
+    @Published private(set) var microphoneName: String?
+    // The call being recorded is over, and the recording asks to stop.
+    @Published private(set) var callHasEnded = false
+    // A call that started while something else was going on. It is offered
+    // beside a recording, and asked about once nothing is in the way.
+    @Published private(set) var otherCall: MeetingCandidate?
     @Published private(set) var hasAPIKey = false
     @Published private(set) var microphoneAuthorized = false
     @Published private(set) var screenAuthorized = false
@@ -61,6 +57,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var microphoneAccessState: AccessState = .notAsked
     @Published private(set) var screenAccessState: AccessState = .notAsked
     @Published private(set) var calendarAccessState: AccessState = .notAsked
+    @Published private(set) var notificationAccessState: AccessState = .notAsked
     @Published private(set) var microphoneIncluded = true
     @Published private(set) var systemAudioIncluded = true
     @Published private(set) var notchCollapsed = false
@@ -70,16 +67,27 @@ final class AppModel: ObservableObject {
     // The system Live Activity is handling the current phase, so the camera
     // overlay stays out of the way.
     @Published var liveActivityOwnsControls = false
+    // It was closed from the system's own controls. Nothing takes its place
+    // on screen until the next meeting.
+    @Published var liveActivityWasClosed = false
+    // Finished and unfinished meetings are announced one by one here, so a
+    // result never has to wait for the recorder, or for another meeting.
+    let notices = PassthroughSubject<SystemNotice, Never>()
+    // Notifications about something that has been dealt with since.
+    let settledNotices = PassthroughSubject<SystemNotice.Topic, Never>()
     // Bumped when Settings should open on its own (first launch, missing
     // permissions). The menu bar label observes it and calls openSettings:
     // SwiftUI removed the showSettingsWindow: action route in macOS 14.
     @Published private(set) var settingsOpenRequest = 0
-    // Bumped to open the Meeting Library from outside a view (a notification
-    // action); requestedRecordID is the meeting to select there, if any.
+    // Bumped to open the Meeting Library from outside a view (a notification,
+    // the menu); requestedItem is what to select there, if anything.
     @Published private(set) var libraryOpenRequest = 0
-    @Published private(set) var requestedRecordID: UUID?
+    @Published private(set) var requestedItem: LibraryItem?
     @Published private(set) var regeneratingNoteIDs: Set<UUID> = []
+    // Finished since the user last looked at them.
+    @Published private(set) var newMeetings: Set<UUID> = []
     @Published var libraryAlert: String?
+    @Published var libraryIsOpen = false
     @Published var noteTab: NoteTab = .notes
     @Published private(set) var searchFocusToken = 0
 
@@ -91,37 +99,48 @@ final class AppModel: ObservableObject {
 
     var processingJobs: [ProcessingJob] { processingQueue.jobs }
 
-    // What the menu bar shows while something is in flight: the audio being
-    // saved after Stop, otherwise the job currently running. Nil when idle.
-    var processingStatus: ProcessingStatus? {
-        if case .saving = phase {
-            let title = currentSession?.candidate.appName ?? "Meeting"
-            return ProcessingStatus(title: title, detail: "Saving audio…", progress: nil)
-        }
-        guard let job = processingQueue.running else { return nil }
-        return Self.status(for: job)
+    var microphone: MicrophoneState {
+        MicrophoneState(included: microphoneIncluded, warning: captureWarning)
     }
 
-    static func status(for job: ProcessingJob) -> ProcessingStatus {
-        switch job.state {
-        case .queued:
-            return ProcessingStatus(title: job.title, detail: "Waiting to transcribe", progress: nil)
-        case let .transcribing(progress):
-            return ProcessingStatus(
-                title: job.title,
-                detail: "Transcribing — \(Int(progress * 100))%",
-                progress: progress
-            )
-        case .analyzing:
-            return ProcessingStatus(title: job.title, detail: "Writing notes…", progress: nil)
-        case let .failed(message):
-            return ProcessingStatus(title: job.title, detail: message, progress: nil)
-        }
+    // What the overlay or the Live Activity has to show right now.
+    var liveMoment: LiveMoment? {
+        LiveMoment(phase: phase, microphone: microphone, callEnded: callHasEnded, next: nextStep)
     }
 
-    // A new recording or import can start: nothing is being captured or
-    // saved. Background processing doesn't count.
-    var canStartWork: Bool { phase.isAvailable }
+    // The moment after each change to it. It arrives once the change is
+    // complete, so whatever reads the model then agrees with it.
+    var liveMoments: AnyPublisher<LiveMoment?, Never> {
+        Publishers.CombineLatest4($phase, $captureWarning, $microphoneIncluded, $callHasEnded)
+            .receive(on: DispatchQueue.main)
+            .map { [weak self] _ in self?.liveMoment }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+
+    // The overlay or the Live Activity shows the running recording, so the
+    // menu bar doesn't have to count along.
+    var showsControlsOnScreen: Bool {
+        liveActivityOwnsControls ? !liveActivityWasClosed : settings.showsNotchOverlay
+    }
+
+    // Where a recording goes once it's saved.
+    private var nextStep: String? {
+        guard hasAPIKey else { return nil }
+        return settings.analysisEnabled ? "Writing notes…" : "Transcribing…"
+    }
+
+    // Something only the user can fix. Someone who refused the microphone
+    // has decided, so that alone doesn't ask for attention.
+    var needsAttention: Bool {
+        !processingQueue.failed.isEmpty
+            || !hasAPIKey
+            || !screenAuthorized
+            || microphoneAccessState == .notAsked
+    }
+
+    // A new recording can start: nothing is being asked, captured or saved.
+    var canStartRecording: Bool { phase.isAvailable }
 
     let settings: AppSettings
 
@@ -129,35 +148,39 @@ final class AppModel: ObservableObject {
     private let recorder: ScreenAudioRecorder
     private let transcriptionClient: TranscriptionClient
     private let analysisClient: AnalysisClient
-    // The capture being saved after Stop; nil once its job is queued.
-    private var currentSession: RecordingSession?
-
-    // Live microphone level while it is part of the recording; 0 otherwise.
-    func microphoneLevel() -> Float {
-        guard phase.isRecording, microphoneIncluded else { return 0 }
-        return recorder.microphoneLevel
-    }
-
-    // The meeting being captured or saved, for the notch's status line.
-    var capturingSourceName: String? { currentSession?.candidate.appName }
-    private var pendingCandidate: MeetingCandidate?
+    // Calls going on right now, the newest last, and what the call apps are
+    // doing with audio at this moment.
+    private var activeCalls: [MeetingCandidate] = []
+    private var callsUsingAudio: Set<String> = []
+    private var callsUsingMicrophone: Set<String> = []
+    // Meetings the user chose not to record.
+    private var declinedEvents: Set<String> = []
+    private var callEnd = CallEndPolicy()
+    private var callWatch: Task<Void, Never>?
     private var started = false
     private var processingWorker: Task<Void, Never>?
-    // The failed job whose Retry the notch is showing, if any.
-    private var notchFailedJobID: UUID?
+    // Takes a passing state (saved, couldn't start) off the screen again.
+    private var expiry: Task<Void, Never>?
 
     private lazy var activityMonitor = MeetingActivityMonitor(
         handler: { [weak self] candidate in
             Task { @MainActor in self?.offer(candidate) }
         },
         endedHandler: { [weak self] candidateID in
-            Task { @MainActor in self?.activityEnded(candidateID: candidateID) }
+            Task { @MainActor in self?.callEnded(candidateID) }
+        },
+        audioHandler: { [weak self] usingAudio, usingMicrophone in
+            Task { @MainActor in
+                self?.callsUsingAudio = usingAudio
+                self?.callsUsingMicrophone = usingMicrophone
+            }
         }
     )
 
-    private lazy var calendarMonitor = CalendarMeetingMonitor { [weak self] candidate in
-        self?.offer(candidate)
-    }
+    private lazy var calendarMonitor = CalendarMeetingMonitor(
+        handler: { [weak self] candidate in self?.offer(candidate) },
+        endedHandler: { [weak self] candidateID in self?.callEnded(candidateID) }
+    )
 
     private init(
         store: TranscriptStore = TranscriptStore(),
@@ -189,12 +212,17 @@ final class AppModel: ObservableObject {
 
         try? store.prepareDirectories()
         reloadTranscripts()
+        // Meetings deleted in Finder since then aren't news either.
+        newMeetings = settings.newMeetings.intersection(transcripts.map(\.id))
         refreshPermissionState()
         recorder.failureHandler = { [weak self] error in
             self?.activeRecordingDidFail(error)
         }
         recorder.warningHandler = { [weak self] warning in
-            self?.recordingWarning = warning?.message
+            guard let self else { return }
+            captureWarning = warning
+            // A microphone that went missing has to be seen once.
+            if microphone.hasProblem { notchCollapsed = false }
         }
         processingQueue = store.loadProcessingQueue().resumed()
         persistProcessingQueue()
@@ -210,100 +238,96 @@ final class AppModel: ObservableObject {
             Task { await enableCalendarBackup() }
         }
 
+        // The calendar only helps with names and reminders. Someone who
+        // refused it isn't asked again, by Settings or otherwise.
         let isDemo = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--demo-") }
-        if !isDemo,
-           !hasAPIKey
-            || !microphoneAuthorized
-            || !screenAuthorized
-            || (settings.calendarBackup && !calendarAuthorized)
-        {
+        if !isDemo, !hasAPIKey || !microphoneAuthorized || !screenAuthorized {
             settingsOpenRequest += 1
         }
 
 #if DEBUG
-        let demoCandidate = MeetingCandidate(
-            id: "demo:arc",
-            appName: "Google Meet in Arc",
-            bundleIdentifier: "company.thebrowser.Browser",
-            processIdentifier: nil,
-            trigger: .browser
-        )
-        if ProcessInfo.processInfo.arguments.contains("--demo-recording") {
-            phase = .recording(
-                RecordingSession(candidate: demoCandidate, startedAt: .now.addingTimeInterval(-67))
-            )
-        } else if ProcessInfo.processInfo.arguments.contains("--demo-prompt") {
-            phase = .prompt(demoCandidate)
-        } else if let demoPhase = Self.demoPhase(candidate: demoCandidate, store: store) {
-            phase = demoPhase
-        }
+        if let demo = Self.demoPhase() { phase = demo }
 #endif
     }
 
 #if DEBUG
-    // `--demo-phase <name>` pins the notch in one state so every state can be
-    // inspected without a real call: preparing, saving, transcribing,
-    // analyzing, completed or failed.
-    private static func demoPhase(candidate: MeetingCandidate, store: TranscriptStore) -> RecorderPhase? {
+    // `--demo-phase <name>` holds the recorder in one state, so each can be
+    // looked at without a real call: question, starting, recording, saving,
+    // saved or cannot-record. `--demo-prompt` and `--demo-recording` are
+    // short for the two seen most.
+    private static func demoPhase() -> RecorderPhase? {
         let arguments = ProcessInfo.processInfo.arguments
-        guard let index = arguments.firstIndex(of: "--demo-phase"),
-              arguments.indices.contains(index + 1)
-        else { return nil }
-        switch arguments[index + 1] {
-        case "preparing":
-            return .preparing(candidate)
-        case "saving":
-            return .saving
-        case "transcribing":
-            return .transcribing(progress: 0.42)
-        case "analyzing":
-            return .analyzing
-        case "completed":
-            return .completed(TranscriptRecord(
-                id: UUID(),
-                title: "Weekly product sync",
-                sourceApplication: candidate.appName,
-                startedAt: .now.addingTimeInterval(-1_860),
-                duration: 1_800,
-                text: "",
-                analysis: nil,
-                cost: 0.03,
-                attendees: [],
-                markdownURL: store.rootURL.appendingPathComponent("demo.md"),
-                audioURL: nil,
-                folder: nil
-            ))
-        case "failed":
-            return .failed(
-                message: "OpenRouter returned 401. Check your API key in Settings.",
-                audioURL: nil
-            )
-        default:
-            return nil
+        let call = MeetingCandidate(
+            id: "demo:arc",
+            appName: "Arc",
+            bundleIdentifier: "company.thebrowser.Browser",
+            processIdentifier: nil,
+            trigger: .browser,
+            event: MatchedCalendarEvent(title: "Weekly Product Sync", attendees: [], calendarName: nil)
+        )
+        let session = RecordingSession(candidate: call, startedAt: .now.addingTimeInterval(-67))
+        var name: String?
+        if let index = arguments.firstIndex(of: "--demo-phase"), arguments.indices.contains(index + 1) {
+            name = arguments[index + 1]
+        } else if arguments.contains("--demo-prompt") {
+            name = "question"
+        } else if arguments.contains("--demo-recording") {
+            name = "recording"
+        }
+        switch name {
+        case "question": return .prompt(call)
+        case "starting": return .preparing(call)
+        case "recording": return .recording(session)
+        case "saving": return .saving(session)
+        case "saved": return .saved(session)
+        case "cannot-record": return .cannotRecord(.systemAudioOff)
+        default: return nil
         }
     }
 #endif
 
+    // MARK: - Questions
+
     func offer(_ candidate: MeetingCandidate) {
-        switch phase.offerAction(for: candidate, currentSession: currentSession) {
+        let candidate = named(candidate)
+        if candidate.isCall {
+            activeCalls.removeAll { $0.id == candidate.id }
+            activeCalls.append(candidate)
+        }
+        switch phase.offerAction(for: candidate) {
         case .present:
+            // The same meeting asks once: from the calendar, or when its
+            // call starts, but not both.
+            if let event = candidate.event?.id, declinedEvents.contains(event) { return }
             phase = .prompt(candidate)
-        case .ignore:
-            return
+        case .join:
+            guard case let .prompt(existing) = phase else { return }
+            phase = .prompt(candidate.keepingEvent(of: existing))
         case .queue:
-            if pendingCandidate?.id != candidate.id {
-                pendingCandidate = candidate
-            }
+            otherCall = candidate
+        case .follow, .ignore:
+            // A recording finds its own call once that uses the microphone.
+            return
         }
     }
 
-    // A meeting that was queued behind a busy pipeline and has since ended is
-    // no longer worth a prompt: offering it after transcription finishes would
-    // ask about a call that is already over.
-    private func activityEnded(candidateID: String) {
-        if pendingCandidate?.id == candidateID {
-            pendingCandidate = nil
+    // The call is over, so there is nothing left to ask about.
+    private func callEnded(_ id: String) {
+        activeCalls.removeAll { $0.id == id }
+        if otherCall?.id == id { otherCall = nil }
+        if case let .prompt(candidate) = phase, candidate.id == id {
+            presentOtherCall(or: .idle)
         }
+    }
+
+    // What the calendar says about a meeting that starts now.
+    private func named(_ candidate: MeetingCandidate) -> MeetingCandidate {
+        guard candidate.event == nil, settings.calendarBackup,
+              let event = calendarMonitor.eventStarting(near: .now)
+        else { return candidate }
+        var named = candidate
+        named.event = event
+        return named
     }
 
     func recordPromptedMeeting() {
@@ -311,9 +335,213 @@ final class AppModel: ObservableObject {
         startRecording(candidate)
     }
 
+    func dismissPrompt() {
+        guard case let .prompt(candidate) = phase else { return }
+        if candidate.isCall { activityMonitor.suppress(candidateID: candidate.id) }
+        if let event = candidate.event?.id { declinedEvents.insert(event) }
+        presentOtherCall(or: .idle)
+    }
+
+    // MARK: - Recording
+
+    // Started by hand. In the middle of a call it records that call, under
+    // its name.
     func startManualRecording() {
-        guard phase.isAvailable else { return }
-        startRecording(.manual)
+        if case .prompt = phase {
+            recordPromptedMeeting()
+        } else if phase.isAvailable {
+            startRecording(activeCalls.last ?? named(.manual))
+        }
+    }
+
+    func stopRecording() {
+        guard case let .recording(session) = phase else { return }
+        finishCapture(session: session, failure: nil)
+    }
+
+    // The call is over, but the meeting isn't.
+    func keepRecording() {
+        callEnd.keepRecording()
+        callHasEnded = false
+    }
+
+    func stopAndRecordOtherCall() {
+        guard case let .recording(session) = phase, let call = otherCall else { return }
+        otherCall = nil
+        finishCapture(session: session, failure: nil, thenRecord: call)
+    }
+
+    private func startRecording(_ candidate: MeetingCandidate) {
+        expiry?.cancel()
+        microphoneIncluded = true
+        systemAudioIncluded = true
+        captureWarning = nil
+        microphoneName = ScreenAudioRecorder.microphoneName(preferredID: settings.microphoneID)
+        if otherCall?.id == candidate.id { otherCall = nil }
+        phase = .preparing(candidate)
+        activityMonitor.setRecording(true)
+        Task {
+            do {
+                try await recorder.start(candidate: candidate, microphoneID: settings.microphoneID)
+                phase = .recording(RecordingSession(candidate: candidate, startedAt: .now))
+                watchCall()
+            } catch {
+                activityMonitor.setRecording(false)
+                show(CaptureProblem(startError: error))
+            }
+        }
+    }
+
+    // Follows the call that is being recorded: once a second it checks
+    // whether the call app still uses audio.
+    private func watchCall() {
+        callEnd = CallEndPolicy()
+        callWatch?.cancel()
+        callWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self else { return }
+                self.checkCall()
+            }
+        }
+    }
+
+    private func checkCall() {
+        guard case var .recording(session) = phase else { return }
+        guard session.candidate.isCall else {
+            // Started by hand or from the calendar. The first call that uses
+            // the microphone is this meeting; a chat app's ringtone isn't.
+            guard let call = activeCalls.last(where: { callsUsingMicrophone.contains($0.id) }),
+                  phase.offerAction(for: call) == .follow
+            else { return }
+            session.candidate = call.keepingEvent(of: session.candidate)
+            phase = .recording(session)
+            return
+        }
+        switch callEnd.update(
+            isCallRunning: callsUsingAudio.contains(session.candidate.id),
+            level: recorder.takePeakLevel(),
+            now: .now
+        ) {
+        case .none:
+            break
+        case .ask:
+            notchCollapsed = false
+            callHasEnded = true
+        case .withdraw:
+            callHasEnded = false
+        case .stop:
+            stopRecording()
+        }
+    }
+
+    // Stops the capture and hands its audio to the background queue. The
+    // screen is free again as soon as the audio is saved, so the next meeting
+    // can be recorded while this one transcribes.
+    private func finishCapture(
+        session: RecordingSession,
+        failure: (any Error)?,
+        thenRecord next: MeetingCandidate? = nil
+    ) {
+        callWatch?.cancel()
+        callHasEnded = false
+        phase = .saving(session)
+
+        Task {
+            let expectedDuration = Date().timeIntervalSince(session.startedAt)
+            do {
+                let artifacts = try await recorder.stop(expectedDuration: expectedDuration)
+                if let failure {
+                    // The stream died mid-meeting: keep what was captured as
+                    // an unfinished meeting, so the user decides whether a
+                    // partial recording is worth transcribing.
+                    addUnfinished(session, artifacts, failure: MeetingFailure(failure))
+                    phase = .idle
+                } else {
+                    enqueue(ProcessingJob(session: session, source: .recording(artifacts)))
+                    phase = .saved(session)
+                    expire(after: .seconds(3))
+                }
+            } catch {
+                // Audio that was finalized but failed a check (a short file,
+                // an interrupted capture) is kept; when nothing usable was
+                // produced there is nothing to keep.
+                if let artifacts = recorder.lastArtifacts {
+                    addUnfinished(session, artifacts, failure: MeetingFailure(failure ?? error))
+                    phase = .idle
+                } else {
+                    show(CaptureProblem(stopError: failure ?? error))
+                }
+            }
+            activityMonitor.setRecording(false)
+            if let next {
+                startRecording(next)
+            } else if otherCall != nil {
+                presentOtherCall(or: phase)
+            }
+        }
+    }
+
+    private func addUnfinished(_ session: RecordingSession, _ artifacts: RecordingArtifacts, failure: MeetingFailure) {
+        let job = ProcessingJob(
+            session: session,
+            source: .recording(artifacts),
+            state: .failed(message: failure.message)
+        )
+        processingQueue.add(job)
+        persistProcessingQueue()
+        notices.send(.unfinished(job, failure: failure))
+    }
+
+    // Something the user can fix stays on screen until it's fixed or
+    // dismissed. The rest only has to be read.
+    private func show(_ problem: CaptureProblem) {
+        phase = .cannotRecord(problem)
+        if problem.fix == nil { expire(after: .seconds(8)) }
+    }
+
+    private func expire(after delay: Duration) {
+        expiry?.cancel()
+        let passing = phase
+        expiry = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, self.phase == passing else { return }
+            self.phase = .idle
+        }
+    }
+
+    private func activeRecordingDidFail(_ error: any Error) {
+        guard case let .recording(session) = phase else { return }
+        finishCapture(session: session, failure: error)
+    }
+
+    // The call that waited is asked about as soon as the screen is free.
+    private func presentOtherCall(or fallback: RecorderPhase) {
+        guard let call = otherCall else {
+            phase = fallback
+            return
+        }
+        otherCall = nil
+        phase = .prompt(call)
+    }
+
+    // MARK: - Quitting
+
+    // A meeting is being recorded or saved, so quitting now would lose it.
+    var isCapturing: Bool {
+        switch phase {
+        case .preparing, .recording, .saving: true
+        case .idle, .prompt, .saved, .cannotRecord: false
+        }
+    }
+
+    // Saves the running recording. Its notes are written at the next launch.
+    func finishBeforeQuitting() async {
+        otherCall = nil
+        while isCapturing {
+            if case let .recording(session) = phase { finishCapture(session: session, failure: nil) }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     // Headless capture harness for debug builds:
@@ -345,63 +573,6 @@ final class AppModel: ObservableObject {
 #endif
     }
 
-    func dismissPrompt() {
-        guard case let .prompt(candidate) = phase else { return }
-        if candidate.trigger == .browser || candidate.trigger == .nativeApp {
-            activityMonitor.suppress(candidateID: candidate.id)
-        }
-        presentPendingCandidateOr(.idle)
-    }
-
-    func stopRecording() {
-        guard case let .recording(session) = phase else { return }
-        finishCapture(session: session, failure: nil)
-    }
-
-    // Stops the capture and hands its audio to the background queue. The
-    // notch is free again as soon as the audio is saved, so the next meeting
-    // can be recorded while this one transcribes.
-    private func finishCapture(session: RecordingSession, failure: (any Error)?) {
-        currentSession = session
-        phase = .saving
-
-        Task {
-            let expectedDuration = Date().timeIntervalSince(session.startedAt)
-            do {
-                let artifacts = try await recorder.stop(expectedDuration: expectedDuration)
-                currentSession = nil
-                if let failure {
-                    // The stream died mid-meeting: keep what was captured as
-                    // a failed job, so the user decides whether a partial
-                    // recording is worth transcribing.
-                    addFailedJob(session: session, artifacts: artifacts, message: failure.localizedDescription)
-                } else {
-                    enqueue(ProcessingJob(session: session, source: .recording(artifacts)))
-                    presentPendingCandidateOr(.idle)
-                }
-            } catch {
-                currentSession = nil
-                let message = (failure ?? error).localizedDescription
-                // Audio that was finalized but failed a check (a short file,
-                // an interrupted capture) is kept with a Retry; when nothing
-                // usable was produced there is nothing to retry.
-                if let artifacts = recorder.lastArtifacts {
-                    addFailedJob(session: session, artifacts: artifacts, message: message)
-                } else {
-                    phase = .failed(message: message, audioURL: nil)
-                }
-            }
-        }
-    }
-
-    private func addFailedJob(session: RecordingSession, artifacts: RecordingArtifacts, message: String) {
-        let job = ProcessingJob(session: session, source: .recording(artifacts), state: .failed(message: message))
-        processingQueue.add(job)
-        persistProcessingQueue()
-        notchFailedJobID = job.id
-        phase = .failed(message: message, audioURL: artifacts.combinedURL)
-    }
-
     func toggleMicrophoneIncluded() {
         guard phase.isRecording else { return }
         microphoneIncluded.toggle()
@@ -414,17 +585,26 @@ final class AppModel: ObservableObject {
         recorder.setSystemAudioIncluded(systemAudioIncluded)
     }
 
+    // A push upward: a running recording tucks beside the camera, anything
+    // else goes away.
     func collapseOrDismissNotch() {
         switch phase {
         case .prompt:
             dismissPrompt()
-        case .completed, .failed:
-            dismissStatus()
-        case .idle:
-            break
-        default:
+        case .recording where callHasEnded:
+            keepRecording()
+        case .recording:
             notchCollapsed = true
+        case .cannotRecord, .saved:
+            dismissStatus()
+        case .idle, .preparing, .saving:
+            break
         }
+    }
+
+    func dismissStatus() {
+        guard phase.isAvailable else { return }
+        phase = .idle
     }
 
     // Settings opens from the menu bar label, the one view that can always
@@ -433,66 +613,117 @@ final class AppModel: ObservableObject {
         settingsOpenRequest += 1
     }
 
-    func openLibrary(selecting recordID: UUID?) {
-        requestedRecordID = recordID
+    func openLibrary(selecting item: LibraryItem? = nil) {
+        requestedItem = item
         libraryOpenRequest += 1
+    }
+
+    // MARK: - Notifications
+
+    func requestNotificationAccess() async {
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        await refreshNotificationAccess()
+    }
+
+    func refreshNotificationAccess() async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        notificationAccessState = switch settings.authorizationStatus {
+        case .authorized, .provisional: .allowed
+        case .notDetermined: .notAsked
+        default: .denied
+        }
+    }
+
+    // A click on a notification.
+    func open(_ target: SystemNotice.Target) {
+        switch target {
+        case let .meeting(id): openLibrary(selecting: .meeting(id))
+        case let .unfinished(id): openLibrary(selecting: .unfinished(id))
+        case .library: openLibrary()
+        }
+    }
+
+    // A button on a notification. It may be pressed long after the
+    // notification arrived, so a meeting that is gone by then is left alone.
+    func perform(_ action: SystemNotice.Action, on target: SystemNotice.Target?) {
+        let record: TranscriptRecord? = {
+            guard case let .meeting(id) = target else { return nil }
+            return transcripts.first { $0.id == id }
+        }()
+        switch action {
+        case .record: recordPromptedMeeting()
+        case .dontRecord: dismissPrompt()
+        case .stop: stopRecording()
+        case .keepRecording: keepRecording()
+        case .copyNotes: record.map(copyNotes)
+        case .copyTranscript: record.map(copyTranscript)
+        case .tryAgain, .transcribeAnyway:
+            if case let .unfinished(id) = target {
+                retryJob(id)
+            } else if let record {
+                regenerateNotes(for: record)
+            }
+        case let .fix(fix): self.fix(fix)
+        }
     }
 
     // A button on the system Live Activity. Each acts on the phase as it is
     // now, so a press on an activity that is a moment out of date is a no-op.
     func performLiveActivityAction(_ action: MeetingActivityAction) {
         switch action {
-        case .record:
-            recordPromptedMeeting()
-        case .recordManually:
-            startManualRecording()
-        case .notAMeeting:
-            dismissPrompt()
-        case .stop:
-            stopRecording()
-        case .toggleMicrophone:
-            toggleMicrophoneIncluded()
-        case .copyTranscript:
-            if case let .completed(record) = phase { copyTranscript(record) }
-        case .retry:
-            if case .failed = phase { retryTranscription() }
-        case .revealAudio:
-            if case let .failed(_, audioURL?) = phase { revealAudio(audioURL) }
-        case .openSettings:
-            openSettings()
-        case .dismiss:
-            if case .completed = phase { dismissStatus() }
-            if case .failed = phase { dismissStatus() }
+        case .record: recordPromptedMeeting()
+        case .start: startManualRecording()
+        case .dontRecord: dismissPrompt()
+        case .stop: stopRecording()
+        case .keepRecording: keepRecording()
+        case .toggleMicrophone: toggleMicrophoneIncluded()
+        case .allowSystemAudio: fix(.allowSystemAudio)
+        case .dismiss: dismissStatus()
         }
-    }
-
-    // Live controls of either kind are on screen: the camera overlay or the
-    // system Live Activity.
-    var showsLiveControls: Bool {
-        settings.showsNotchOverlay || systemLiveActivityAvailable
     }
 
     func expandNotch() {
-        guard !phase.isIdle else { return }
         notchCollapsed = false
     }
 
-    // The notch's Retry: re-queues the job whose failure it is showing.
-    func retryTranscription() {
-        guard let id = notchFailedJobID else {
-            presentPendingCandidateOr(.idle)
-            return
+    // MARK: - Fixes
+
+    // Opens the place where the user puts something right.
+    func fix(_ fix: MeetingFailure.Fix) {
+        switch fix {
+        case .updateAPIKey, .addAPIKey, .chooseModel:
+            openSettings()
+        case .addCredits:
+            NSWorkspace.shared.open(AppLinks.credits)
+        case .changeKeyLimit:
+            NSWorkspace.shared.open(AppLinks.keys)
+        case .allowSystemAudio:
+            if case .cannotRecord = phase { dismissStatus() }
+            requestScreenAccess()
+        case .allowMicrophone:
+            if microphoneAccessState == .notAsked {
+                Task { await requestMicrophoneAccess() }
+            } else {
+                openPrivacySettings(for: .microphone)
+            }
         }
-        notchFailedJobID = nil
-        retryJob(id)
-        presentPendingCandidateOr(.idle)
     }
 
     func retryJob(_ id: UUID) {
-        processingQueue.retry(id)
+        retryJobs([id])
+    }
+
+    func retryAllJobs() {
+        retryJobs(processingQueue.failed.map(\.id))
+    }
+
+    private func retryJobs(_ ids: [UUID]) {
+        for id in ids {
+            processingQueue.retry(id)
+            settledNotices.send(.meeting(id))
+        }
         persistProcessingQueue()
         runProcessingQueue()
-        refreshProcessingPhase()
     }
 
     // Drops a failed job from the queue. Its audio stays in the Recordings
@@ -500,18 +731,8 @@ final class AppModel: ObservableObject {
     func removeJob(_ id: UUID) {
         guard let job = processingQueue.job(id), !job.state.isRunning else { return }
         processingQueue.remove(id)
+        settledNotices.send(.meeting(id))
         persistProcessingQueue()
-        if notchFailedJobID == id {
-            notchFailedJobID = nil
-            if case .failed = phase { presentPendingCandidateOr(.idle) }
-        }
-    }
-
-    // Dismissing a failure only clears the notch: the job stays in the
-    // library with its Retry.
-    func dismissStatus() {
-        notchFailedJobID = nil
-        presentPendingCandidateOr(.idle)
     }
 
     func saveAPIKey(_ value: String) throws {
@@ -604,14 +825,21 @@ final class AppModel: ObservableObject {
     }
 
     func copyTranscript(_ record: TranscriptRecord) {
+        copy(record.text)
+    }
+
+    func copyNotes(_ record: TranscriptRecord) {
+        copy(record.analysis ?? record.text)
+    }
+
+    private func copy(_ text: String) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(record.text, forType: .string)
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     // MARK: - Import
 
     func presentImportPanel() {
-        guard phase.isAvailable else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -625,62 +853,45 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // Files only join the queue, so this works in the middle of a recording.
     func importMeeting(from url: URL) {
-        guard phase.isAvailable else { return }
-        switch ImportKind.classify(url) {
-        case .transcript:
-            importTranscript(url)
-        case .audio:
-            importAudio(url)
-        }
-    }
-
-    private func importTranscript(_ url: URL) {
-        guard let text = try? String(contentsOf: url, encoding: .utf8),
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else {
-            phase = .failed(message: "The transcript file could not be read.", audioURL: nil)
-            return
-        }
-
+        let name = url.deletingPathExtension().lastPathComponent
+        let kind = ImportKind.classify(url)
         let session = RecordingSession(
             candidate: MeetingCandidate(
-                id: "import:text",
-                appName: "Imported transcript",
+                id: kind == .transcript ? "import:text" : "import:audio",
+                appName: kind == .transcript ? "Imported transcript" : "Imported recording",
                 bundleIdentifier: nil,
                 processIdentifier: nil,
-                trigger: .manual
-            ),
-            startedAt: Self.fileDate(of: url)
-        )
-        enqueue(ProcessingJob(
-            session: session,
-            source: .transcript(
-                title: url.deletingPathExtension().lastPathComponent,
-                text: text.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        ))
-    }
-
-    private func importAudio(_ url: URL) {
-        let session = RecordingSession(
-            candidate: MeetingCandidate(
-                id: "import:audio",
-                appName: "Imported recording",
-                bundleIdentifier: nil,
-                processIdentifier: nil,
-                trigger: .manual
+                trigger: .manual,
+                fileName: name
             ),
             startedAt: Self.fileDate(of: url)
         )
         do {
+            enqueue(ProcessingJob(session: session, source: try importedSource(url, kind: kind, title: name)))
+        } catch {
+            let notice = SystemNotice.notImported(name, reason: error.localizedDescription)
+            if libraryIsOpen {
+                libraryAlert = "\(notice.title). \(notice.body)"
+            } else {
+                notices.send(notice)
+            }
+        }
+    }
+
+    private func importedSource(_ url: URL, kind: ImportKind, title: String) throws -> ProcessingJob.Source {
+        switch kind {
+        case .transcript:
+            let text = (try? String(contentsOf: url, encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !text.isEmpty else { throw ProcessingError.unreadableTranscript }
+            return .transcript(title: title, text: text)
+        case .audio:
             let fileExtension = url.pathExtension.isEmpty ? "m4a" : url.pathExtension
             let copyURL = try store.newRecordingURL(extension: fileExtension, suffix: "import")
             try FileManager.default.copyItem(at: url, to: copyURL)
-            let artifacts = RecordingArtifacts(combinedURL: copyURL, microphoneURL: nil, systemURL: nil)
-            enqueue(ProcessingJob(session: session, source: .recording(artifacts)))
-        } catch {
-            phase = .failed(message: "The recording couldn't be imported: \(error.localizedDescription)", audioURL: nil)
+            return .recording(RecordingArtifacts(combinedURL: copyURL, microphoneURL: nil, systemURL: nil))
         }
     }
 
@@ -693,6 +904,18 @@ final class AppModel: ObservableObject {
     func reloadTranscripts() {
         transcripts = store.loadTranscripts()
         folders = store.folders()
+    }
+
+    // The user has this meeting in front of them, so it's no longer news.
+    func markSeen(_ id: UUID) {
+        guard newMeetings.remove(id) != nil else { return }
+        settings.newMeetings = newMeetings
+        settledNotices.send(.meeting(id))
+    }
+
+    private func markNew(_ id: UUID) {
+        newMeetings.insert(id)
+        settings.newMeetings = newMeetings
     }
 
     func moveTranscript(_ record: TranscriptRecord, toFolder folder: String?) {
@@ -863,7 +1086,7 @@ final class AppModel: ObservableObject {
         guard !orphans.isEmpty else { return }
 
         // Recovery mixes audio off the main actor and only adds jobs, so it
-        // never takes the notch from a prompt or a new recording.
+        // never gets in the way of a question or a new recording.
         Task {
             for directory in orphans {
                 do {
@@ -873,7 +1096,7 @@ final class AppModel: ObservableObject {
                     ) else { continue }
                     let session = RecordingSession(
                         candidate: MeetingCandidate(
-                            id: "recovered:\(directory.lastPathComponent)",
+                            id: MeetingCandidate.recoveredPrefix + directory.lastPathComponent,
                             appName: "Recovered",
                             bundleIdentifier: nil,
                             processIdentifier: nil,
@@ -889,30 +1112,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func startRecording(_ candidate: MeetingCandidate) {
-        microphoneIncluded = true
-        systemAudioIncluded = true
-        phase = .preparing(candidate)
-        Task {
-            do {
-                try await recorder.start(candidate: candidate, microphoneID: settings.microphoneID)
-                let session = RecordingSession(candidate: candidate, startedAt: .now)
-                currentSession = session
-                phase = .recording(session)
-            } catch {
-                currentSession = nil
-                phase = .failed(message: error.localizedDescription, audioURL: nil)
-            }
-        }
-    }
-
     // MARK: - Background processing
 
     private func enqueue(_ job: ProcessingJob) {
         processingQueue.add(job)
         persistProcessingQueue()
         runProcessingQueue()
-        refreshProcessingPhase()
     }
 
     private func persistProcessingQueue() {
@@ -935,7 +1140,6 @@ final class AppModel: ObservableObject {
         }()
         processingQueue.setState(id, state)
         if !wasSameKind { persistProcessingQueue() }
-        refreshProcessingPhase()
     }
 
     // One job at a time: each one already sends several chunk requests in
@@ -958,49 +1162,14 @@ final class AppModel: ObservableObject {
             processingQueue.remove(job.id)
             persistProcessingQueue()
             reloadTranscripts()
+            markNew(record.id)
             // The analysis may have filed the note into a folder; announce
             // the record as it now sits on disk.
-            announceCompletion(of: transcripts.first { $0.id == record.id } ?? record)
+            notices.send(.finished(transcripts.first { $0.id == record.id } ?? record))
         } catch {
-            setJobState(job.id, .failed(message: error.localizedDescription))
-            announceFailure(of: job.id, message: error.localizedDescription)
-        }
-    }
-
-    // Shows a finished meeting on the notch only when the notch isn't busy
-    // with capture: a prompt or a live recording always wins, and the note is
-    // in the library either way.
-    private func announceCompletion(of record: TranscriptRecord) {
-        switch phase {
-        case .idle, .transcribing, .analyzing, .completed:
-            phase = .completed(record)
-        default:
-            break
-        }
-    }
-
-    private func announceFailure(of id: UUID, message: String) {
-        switch phase {
-        case .idle, .transcribing, .analyzing, .completed, .failed:
-            notchFailedJobID = id
-            phase = .failed(message: message, audioURL: processingQueue.job(id)?.audioURL)
-        default:
-            break
-        }
-    }
-
-    // When the notch has nothing of its own to show, it shows the job that
-    // is running; when that finishes it goes back to idle. Prompts, capture,
-    // and completion or failure banners are never replaced.
-    private func refreshProcessingPhase() {
-        guard phase.isIdle || phase.showsBackgroundProcessing else { return }
-        switch processingQueue.running?.state {
-        case let .transcribing(progress)?:
-            phase = .transcribing(progress: progress)
-        case .analyzing?:
-            phase = .analyzing
-        default:
-            phase = .idle
+            let failure = MeetingFailure(error)
+            setJobState(job.id, .failed(message: failure.message))
+            notices.send(.unfinished(job, failure: failure))
         }
     }
 
@@ -1035,17 +1204,22 @@ final class AppModel: ObservableObject {
                 throw RecordingError.exportFailed("The audio file is empty or unreadable.")
             }
 
-            // Imported files carry transfer dates, not meeting times, so
-            // calendar matching would confidently mistitle them.
-            let calendarEvent = job.isImport ? nil : calendarMonitor.eventMatching(
-                start: job.session.startedAt,
-                end: job.session.startedAt.addingTimeInterval(duration)
-            )
+            // The event the user saw while recording stays; without one, the
+            // calendar is asked again now that the length is known. Imported
+            // files carry transfer dates, not meeting times, so calendar
+            // matching would confidently mistitle them.
+            let candidate = job.session.candidate
+            let calendarEvent = job.isImport || !settings.calendarBackup
+                ? nil
+                : candidate.event ?? calendarMonitor.eventMatching(
+                    start: job.session.startedAt,
+                    end: job.session.startedAt.addingTimeInterval(duration)
+                )
             let keepsAudio = settings.keepRecordings
             let note = MeetingNote(
                 id: UUID(),
-                title: calendarEvent?.title ?? "\(job.session.candidate.appName) meeting",
-                sourceApplication: job.session.candidate.appName,
+                title: calendarEvent?.title ?? candidate.name,
+                sourceApplication: candidate.appName,
                 startedAt: job.session.startedAt,
                 duration: duration,
                 cost: transcriptionCost,
@@ -1114,7 +1288,7 @@ final class AppModel: ObservableObject {
                     _ = try? store.move(record, toFolder: folder)
                 }
             } catch {
-                note.analysisMarkdown = AnalysisPlaceholder.unavailable(error.localizedDescription)
+                note.analysisMarkdown = AnalysisPlaceholder.unavailable(MeetingFailure(error).message)
                 record = (try? store.update(record, with: note)) ?? record
             }
         } else if settings.analysisEnabled {
@@ -1160,21 +1334,6 @@ final class AppModel: ObservableObject {
         return (single.text, single.cost)
     }
 
-    private func activeRecordingDidFail(_ error: any Error) {
-        guard case let .recording(session) = phase else { return }
-        finishCapture(session: session, failure: error)
-    }
-
-    private func presentPendingCandidateOr(_ fallback: RecorderPhase) {
-        if let pendingCandidate {
-            self.pendingCandidate = nil
-            phase = .prompt(pendingCandidate)
-        } else {
-            phase = fallback
-            refreshProcessingPhase()
-        }
-    }
-
     func refreshPermissionState() {
         hasAPIKey = KeychainStore.hasAPIKey()
         let microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
@@ -1202,6 +1361,7 @@ final class AppModel: ObservableObject {
         } else {
             calendarMonitor.stop()
         }
+        Task { await refreshNotificationAccess() }
     }
 
     private func openPrivacySettings(pane: String) {

@@ -76,15 +76,6 @@ enum CaptureWarning: Equatable, Sendable {
     case microphonePermissionDenied
     case microphoneLost
     case reconnecting
-
-    var message: String {
-        switch self {
-        case .microphoneUnavailable: return "No microphone — recording call audio only"
-        case .microphonePermissionDenied: return "Microphone access denied — recording call audio only"
-        case .microphoneLost: return "Microphone lost — recording call audio only"
-        case .reconnecting: return "Audio capture interrupted — reconnecting…"
-        }
-    }
 }
 
 @MainActor
@@ -125,7 +116,8 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
 
     var isRecording: Bool { stream != nil }
 
-    var microphoneLevel: Float { captureOutput?.currentMicrophoneLevel ?? 0 }
+    // The loudest sound recorded from either side since the last call.
+    func takePeakLevel() -> Float { captureOutput?.takePeakLevel() ?? 0 }
 
     // Exposed so the launch-time orphan sweep can never mistake the live
     // recording's segment directory for a leftover from a crash.
@@ -179,6 +171,12 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
     nonisolated static func resolveMicrophone(preferredID: String) -> MicrophoneDevice? {
         guard !preferredID.isEmpty else { return nil }
         return availableMicrophones().first { $0.id == preferredID }
+    }
+
+    // What the recording's microphone is called: the chosen one, or whatever
+    // macOS uses when that isn't attached.
+    nonisolated static func microphoneName(preferredID: String) -> String? {
+        resolveMicrophone(preferredID: preferredID)?.name ?? AVCaptureDevice.default(for: .audio)?.localizedName
     }
 
     // Call audio is the spine of a recording: the stream must deliver system
@@ -817,11 +815,15 @@ private final class SegmentedAudioCapture: NSObject, SCStreamOutput, @unchecked 
     private var writerFailures: [AudioSource: any Error] = [:]
     private var acceptingSamples = true
     private var includedSources = Set([AudioSource.system, .microphone])
-    private var microphoneLevel: Float = 0
+    private var peakLevel: Float = 0
 
-    // RMS of the latest microphone buffer, for the notch's live indicator.
-    var currentMicrophoneLevel: Float {
-        statusLock.withLock { microphoneLevel }
+    // The loudest buffer (RMS) of either source since the last call, to tell
+    // a room that has gone quiet from one where people still talk.
+    func takePeakLevel() -> Float {
+        statusLock.withLock {
+            defer { peakLevel = 0 }
+            return peakLevel
+        }
     }
 
     init(
@@ -849,8 +851,8 @@ private final class SegmentedAudioCapture: NSObject, SCStreamOutput, @unchecked 
         }
         guard includedSources.contains(source), !hasWriterFailure(source) else { return }
 
-        if source == .microphone, let level = Self.rootMeanSquare(of: sampleBuffer) {
-            statusLock.withLock { microphoneLevel = level }
+        if let level = Self.rootMeanSquare(of: sampleBuffer) {
+            statusLock.withLock { peakLevel = max(peakLevel, level) }
         }
 
         do {

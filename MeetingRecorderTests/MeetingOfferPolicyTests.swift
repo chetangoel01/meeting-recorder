@@ -2,7 +2,9 @@ import XCTest
 @testable import MeetingRecorder
 
 final class MeetingOfferPolicyTests: XCTestCase {
-    private let browserMeeting = MeetingCandidate(
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private let arc = MeetingCandidate(
         id: "browser:arc",
         appName: "Arc",
         bundleIdentifier: "company.thebrowser.Browser",
@@ -10,107 +12,72 @@ final class MeetingOfferPolicyTests: XCTestCase {
         trigger: .browser
     )
 
-    func testSameBrowserCanPromptAgainAfterPriorMeetingFailure() {
-        let oldSession = RecordingSession(candidate: browserMeeting, startedAt: .now)
+    private let zoom = MeetingCandidate(
+        id: "native:us.zoom.xos",
+        appName: "Zoom",
+        bundleIdentifier: "us.zoom.xos",
+        processIdentifier: nil,
+        trigger: .nativeApp
+    )
 
-        XCTAssertEqual(
-            RecorderPhase.failed(message: "Old failure", audioURL: nil).offerAction(
-                for: browserMeeting,
-                currentSession: oldSession
-            ),
-            .present
-        )
+    private let weeklySync = MeetingCandidate(
+        id: "calendar:weekly-sync",
+        appName: "Google Meet",
+        bundleIdentifier: nil,
+        processIdentifier: nil,
+        trigger: .calendar,
+        event: MatchedCalendarEvent(id: "weekly-sync", title: "Weekly sync", attendees: [], calendarName: nil)
+    )
+
+    private func recording(_ candidate: MeetingCandidate) -> RecorderPhase {
+        .recording(RecordingSession(candidate: candidate, startedAt: start))
     }
 
-    func testCurrentMeetingIsNotOfferedTwice() {
-        let session = RecordingSession(candidate: browserMeeting, startedAt: .now)
-
-        XCTAssertEqual(
-            RecorderPhase.recording(session).offerAction(
-                for: browserMeeting,
-                currentSession: session
-            ),
-            .ignore
-        )
+    // What happened to an earlier meeting never holds back the next one.
+    func testTheNextMeetingIsAskedAboutWheneverNothingIsRecorded() {
+        let free: [RecorderPhase] = [
+            .idle, .saved(RecordingSession(candidate: arc, startedAt: start)), .cannotRecord(.noDisplay),
+        ]
+        for phase in free {
+            XCTAssertEqual(phase.offerAction(for: arc), .present)
+            XCTAssertEqual(phase.offerAction(for: weeklySync), .present)
+            XCTAssertTrue(phase.isAvailable)
+        }
+        XCTAssertFalse(recording(.manual).isAvailable)
+        XCTAssertFalse(RecorderPhase.saving(RecordingSession(candidate: arc, startedAt: start)).isAvailable)
     }
 
-    func testDifferentMeetingIsQueuedWhileSavingAudio() {
-        let existingSession = RecordingSession(candidate: .manual, startedAt: .now)
+    func testTheSameCallIsNotOfferedTwice() {
+        XCTAssertEqual(RecorderPhase.prompt(arc).offerAction(for: arc), .ignore)
+        XCTAssertEqual(RecorderPhase.preparing(arc).offerAction(for: arc), .ignore)
+        XCTAssertEqual(recording(arc).offerAction(for: arc), .ignore)
+    }
 
+    func testASecondCallWaitsBesideTheFirst() {
+        XCTAssertEqual(RecorderPhase.prompt(arc).offerAction(for: zoom), .queue)
+        XCTAssertEqual(RecorderPhase.preparing(arc).offerAction(for: zoom), .queue)
+        XCTAssertEqual(recording(arc).offerAction(for: zoom), .queue)
         XCTAssertEqual(
-            RecorderPhase.saving.offerAction(for: browserMeeting, currentSession: existingSession),
+            RecorderPhase.saving(RecordingSession(candidate: arc, startedAt: start)).offerAction(for: zoom),
             .queue
         )
     }
 
-    // Transcription and analysis run in the background, so they never hold
-    // back the next meeting's prompt.
-    func testBackgroundProcessingNeverHoldsTheNextMeeting() {
-        XCTAssertEqual(
-            RecorderPhase.transcribing(progress: 0.5).offerAction(for: browserMeeting, currentSession: nil),
-            .present
-        )
-        XCTAssertEqual(RecorderPhase.analyzing.offerAction(for: browserMeeting, currentSession: nil), .present)
-        XCTAssertTrue(RecorderPhase.transcribing(progress: 0.5).isAvailable)
-        XCTAssertTrue(RecorderPhase.analyzing.isAvailable)
-        XCTAssertFalse(RecorderPhase.saving.isAvailable)
-        XCTAssertFalse(RecorderPhase.recording(RecordingSession(candidate: .manual, startedAt: .now)).isAvailable)
+    // The calendar asks first and the call starts a minute later: one
+    // meeting, one question.
+    func testTheCallJoinsTheCalendarsQuestion() {
+        XCTAssertEqual(RecorderPhase.prompt(weeklySync).offerAction(for: arc), .join)
+        XCTAssertEqual(arc.keepingEvent(of: weeklySync).name, "Weekly sync")
+        XCTAssertEqual(arc.keepingEvent(of: weeklySync).id, arc.id)
+        XCTAssertEqual(RecorderPhase.prompt(arc).offerAction(for: weeklySync), .ignore)
+        XCTAssertEqual(recording(arc).offerAction(for: weeklySync), .ignore)
     }
 
-    func testCalendarBackupDoesNotQueueDuplicateAudioPrompt() {
-        let calendarMeeting = MeetingCandidate(
-            id: "calendar:weekly-sync",
-            appName: "Weekly sync",
-            bundleIdentifier: nil,
-            processIdentifier: nil,
-            trigger: .calendar
-        )
-        let calendarSession = RecordingSession(candidate: calendarMeeting, startedAt: .now)
-
-        XCTAssertEqual(
-            RecorderPhase.recording(calendarSession).offerAction(
-                for: browserMeeting,
-                currentSession: calendarSession
-            ),
-            .ignore
-        )
-        XCTAssertEqual(
-            RecorderPhase.prompt(browserMeeting).offerAction(
-                for: calendarMeeting,
-                currentSession: nil
-            ),
-            .ignore
-        )
-    }
-}
-
-extension MeetingOfferPolicyTests {
-    private var retryableFailure: RecorderPhase {
-        .failed(message: "OpenRouter returned 503", audioURL: URL(filePath: "/tmp/meeting.m4a"))
-    }
-
-    // A failed job keeps its Retry in the library, so its banner no longer
-    // has to hold the screen against the next meeting.
-    func testFailureStillOfferingRetryPresentsTheNextMeeting() {
-        let browserMeeting = MeetingCandidate(
-            id: "browser:arc",
-            appName: "Arc",
-            bundleIdentifier: "company.thebrowser.Browser",
-            processIdentifier: nil,
-            trigger: .browser
-        )
-        XCTAssertEqual(retryableFailure.offerAction(for: browserMeeting, currentSession: nil), .present)
-    }
-
-    func testFailureStillOfferingRetryPresentsCalendarCandidates() {
-        let calendarMeeting = MeetingCandidate(
-            id: "calendar:weekly-sync",
-            appName: "Weekly sync",
-            bundleIdentifier: nil,
-            processIdentifier: nil,
-            trigger: .calendar
-        )
-        XCTAssertEqual(retryableFailure.offerAction(for: calendarMeeting, currentSession: nil), .present)
+    func testARecordingWithoutACallFollowsTheOneThatBegins() {
+        XCTAssertEqual(recording(weeklySync).offerAction(for: arc, now: start.addingTimeInterval(1_200)), .follow)
+        XCTAssertEqual(recording(.manual).offerAction(for: arc, now: start.addingTimeInterval(60)), .follow)
+        // Half an hour into a recording of something else, a call is a call.
+        XCTAssertEqual(recording(.manual).offerAction(for: arc, now: start.addingTimeInterval(1_800)), .queue)
     }
 }
 

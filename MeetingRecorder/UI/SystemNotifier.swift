@@ -2,96 +2,19 @@ import AppKit
 import Combine
 import UserNotifications
 
-// What one system notification says. Kept free of UserNotifications types so
-// the wording and routing can be tested without a notification center.
-struct SystemNotice: Equatable {
-    enum Kind: String {
-        case prompt = "meeting-prompt"
-        case saved = "meeting-saved"
-        case failed = "meeting-failed"
-        case failedRetryable = "meeting-failed-retryable"
-        case warning = "recording-warning"
-    }
-
-    let kind: Kind
-    let title: String
-    let body: String
-    let recordID: UUID?
-    let playsSound: Bool
-
-    // One slot per kind of message: a new prompt replaces the old one, a new
-    // result replaces the last result, so Notification Center never piles up
-    // stale questions.
-    var identifier: String {
-        switch kind {
-        case .prompt: "prompt"
-        case .saved, .failed, .failedRetryable: "status"
-        case .warning: "warning"
-        }
-    }
-
-    // The notice for a phase, or nil when the phase is something the menu bar
-    // item already shows (capture, transcription) or nothing at all.
-    static func forPhase(_ phase: RecorderPhase) -> SystemNotice? {
-        switch phase {
-        case let .prompt(candidate):
-            let body = candidate.trigger == .calendar
-                ? "\(candidate.appName) is starting."
-                : "\(candidate.appName) call detected."
-            return SystemNotice(kind: .prompt, title: "Record this meeting?", body: body, recordID: nil, playsSound: true)
-        case let .completed(record):
-            return SystemNotice(kind: .saved, title: "Notes saved", body: record.title, recordID: record.id, playsSound: false)
-        case let .failed(message, audioURL):
-            return SystemNotice(
-                kind: audioURL == nil ? .failed : .failedRetryable,
-                title: "Meeting notes couldn't be finished",
-                body: message,
-                recordID: nil,
-                playsSound: true
-            )
-        case .idle, .preparing, .recording, .saving, .transcribing, .analyzing:
-            return nil
-        }
-    }
-
-    // With the overlay on, live moments (the prompt, a recording warning)
-    // show there, next to the camera, and a notification would only repeat
-    // them. Results are always posted so they stay in Notification Center
-    // with their actions, but with the overlay on they arrive quietly (see
-    // bannerShown), because the overlay has already announced them.
-    func isPosted(withOverlay overlay: Bool) -> Bool {
-        switch kind {
-        case .prompt, .warning: !overlay
-        case .saved, .failed, .failedRetryable: true
-        }
-    }
-
-    func bannerShown(withOverlay overlay: Bool) -> Bool {
-        !overlay
-    }
-
-    static func forRecordingWarning(_ warning: String) -> SystemNotice {
-        SystemNotice(kind: .warning, title: "Recording needs attention", body: warning, recordID: nil, playsSound: true)
-    }
-}
-
-// Speaks for the app through macOS itself: one-off events (a meeting to
-// record, notes saved, a failure) arrive as standard notifications with
-// action buttons, while ongoing state lives in the menu bar item. This is the
-// complement to the camera overlay: where the overlay is on, it takes the live
-// moments and this posts only results.
+// Speaks for the app through macOS itself. Every finished or failed meeting
+// gets a notification of its own. A live moment (the question, a call that
+// ended, a missing microphone) only gets one when neither the overlay nor the
+// Live Activity shows it where the user is looking.
 @MainActor
 final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
-    private enum Action {
-        static let record = "record"
-        static let notNow = "not-now"
-        static let open = "open"
-        static let retry = "retry"
-    }
+    private static let targetKey = "target"
 
     private let model: AppModel
     private let center = UNUserNotificationCenter.current()
     private var cancellables = Set<AnyCancellable>()
+    // The live moment that is out as a notification, if there is one.
+    private var liveNotice: SystemNotice?
 
     init(model: AppModel) {
         self.model = model
@@ -101,94 +24,68 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
     func start() {
         center.delegate = self
         center.setNotificationCategories(Self.categories)
-        Task { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
 
-        model.$phase
-            .removeDuplicates()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] phase in self?.phaseDidChange(to: phase) }
+        // The overlay and the Live Activity hear about a change at the same
+        // time. A moment later it's clear whether one of them shows it.
+        Publishers.CombineLatest3(
+            model.liveMoments,
+            model.$liveActivityOwnsControls.removeDuplicates(),
+            model.settings.$showsNotchOverlay.removeDuplicates()
+        )
+        .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
+        .sink { [weak self] _ in self?.updateLiveNotice() }
+        .store(in: &cancellables)
+
+        model.notices
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] notice in self?.post(notice) }
             .store(in: &cancellables)
 
-        model.$recordingWarning
-            .removeDuplicates()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] warning in self?.recordingWarningDidChange(to: warning) }
+        model.settledNotices
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] topic in self?.withdraw(topic.identifier) }
             .store(in: &cancellables)
     }
 
-    private static var categories: Set<UNNotificationCategory> {
-        let record = UNNotificationAction(
-            identifier: Action.record,
-            title: "Record",
-            options: [],
-            icon: UNNotificationActionIcon(systemImageName: "record.circle")
-        )
-        let notNow = UNNotificationAction(identifier: Action.notNow, title: "Not Now", options: [])
-        let open = UNNotificationAction(
-            identifier: Action.open,
-            title: "Open",
-            options: [.foreground],
-            icon: UNNotificationActionIcon(systemImageName: "text.document")
-        )
-        let retry = UNNotificationAction(
-            identifier: Action.retry,
-            title: "Try Again",
-            options: [],
-            icon: UNNotificationActionIcon(systemImageName: "arrow.clockwise")
-        )
-        return [
-            UNNotificationCategory(
-                identifier: SystemNotice.Kind.prompt.rawValue,
-                actions: [record, notNow],
-                intentIdentifiers: [],
-                options: [.customDismissAction]
-            ),
-            UNNotificationCategory(identifier: SystemNotice.Kind.saved.rawValue, actions: [open], intentIdentifiers: []),
-            UNNotificationCategory(identifier: SystemNotice.Kind.failed.rawValue, actions: [open], intentIdentifiers: []),
-            UNNotificationCategory(identifier: SystemNotice.Kind.failedRetryable.rawValue, actions: [retry, open], intentIdentifiers: []),
-            UNNotificationCategory(identifier: SystemNotice.Kind.warning.rawValue, actions: [], intentIdentifiers: []),
-        ]
+    // MARK: - Posting
+
+    // An answered question, or one whose call ended, must not linger.
+    private func updateLiveNotice() {
+        let notice = isLiveMomentOnScreen ? nil : SystemNotice.live(model.liveMoment)
+        guard notice != liveNotice else { return }
+        if let liveNotice, liveNotice.identifier != notice?.identifier {
+            withdraw(liveNotice.identifier)
+        }
+        liveNotice = notice
+        if let notice { post(notice) }
     }
 
-    private func phaseDidChange(to phase: RecorderPhase) {
-        // A question that has been answered, or whose call ended, must not
-        // linger in Notification Center.
-        if case .prompt = phase {} else {
-            withdraw("prompt")
-        }
-        let overlay = model.showsLiveControls
-        guard let notice = SystemNotice.forPhase(phase), notice.isPosted(withOverlay: overlay) else { return }
-        post(notice, quietly: !notice.bannerShown(withOverlay: overlay))
+    // The overlay sits beside the camera, which nobody looks at while they
+    // work on another display.
+    private var isLiveMomentOnScreen: Bool {
+        if model.liveActivityOwnsControls { return !model.liveActivityWasClosed }
+        guard model.settings.showsNotchOverlay, let active = NSScreen.main else { return false }
+        return active == NotchPanelController.preferredScreen
     }
 
-    private func recordingWarningDidChange(to warning: String?) {
-        guard let warning, SystemNotice.forRecordingWarning(warning).isPosted(withOverlay: model.showsLiveControls) else {
-            withdraw("warning")
-            return
+    private func post(_ notice: SystemNotice) {
+        Task {
+            // Asked for in the welcome window. Someone who skipped it there
+            // is asked once more here, when there is something to say.
+            if model.notificationAccessState == .notAsked {
+                await model.requestNotificationAccess()
+                // The question may be answered by the time macOS has its own.
+                if notice.isLiveMoment, notice != liveNotice { return }
+            }
+            let content = UNMutableNotificationContent()
+            content.title = notice.title
+            content.body = notice.body
+            content.categoryIdentifier = notice.category
+            content.threadIdentifier = notice.threadIdentifier
+            content.sound = notice.playsSound ? .default : nil
+            if let target = notice.target { content.userInfo = [Self.targetKey: target.text] }
+            try? await center.add(UNNotificationRequest(identifier: notice.identifier, content: content, trigger: nil))
         }
-        post(.forRecordingWarning(warning))
-    }
-
-    private func post(_ notice: SystemNotice, quietly: Bool = false) {
-        let content = UNMutableNotificationContent()
-        content.title = notice.title
-        content.body = notice.body
-        content.categoryIdentifier = notice.kind.rawValue
-        content.threadIdentifier = notice.identifier
-        var userInfo: [String: Any] = [:]
-        if quietly {
-            // Straight to Notification Center: no banner, no sound (see
-            // willPresent).
-            userInfo["quiet"] = true
-        } else if notice.playsSound {
-            content.sound = .default
-        }
-        if let recordID = notice.recordID {
-            userInfo["recordID"] = recordID.uuidString
-        }
-        content.userInfo = userInfo
-        let request = UNNotificationRequest(identifier: notice.identifier, content: content, trigger: nil)
-        center.add(request)
     }
 
     private func withdraw(_ identifier: String) {
@@ -196,46 +93,68 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
         center.removeDeliveredNotifications(withIdentifiers: [identifier])
     }
 
-    // The app is a menu bar accessory, so it counts as frontmost more often
-    // than a normal app; banners still have to show.
+    private static var categories: Set<UNNotificationCategory> {
+        Set(SystemNotice.actionSets.map { actions in
+            UNNotificationCategory(
+                identifier: SystemNotice.category(for: actions),
+                actions: actions.map { action in
+                    UNNotificationAction(
+                        identifier: action.identifier,
+                        title: action.title,
+                        options: action.opensSomething ? [.foreground] : [],
+                        icon: action.symbol.map(UNNotificationActionIcon.init(systemImageName:))
+                    )
+                },
+                intentIdentifiers: [],
+                // Closing the question answers it.
+                options: actions.contains(.dontRecord) ? [.customDismissAction] : []
+            )
+        })
+    }
+
+    // MARK: - Answers
+
+    // A menu bar app counts as frontmost more often than others, and its
+    // banners still have to show.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        let quiet = notification.request.content.userInfo["quiet"] as? Bool ?? false
-        return quiet ? [.list] : [.banner, .list, .sound]
+        [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let action = response.actionIdentifier
-        let category = response.notification.request.content.categoryIdentifier
-        let recordID = (response.notification.request.content.userInfo["recordID"] as? String).flatMap(UUID.init)
+        let content = response.notification.request.content
+        let isQuestion = response.notification.request.identifier == SystemNotice.Topic.question.identifier
+        let target = (content.userInfo[Self.targetKey] as? String).flatMap(SystemNotice.Target.init(text:))
+        let answer = response.actionIdentifier
         await MainActor.run {
-            self.handle(action: action, category: category, recordID: recordID)
+            switch answer {
+            case UNNotificationDefaultActionIdentifier:
+                // A click on a live moment leaves it open in the menu rather
+                // than recording or stopping by accident.
+                if let target { model.open(target) }
+            case UNNotificationDismissActionIdentifier:
+                if isQuestion { model.dismissPrompt() }
+            default:
+                guard let action = SystemNotice.Action.all.first(where: { $0.identifier == answer }) else { return }
+                model.perform(action, on: target)
+            }
         }
     }
+}
 
-    private func handle(action: String, category: String, recordID: UUID?) {
-        switch (SystemNotice.Kind(rawValue: category), action) {
-        case (.prompt, Action.record):
-            model.recordPromptedMeeting()
-        case (.prompt, Action.notNow), (.prompt, UNNotificationDismissActionIdentifier):
-            model.dismissPrompt()
-        case (.failedRetryable, Action.retry):
-            model.retryTranscription()
-        case (.saved, Action.open), (.saved, UNNotificationDefaultActionIdentifier):
-            model.openLibrary(selecting: recordID)
-        case (.failed, _), (.failedRetryable, _):
-            if action != UNNotificationDismissActionIdentifier {
-                model.openLibrary(selecting: nil)
-            }
-        default:
-            // Clicking the prompt itself leaves the question open in the
-            // menu bar item rather than starting a recording by accident.
-            break
+private extension SystemNotice.Action {
+    var symbol: String? {
+        switch self {
+        case .record: "record.circle"
+        case .stop: "stop.circle"
+        case .copyNotes, .copyTranscript: "doc.on.doc"
+        case .tryAgain: "arrow.clockwise"
+        case .dontRecord, .keepRecording, .transcribeAnyway, .fix: nil
         }
     }
 }

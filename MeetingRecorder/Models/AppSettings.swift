@@ -13,9 +13,9 @@ final class AppSettings: ObservableObject {
         static let analysisModel = "analysisModel"
         static let analysisPrompt = "analysisPrompt"
         static let obsidianVaultPath = "obsidianVaultPath"
-        static let showsIdleNotchBar = "showsIdleNotchBar"
         static let showsNotchOverlay = "showsNotchOverlay"
         static let usesSystemLiveActivity = "usesSystemLiveActivity"
+        static let newMeetings = "newMeetings"
     }
 
     @Published var launchAtLogin: Bool {
@@ -62,14 +62,6 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(obsidianVaultPath, forKey: Key.obsidianVaultPath) }
     }
 
-    // The idle surface exists only to disappear into a physical camera
-    // housing; a Mac without one draws it as a dark bar across the middle of
-    // the menu bar. Switching it off leaves every active state untouched — the
-    // overlay still expands at the notch, it just stops resting there.
-    @Published var showsIdleNotchBar: Bool {
-        didSet { defaults.set(showsIdleNotchBar, forKey: Key.showsIdleNotchBar) }
-    }
-
     // The live overlay around the camera. On by default on Macs with a camera
     // housing (the pill on OLED MacBook Pros, the notch on earlier ones),
     // where it plays the role of the Dynamic Island: the meeting prompt and
@@ -86,6 +78,13 @@ final class AppSettings: ObservableObject {
     // belongs; the camera overlay above covers earlier macOS.
     @Published var usesSystemLiveActivity: Bool {
         didSet { defaults.set(usesSystemLiveActivity, forKey: Key.usesSystemLiveActivity) }
+    }
+
+    // Meetings that finished and haven't been looked at yet, so they are
+    // still marked as new after a restart.
+    var newMeetings: Set<UUID> {
+        get { Set((defaults.stringArray(forKey: Key.newMeetings) ?? []).compactMap(UUID.init(uuidString:))) }
+        set { defaults.set(newValue.map(\.uuidString), forKey: Key.newMeetings) }
     }
 
     static let transcriptionLanguages: [(code: String, name: String)] = [
@@ -119,7 +118,6 @@ final class AppSettings: ObservableObject {
         analysisModel = defaults.string(forKey: Key.analysisModel) ?? "deepseek/deepseek-v4-pro"
         analysisPrompt = defaults.string(forKey: Key.analysisPrompt) ?? AnalysisClient.defaultInstructions
         obsidianVaultPath = defaults.string(forKey: Key.obsidianVaultPath) ?? ""
-        showsIdleNotchBar = defaults.object(forKey: Key.showsIdleNotchBar) as? Bool ?? true
         showsNotchOverlay = defaults.object(forKey: Key.showsNotchOverlay) as? Bool
             ?? (hasCameraHousing ?? Self.builtInDisplayHasCameraHousing())
         usesSystemLiveActivity = defaults.object(forKey: Key.usesSystemLiveActivity) as? Bool ?? true

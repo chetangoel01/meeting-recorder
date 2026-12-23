@@ -39,16 +39,10 @@ struct MeetingLiveActivity: Widget {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if state.stage == .recording, let start = state.startedAt {
-                        // A timer Text claims all the width it is offered,
-                        // so it needs a fixed frame to stay visible.
-                        Text(start, style: .timer)
-                            .font(.title3.weight(.semibold).monospacedDigit())
+                    if let start = state.startedAt {
+                        RecordingTimer(start: start, width: 72)
+                            .font(.title3.weight(.semibold))
                             .foregroundStyle(.red)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.5)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 72, alignment: .trailing)
                             .padding(.trailing, 4)
                     }
                 }
@@ -62,42 +56,40 @@ struct MeetingLiveActivity: Widget {
             } minimal: {
                 StageSymbol(state: state)
             }
-            .keylineTint(state.stage == .recording ? .red : .accentColor)
+            .keylineTint(state.isRecording ? .red : .accentColor)
         }
     }
 }
 
 // MARK: - Pieces
 
+private extension MeetingActivityContent {
+    // A recording whose call has ended goes on until it is stopped.
+    var isRecording: Bool { stage == .recording || stage == .callEnded }
+}
+
 private struct StageSymbol: View {
     let state: MeetingActivityContent
 
     var body: some View {
         switch state.stage {
-        case .prompt:
+        case .question:
             Image(systemName: state.fromBrowser ? "globe" : "video.fill")
                 .foregroundStyle(.tint)
-        case .preparing:
+        case .starting:
             Image(systemName: "record.circle")
                 .foregroundStyle(.red)
-        case .recording:
-            Image(systemName: state.hasWarning ? "exclamationmark.triangle.fill" : "record.circle.fill")
-                .foregroundStyle(state.hasWarning ? .yellow : .red)
-                .symbolEffect(.pulse, isActive: !state.hasWarning)
-        case .saving, .analyzing:
+        case .recording, .callEnded:
+            Image(systemName: "record.circle.fill")
+                .foregroundStyle(.red)
+                .symbolEffect(.pulse, isActive: true)
+        case .saving:
             Image(systemName: "progress.indicator")
                 .symbolEffect(.variableColor.iterative, isActive: true)
-        case .transcribing:
-            if let progress = state.progress {
-                ProgressView(value: progress)
-                    .progressViewStyle(.circular)
-            } else {
-                Image(systemName: "progress.indicator")
-            }
-        case .completed:
+        case .saved:
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(.green)
-        case .failed:
+        case .cannotRecord:
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.yellow)
         }
@@ -110,25 +102,50 @@ private struct CompactTrailing: View {
     var body: some View {
         switch state.stage {
         case .recording:
-            if let start = state.startedAt {
-                Text(start, style: .timer)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 44, alignment: .trailing)
+            HStack(spacing: 4) {
+                MicrophoneMark(microphone: state.microphone)
+                if let start = state.startedAt {
+                    RecordingTimer(start: start, width: 44)
+                }
             }
-        case .transcribing:
-            Text(state.detail)
-                .monospacedDigit()
-        case .prompt:
+        case .question:
             Text(state.title)
                 .lineLimit(1)
                 .frame(maxWidth: 80)
-        default:
+        case .starting, .callEnded, .saving, .saved, .cannotRecord:
             Text(state.title)
                 .lineLimit(1)
                 .frame(maxWidth: 96)
+        }
+    }
+}
+
+// The system runs this timer. Its Text claims all the width it is offered, so
+// it needs a fixed frame to stay visible; after an hour it shrinks to fit.
+private struct RecordingTimer: View {
+    let start: Date
+    let width: CGFloat
+    var alignment = Alignment.trailing
+
+    var body: some View {
+        Text(start, style: .timer)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
+            .frame(width: width, alignment: alignment)
+    }
+}
+
+// Only there when the microphone isn't part of the recording.
+private struct MicrophoneMark: View {
+    let microphone: MeetingActivityContent.Microphone
+
+    var body: some View {
+        if microphone != .on {
+            Image(systemName: "microphone.slash.fill")
+                .foregroundStyle(microphone == .problem ? .yellow : .white)
+                .accessibilityLabel("Microphone off")
         }
     }
 }
@@ -147,39 +164,37 @@ private struct DetailLine: View {
     }
 }
 
-// The same two or three controls the camera overlay offers for each state.
+// The same controls the camera overlay offers for each moment.
 private struct ActionRow: View {
     let state: MeetingActivityContent
 
     var body: some View {
         HStack(spacing: 8) {
             switch state.stage {
-            case .prompt:
-                button("Not a Meeting", "xmark", .notAMeeting)
+            case .question:
+                button("Don’t Record", "xmark", .dontRecord)
                 prominent("Record", "record.circle", .record)
             case .recording:
-                button(
-                    state.microphoneOn ? "Mute Microphone" : "Unmute Microphone",
-                    state.microphoneOn ? "mic.fill" : "mic.slash.fill",
-                    .toggleMicrophone
-                )
+                // A missing microphone can't be switched on from here; the
+                // line under the name says what is wrong with it.
+                if state.microphone != .problem {
+                    button(
+                        state.microphone == .on ? "Turn Microphone Off" : "Turn Microphone On",
+                        state.microphone == .on ? "microphone.fill" : "microphone.slash.fill",
+                        .toggleMicrophone
+                    )
+                }
                 prominent("Stop", "stop.fill", .stop, tint: .red)
-            case .completed:
-                button("Copy Transcript", "doc.on.doc", .copyTranscript)
+            case .callEnded:
+                button("Keep Recording", "xmark", .keepRecording)
+                prominent("Stop", "stop.fill", .stop, tint: .red)
+            case .cannotRecord:
                 button("Dismiss", "xmark", .dismiss)
-            case .failed:
-                if state.needsSettings {
-                    prominent("Settings", "key.fill", .openSettings)
-                } else if state.canRetry {
-                    prominent("Retry", "arrow.clockwise", .retry)
-                    button("Show Audio", "waveform", .revealAudio)
+                if state.offersSystemAudio {
+                    prominent("Allow…", "lock.open.fill", .allowSystemAudio)
                 }
-                button("Dismiss", "xmark", .dismiss)
-            case .preparing, .saving, .transcribing, .analyzing:
-                if let progress = state.progress {
-                    ProgressView(value: progress)
-                        .tint(.accentColor)
-                }
+            case .starting, .saving, .saved:
+                EmptyView()
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -222,9 +237,9 @@ private struct MeetingActivityBanner: View {
                     Text(state.title)
                         .font(.headline)
                         .lineLimit(1)
-                    if state.stage == .recording, let start = state.startedAt {
-                        Text(start, style: .timer)
-                            .font(.headline.monospacedDigit())
+                    if let start = state.startedAt {
+                        RecordingTimer(start: start, width: 60, alignment: .leading)
+                            .font(.headline)
                             .foregroundStyle(.red)
                     }
                 }

@@ -1,49 +1,106 @@
 import AppKit
+import Combine
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notchController: NotchPanelController?
     private var notifier: SystemNotifier?
     private var liveActivity: LiveActivityPresenter?
+    private var cancellables = Set<AnyCancellable>()
+    // Files the app was opened with, until the model has read its queue.
+    private var pendingOpens: [URL] = []
+    private var hasStarted = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         if AppRelocator.offerMoveIfNeeded() { return }
-        notchController = NotchPanelController(model: .shared)
+        let model = AppModel.shared
+        notchController = NotchPanelController(model: model)
         notchController?.show()
-        notifier = SystemNotifier(model: .shared)
+        notifier = SystemNotifier(model: model)
         notifier?.start()
-        liveActivity = LiveActivityPresenter(model: .shared)
+        liveActivity = LiveActivityPresenter(model: model)
         liveActivity?.start()
-        AppModel.shared.start()
+        showInDockWhileLibraryIsOpen(model)
+        model.start()
+        hasStarted = true
+        for url in pendingOpens { model.importMeeting(from: url) }
+        pendingOpens = []
     }
 
     // Finder "Open With", drag-to-Dock, and `open -a` all land here. Each
-    // file becomes a job in the background queue; files that arrive while a
-    // recording is being captured or saved wait until it is done.
-    @MainActor
+    // file becomes a job in the background queue, also while recording.
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        pendingOpens.append(contentsOf: urls)
-        drainPendingOpens()
-    }
-
-    private var pendingOpens: [URL] = []
-
-    @MainActor
-    private func drainPendingOpens() {
-        guard !pendingOpens.isEmpty else { return }
-        guard AppModel.shared.canStartWork else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.drainPendingOpens() }
+        guard hasStarted else {
+            pendingOpens += urls
             return
         }
-        let urls = pendingOpens
-        pendingOpens.removeAll()
-        for url in urls {
-            AppModel.shared.importMeeting(from: url)
-        }
+        for url in urls { AppModel.shared.importMeeting(from: url) }
+    }
+
+    // MARK: - Windows
+
+    // Opening the app again, from Finder, Spotlight or the Dock, shows the
+    // library. It's the way in when the menu bar icon is hidden or behind
+    // the camera.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        AppModel.shared.openLibrary()
+        return false
+    }
+
+    // With its library open the app is an app like any other: its menus are
+    // in the menu bar and its icon is in the Dock.
+    private func showInDockWhileLibraryIsOpen(_ model: AppModel) {
+        model.$libraryIsOpen
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { isOpen in
+                NSApp.setActivationPolicy(isOpen ? .regular : .accessory)
+                // The menu bar only takes over the app's menus once it is
+                // activated under its new policy.
+                if isOpen { NSApp.activate(ignoringOtherApps: true) }
+            }
+            .store(in: &cancellables)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    // MARK: - Quitting
+
+    // Quitting in the middle of a meeting would leave its end unrecorded, so
+    // it asks first and then saves what there is.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let model = AppModel.shared
+        guard model.isCapturing else { return .terminateNow }
+        if case let .recording(session) = model.phase, !isLoggingOut, !confirmsQuitting(session) {
+            return .terminateCancel
+        }
+        Task {
+            await model.finishBeforeQuitting()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    private func confirmsQuitting(_ session: RecordingSession) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Stop recording and quit?"
+        alert.informativeText = """
+            \(session.candidate.hasOwnName ? "“\(session.name)”" : "Your meeting") is still being recorded. \
+            The recording so far is saved, and its notes are written the next time you open Meeting Recorder.
+            """
+        alert.addButton(withTitle: "Stop and Quit")
+        alert.addButton(withTitle: "Keep Recording").keyEquivalent = "\u{1b}"
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    // Logging out, restarting and shutting down have already been confirmed,
+    // and an alert would hold them up. The recording is saved without asking.
+    private var isLoggingOut: Bool {
+        NSAppleEventManager.shared().currentAppleEvent?
+            .attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) != nil
     }
 }

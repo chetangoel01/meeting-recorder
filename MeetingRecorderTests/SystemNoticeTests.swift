@@ -2,23 +2,18 @@ import XCTest
 @testable import MeetingRecorder
 
 final class SystemNoticeTests: XCTestCase {
-    private let browserCall = MeetingCandidate(
-        id: "browser:arc",
-        appName: "Arc",
-        bundleIdentifier: nil,
-        processIdentifier: nil,
-        trigger: .browser
-    )
+    private func call(event: String? = nil, trigger: MeetingCandidate.Trigger = .browser) -> MeetingCandidate {
+        MeetingCandidate(
+            id: "browser:arc",
+            appName: "Arc",
+            bundleIdentifier: nil,
+            processIdentifier: nil,
+            trigger: trigger,
+            event: event.map { MatchedCalendarEvent(title: $0, attendees: [], calendarName: nil) }
+        )
+    }
 
-    private let calendarEvent = MeetingCandidate(
-        id: "calendar:standup",
-        appName: "Standup",
-        bundleIdentifier: nil,
-        processIdentifier: nil,
-        trigger: .calendar
-    )
-
-    private func record(title: String = "Standup") -> TranscriptRecord {
+    private func record(title: String = "Standup", analysis: String? = "## Summary\n\nWe met.") -> TranscriptRecord {
         TranscriptRecord(
             id: UUID(),
             title: title,
@@ -26,7 +21,7 @@ final class SystemNoticeTests: XCTestCase {
             startedAt: .now,
             duration: 600,
             text: "…",
-            analysis: nil,
+            analysis: analysis,
             cost: nil,
             attendees: [],
             markdownURL: URL(filePath: "/tmp/standup.md"),
@@ -35,83 +30,138 @@ final class SystemNoticeTests: XCTestCase {
         )
     }
 
-    func testPromptAsksAQuestionAndNamesTheCall() throws {
-        let notice = try XCTUnwrap(SystemNotice.forPhase(.prompt(browserCall)))
-        XCTAssertEqual(notice.kind, .prompt)
-        XCTAssertEqual(notice.title, "Record this meeting?")
-        XCTAssertEqual(notice.body, "Arc call detected.")
-        XCTAssertTrue(notice.playsSound)
-
-        let calendar = try XCTUnwrap(SystemNotice.forPhase(.prompt(calendarEvent)))
-        XCTAssertEqual(calendar.body, "Standup is starting.")
+    private func job(_ kind: MeetingFailure.Kind, event: String? = "Standup") -> ProcessingJob {
+        ProcessingJob(
+            session: RecordingSession(candidate: call(event: event), startedAt: .now),
+            source: .recording(RecordingArtifacts(combinedURL: URL(filePath: "/tmp/a.m4a"), microphoneURL: nil, systemURL: nil)),
+            state: .failed(message: MeetingFailure(kind).message)
+        )
     }
 
-    func testSavedNotesCarryTheRecordToOpen() throws {
-        let saved = record()
-        let notice = try XCTUnwrap(SystemNotice.forPhase(.completed(saved)))
-        XCTAssertEqual(notice.kind, .saved)
-        XCTAssertEqual(notice.body, "Standup")
-        XCTAssertEqual(notice.recordID, saved.id)
-        XCTAssertFalse(notice.playsSound, "a routine success should not make a sound")
+    func testTheQuestionLeadsWithTheMeeting() {
+        let named = SystemNotice.question(call(event: "Weekly Product Sync"))
+        XCTAssertEqual(named.title, "Weekly Product Sync")
+        XCTAssertEqual(named.body, "Record this call in Arc?")
+        XCTAssertEqual(named.actions, [.record, .dontRecord])
+        XCTAssertTrue(named.playsSound)
+
+        let unnamed = SystemNotice.question(call())
+        XCTAssertEqual(unnamed.title, "Arc Call")
+        XCTAssertEqual(unnamed.body, "Record this call?")
     }
 
-    func testOnlyFailuresWithAudioOfferARetry() throws {
-        let withAudio = try XCTUnwrap(SystemNotice.forPhase(.failed(message: "Network", audioURL: URL(filePath: "/tmp/a.m4a"))))
-        XCTAssertEqual(withAudio.kind, .failedRetryable)
-        let withoutAudio = try XCTUnwrap(SystemNotice.forPhase(.failed(message: "Denied", audioURL: nil)))
-        XCTAssertEqual(withoutAudio.kind, .failed)
-        XCTAssertEqual(withoutAudio.body, "Denied")
+    // It says what there is to read, never "notes saved" when there are none.
+    func testAFinishedMeetingSaysWhatExists() {
+        let written = SystemNotice.finished(record())
+        XCTAssertEqual(written.title, "Standup")
+        XCTAssertEqual(written.body, "Your notes are ready.")
+        XCTAssertEqual(written.actions, [.copyNotes])
+        XCTAssertFalse(written.playsSound, "a routine success should not make a sound")
+
+        let transcriptOnly = SystemNotice.finished(record(analysis: nil))
+        XCTAssertEqual(transcriptOnly.body, "Your transcript is ready.")
+        XCTAssertEqual(transcriptOnly.actions, [.copyTranscript])
+
+        let failed = SystemNotice.finished(record(analysis: AnalysisPlaceholder.unavailable(MeetingFailure(.outOfCredits).message)))
+        XCTAssertEqual(
+            failed.body,
+            "The transcript is ready, but the notes couldn’t be written because OpenRouter is out of credits."
+        )
+        XCTAssertEqual(failed.actions, [.fix(.addCredits), .tryAgain])
+        XCTAssertTrue(failed.playsSound)
+
+        let skipped = SystemNotice.finished(record(analysis: AnalysisPlaceholder.skipped))
+        XCTAssertEqual(skipped.actions, [.fix(.addAPIKey), .tryAgain])
     }
 
-    // Ongoing work belongs to the menu bar item, not to a stream of banners.
-    func testOngoingPhasesPostNothing() {
-        let session = RecordingSession(candidate: browserCall, startedAt: .now)
-        let quiet: [RecorderPhase] = [
-            .idle, .preparing(browserCall), .recording(session), .saving,
-            .transcribing(progress: 0.4), .analyzing,
+    func testAFailureSaysWhyAndThatTheRecordingIsSafe() {
+        let rejected = job(.keyRejected)
+        let notice = SystemNotice.unfinished(rejected, failure: MeetingFailure(.keyRejected))
+        XCTAssertEqual(notice.title, "Standup")
+        XCTAssertEqual(
+            notice.body,
+            "It wasn’t transcribed because OpenRouter didn’t accept the API key. The recording is safe."
+        )
+        XCTAssertEqual(notice.actions, [.fix(.updateAPIKey), .tryAgain])
+        XCTAssertEqual(notice.target, .unfinished(rejected.id))
+
+        let half = SystemNotice.unfinished(job(.partialRecording), failure: MeetingFailure(.partialRecording))
+        XCTAssertEqual(half.actions, [.transcribeAnyway])
+    }
+
+    // Two meetings that finish close together both stay readable.
+    func testEveryMeetingHasItsOwnNotification() {
+        XCTAssertNotEqual(SystemNotice.finished(record()).identifier, SystemNotice.finished(record()).identifier)
+        XCTAssertEqual(SystemNotice.question(call()).identifier, SystemNotice.question(call(event: "Other")).identifier)
+    }
+
+    func testTheMicrophoneIsOnlyMentionedWhenSomethingIsWrong() throws {
+        XCTAssertNil(SystemNotice.microphone(.on))
+        XCTAssertNil(SystemNotice.microphone(.off), "switched off on purpose")
+        XCTAssertNil(SystemNotice.microphone(.reconnecting))
+        XCTAssertEqual(try XCTUnwrap(SystemNotice.microphone(.disconnected)).title, "Microphone Disconnected")
+        XCTAssertEqual(try XCTUnwrap(SystemNotice.microphone(.notAllowed)).actions, [.fix(.allowMicrophone)])
+    }
+
+    func testARecordingThatCannotStartOffersTheFix() {
+        let notice = SystemNotice.cannotRecord(.systemAudioOff)
+        XCTAssertEqual(notice.title, "Can’t Record Yet")
+        XCTAssertEqual(notice.actions, [.fix(.allowSystemAudio)])
+        XCTAssertEqual(SystemNotice.cannotRecord(.noDisplay).actions, [])
+    }
+
+    // macOS shows no buttons for a category it hasn't been told about.
+    func testEveryNoticeUsesAKnownSetOfButtons() {
+        let known = Set(SystemNotice.actionSets.map(SystemNotice.category(for:)))
+        var notices = [
+            SystemNotice.question(call()),
+            .callEnded(RecordingSession(candidate: call(), startedAt: .now)),
+            .cannotRecord(.systemAudioOff), .cannotRecord(.noDisplay),
+            .finished(record()), .finished(record(analysis: nil)),
+            .notImported("board.txt", reason: "It couldn’t be read."),
         ]
-        for phase in quiet {
-            XCTAssertNil(SystemNotice.forPhase(phase), "\(phase)")
+        notices += [MicrophoneState.disconnected, .missing, .notAllowed].compactMap(SystemNotice.microphone)
+        for kind in MeetingFailure.Kind.known {
+            let failure = MeetingFailure(kind)
+            notices.append(.unfinished(job(kind), failure: failure))
+            notices.append(.finished(record(analysis: AnalysisPlaceholder.unavailable(failure.message))))
+        }
+        for notice in notices {
+            XCTAssertTrue(known.contains(notice.category), notice.category)
+        }
+        XCTAssertEqual(known.count, SystemNotice.actionSets.count)
+    }
+
+    func testOnlyLiveMomentsDependOnTheScreen() {
+        XCTAssertTrue(SystemNotice.question(call()).isLiveMoment)
+        XCTAssertTrue(SystemNotice.callEnded(RecordingSession(candidate: call(), startedAt: .now)).isLiveMoment)
+        XCTAssertFalse(SystemNotice.finished(record()).isLiveMoment)
+        XCTAssertFalse(SystemNotice.unfinished(job(.offline), failure: MeetingFailure(.offline)).isLiveMoment)
+    }
+
+    // Live moments only need words when something is asked or wrong.
+    func testOnlyQuestionsAndProblemsAreWorthALiveNotice() {
+        let session = RecordingSession(candidate: call(), startedAt: .now)
+        XCTAssertEqual(SystemNotice.live(.question(call()))?.topic, .question)
+        XCTAssertEqual(SystemNotice.live(.callEnded(session))?.topic, .callEnded)
+        XCTAssertEqual(SystemNotice.live(.cannotRecord(.systemAudioOff))?.topic, .capture)
+        XCTAssertEqual(SystemNotice.live(.recording(session, microphone: .disconnected))?.topic, .microphone)
+        for quiet: LiveMoment? in [
+            nil, .starting(call()), .recording(session, microphone: .on), .recording(session, microphone: .off),
+            .saving(session), .saved(next: "Writing notes…"),
+        ] {
+            XCTAssertNil(SystemNotice.live(quiet))
         }
     }
 
-    // A newer result replaces the last one instead of stacking up.
-    func testResultsShareOneSlotAndPromptsAnother() throws {
-        let saved = try XCTUnwrap(SystemNotice.forPhase(.completed(record())))
-        let failed = try XCTUnwrap(SystemNotice.forPhase(.failed(message: "x", audioURL: nil)))
-        let prompt = try XCTUnwrap(SystemNotice.forPhase(.prompt(browserCall)))
-        XCTAssertEqual(saved.identifier, failed.identifier)
-        XCTAssertNotEqual(saved.identifier, prompt.identifier)
-        XCTAssertEqual(SystemNotice.forRecordingWarning("Mic missing").identifier, "warning")
-    }
-
-    @MainActor
-    func testOverlayDefaultsOnOnlyWithACameraHousing() {
-        let suite = { UserDefaults(suiteName: "SystemNoticeTests-\(UUID().uuidString)")! }
-        XCTAssertTrue(AppSettings(defaults: suite(), hasCameraHousing: true).showsNotchOverlay)
-        XCTAssertFalse(AppSettings(defaults: suite(), hasCameraHousing: false).showsNotchOverlay)
-    }
-
-    func testOverlayTakesLiveMomentsAndNotificationsKeepResults() throws {
-        let prompt = try XCTUnwrap(SystemNotice.forPhase(.prompt(browserCall)))
-        let saved = try XCTUnwrap(SystemNotice.forPhase(.completed(record())))
-        XCTAssertFalse(prompt.isPosted(withOverlay: true))
-        XCTAssertTrue(prompt.isPosted(withOverlay: false))
-        XCTAssertTrue(saved.isPosted(withOverlay: true))
-        XCTAssertFalse(SystemNotice.forRecordingWarning("x").isPosted(withOverlay: true))
-        // The overlay already announced the result; it goes quietly to
-        // Notification Center instead of a second banner.
-        XCTAssertFalse(saved.bannerShown(withOverlay: true))
-        XCTAssertTrue(saved.bannerShown(withOverlay: false))
-    }
-}
-
-final class MenuBarTimerTests: XCTestCase {
-    func testElapsedTextReadsLikeAClock() {
-        XCTAssertEqual(MenuBarIcon.elapsedText(0), "0:00")
-        XCTAssertEqual(MenuBarIcon.elapsedText(65.9), "1:05")
-        XCTAssertEqual(MenuBarIcon.elapsedText(3_725), "1:02:05")
-        XCTAssertEqual(MenuBarIcon.elapsedText(-3), "0:00")
+    // A notification can be clicked after the app has been quit.
+    func testATargetSurvivesTheTripThroughTheNotification() {
+        for target: SystemNotice.Target in [.meeting(UUID()), .unfinished(UUID()), .library] {
+            XCTAssertEqual(SystemNotice.Target(text: target.text), target)
+        }
+        for text in ["", "meeting", "meeting/", "meeting/not-an-id", "library/\(UUID())", "settings"] {
+            XCTAssertNil(SystemNotice.Target(text: text), text)
+        }
     }
 }
 
