@@ -56,16 +56,16 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Meeting Recorder captures the other participants so it can create your transcript.</string>
+	<string>Meeting Recorder records everyone else on the call.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Meeting Recorder can use meeting links in your calendar as a backup reminder.</string>
+	<string>Meeting Recorder names your recordings after their events, lists who was there, and asks when an event with a call link begins.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>MIT license. © 2026 Chetan Goel.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Meeting Recorder captures your voice as part of the meeting transcript.</string>
+	<string>Meeting Recorder records your side of the call.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>Meeting Recorder needs system audio access to capture the people speaking in your meeting.</string>
+	<string>Meeting Recorder records the sound of the call. It doesn’t save any picture of your screen.</string>
 </dict>
 </plist>

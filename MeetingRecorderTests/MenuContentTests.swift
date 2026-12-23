@@ -105,7 +105,7 @@ final class MenuContentTests: XCTestCase {
         }
         XCTAssertEqual(content.sections[0].header, "Finish Setting Up")
         XCTAssertEqual(content.sections[0].items.map(\.command), [
-            .fix(.allowSystemAudio), .fix(.allowMicrophone), .fix(.addAPIKey),
+            .fix(.allowSystemAudio), .fix(.allowMicrophone), .fix(.signIn),
         ])
         XCTAssertEqual(content.sections[1].items, [
             MenuItem(title: "Start Recording", command: .start, isEnabled: false),
@@ -147,7 +147,7 @@ final class MenuContentTests: XCTestCase {
             $0.hasAPIKey = false
             $0.queue = queue(job("Zoom", .failed(message: MeetingFailure(.keyMissing).message)))
         }
-        let fixes = content.sections.flatMap(\.items).filter { $0.command == .fix(.addAPIKey) }
+        let fixes = content.sections.flatMap(\.items).filter { $0.command == .fix(.signIn) }
         XCTAssertEqual(fixes.count, 1)
     }
 

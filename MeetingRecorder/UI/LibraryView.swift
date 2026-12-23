@@ -24,15 +24,15 @@ struct LibraryView: View {
             MeetingDetailView(model: model, library: library, list: list, shown: shown)
         }
         .onAppear {
-            model.libraryIsOpen = true
+            model.openWindows.insert(.library)
             model.reloadTranscripts()
-            showRequestedMeeting()
+            selectVisibleMeeting()
         }
         .onDisappear {
-            model.libraryIsOpen = false
+            model.openWindows.remove(.library)
             model.meetingInFront = nil
         }
-        .onChange(of: model.libraryOpenRequest) { showRequestedMeeting() }
+        .onChange(of: model.requestedMeeting, initial: true) { showRequestedMeeting() }
         .onChange(of: library.scope) { selectVisibleMeeting() }
         .onChange(of: library.search) { selectVisibleMeeting() }
         .onChange(of: appearsActive ? shown : nil, initial: true) { _, meeting in
@@ -68,15 +68,13 @@ struct LibraryView: View {
         )
     }
 
-    // The one a notification or the menu asked for, or else the latest.
+    // The one a notification or the menu asked for.
     private func showRequestedMeeting() {
-        if let meeting = model.requestedMeeting {
-            library.scope = .all
-            library.search = ""
-            library.selection = meeting
-        } else {
-            selectVisibleMeeting()
-        }
+        guard let meeting = model.requestedMeeting else { return }
+        model.requestedMeeting = nil
+        library.scope = .all
+        library.search = ""
+        library.selection = meeting
     }
 
     private func selectVisibleMeeting() {

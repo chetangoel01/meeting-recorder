@@ -65,15 +65,26 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertEqual(CostEstimate.notesPerMeetingHour(.free), 0)
     }
 
-    func testLabels() {
-        XCTAssertEqual(CostEstimate.dollars(0), "Free")
-        XCTAssertEqual(CostEstimate.dollars(0.0004), "<$0.001")
-        XCTAssertEqual(CostEstimate.dollars(0.054), "$0.054")
-        XCTAssertEqual(CostEstimate.dollars(1.2), "$1.20")
-        XCTAssertEqual(CostEstimate.priceLabel(.perSecond(0.0000075)), "$0.027 per hour of audio")
-        XCTAssertEqual(CostEstimate.priceLabel(.perToken(prompt: 0.000003, completion: 0.000015)),
-                       "$3.00 in · $15.00 out per million tokens")
-        XCTAssertEqual(CostEstimate.perMillion(0.000000696), "$0.70")
-        XCTAssertEqual(CostEstimate.perMillion(0.00000002), "$0.020")
+    func testTheTotalIsForTranscriptAndNotes() throws {
+        let whisper = ModelPricing.perSecond(0.0000075)
+        let text = ModelPricing.perToken(prompt: 0.000003, completion: 0.000015)
+
+        XCTAssertEqual(try XCTUnwrap(CostEstimate.oneHourMeeting(transcription: whisper, notes: text)), 0.1245, accuracy: 0.0001)
+        // Notes are switched off.
+        XCTAssertEqual(try XCTUnwrap(CostEstimate.oneHourMeeting(transcription: whisper, notes: nil)), 0.054, accuracy: 0.0001)
+        XCTAssertNil(CostEstimate.oneHourMeeting(transcription: whisper, notes: .unknown))
+        XCTAssertNil(CostEstimate.oneHourMeeting(transcription: .unknown, notes: text))
+    }
+
+    func testCostsAreRoundedToWhatAnEstimateIsWorth() {
+        let locale = Locale(identifier: "en_US")
+        XCTAssertEqual(CostEstimate.label(0.0745, locale: locale), "About $0.07")
+        XCTAssertEqual(CostEstimate.label(1.2, locale: locale), "About $1.20")
+        XCTAssertEqual(CostEstimate.label(0.0004, locale: locale), "Less than $0.01")
+        XCTAssertEqual(CostEstimate.label(0, locale: locale), "Free")
+
+        XCTAssertEqual(CostEstimate.menuLabel(0.054, locale: locale), "About $0.05 per hour of meeting")
+        XCTAssertEqual(CostEstimate.menuLabel(0, locale: locale), "Free")
+        XCTAssertEqual(CostEstimate.menuLabel(nil, locale: locale), "Price not listed")
     }
 }

@@ -11,10 +11,10 @@ extension AppModel {
             microphone: microphone,
             microphoneName: microphoneName,
             callAudioIncluded: systemAudioIncluded,
-            canRecordCallAudio: screenAuthorized,
+            canRecordCallAudio: systemAudioAccess == .allowed,
             // Someone who refused the microphone has decided. The menu says
             // so while recording, but doesn't keep asking.
-            canRecordMicrophone: microphoneAccessState != .notAsked,
+            canRecordMicrophone: microphoneAccess != .notAsked,
             hasAPIKey: hasAPIKey,
             queue: processingQueue,
             recent: MeetingList.finished(transcripts, queue: processingQueue).prefix(3).map { record in

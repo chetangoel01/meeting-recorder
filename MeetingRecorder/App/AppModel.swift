@@ -15,13 +15,27 @@ enum ProcessingError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingAPIKey:
-            return "Add your OpenRouter API key in Settings to transcribe. The audio has been kept."
+            return "You aren’t signed in to OpenRouter."
         case .unreadableTranscript:
             return "The file is empty or isn’t plain text."
         case .unsupportedFile:
             return "Only audio, video and text files can be imported."
         }
     }
+}
+
+// The windows the app can open by itself. The menu bar has no window.
+enum AppWindow: String, Sendable {
+    case library = "transcripts"
+    case welcome
+    case settings
+}
+
+enum SettingsTab: Hashable, Sendable {
+    case general
+    case recording
+    case transcription
+    case notes
 }
 
 // Something that went wrong in the library window.
@@ -54,13 +68,10 @@ final class AppModel: ObservableObject {
     // beside a recording, and asked about once nothing is in the way.
     @Published private(set) var otherCall: MeetingCandidate?
     @Published private(set) var hasAPIKey = false
-    @Published private(set) var microphoneAuthorized = false
-    @Published private(set) var screenAuthorized = false
-    @Published private(set) var calendarAuthorized = false
-    @Published private(set) var microphoneAccessState: AccessState = .notAsked
-    @Published private(set) var screenAccessState: AccessState = .notAsked
-    @Published private(set) var calendarAccessState: AccessState = .notAsked
-    @Published private(set) var notificationAccessState: AccessState = .notAsked
+    @Published private(set) var microphoneAccess = AccessState.notAsked
+    @Published private(set) var systemAudioAccess = AccessState.notAsked
+    @Published private(set) var calendarAccess = AccessState.notAsked
+    @Published private(set) var notificationAccess = AccessState.notAsked
     @Published private(set) var microphoneIncluded = true
     @Published private(set) var systemAudioIncluded = true
     @Published private(set) var notchCollapsed = false
@@ -78,18 +89,20 @@ final class AppModel: ObservableObject {
     let notices = PassthroughSubject<SystemNotice, Never>()
     // Notifications about something that has been dealt with since.
     let settledNotices = PassthroughSubject<SystemNotice.Topic, Never>()
-    // Bumped when Settings should open on its own (first launch, missing
-    // permissions). The menu bar label observes it and calls openSettings:
-    // SwiftUI removed the showSettingsWindow: action route in macOS 14.
-    @Published private(set) var settingsOpenRequest = 0
-    // Bumped to open the library from outside a view (a notification, the
-    // menu); requestedMeeting is what to select there, if anything.
-    @Published private(set) var libraryOpenRequest = 0
-    @Published private(set) var requestedMeeting: UUID?
+    // A window to open from outside a view: from a notification, the menu,
+    // the overlay, or at launch. Only views can open windows, so the menu bar
+    // label does it, the one view that is always there.
+    @Published var requestedWindow: AppWindow?
+    // What to show in it. Each window takes its own request when it's there.
+    @Published var requestedMeeting: UUID?
+    @Published var requestedSettings: SettingsTab?
+    @Published var openWindows: Set<AppWindow> = []
     // Finished since the user last looked at them.
     @Published private(set) var newMeetings: Set<UUID> = []
     @Published var libraryAlert: LibraryAlert?
-    @Published var libraryIsOpen = false
+    // What macOS says about the login item. It can be switched off in System
+    // Settings, too.
+    @Published private(set) var opensAtLogin = false
     // The meeting the user is reading at this moment. What happens to it
     // needs no notification.
     var meetingInFront: UUID? {
@@ -140,19 +153,23 @@ final class AppModel: ObservableObject {
         return settings.analysisEnabled ? "Writing notes…" : "Transcribing…"
     }
 
-    // Something only the user can fix. Someone who refused the microphone
-    // has decided, so that alone doesn't ask for attention.
-    var needsAttention: Bool {
-        !processingQueue.failed.isEmpty
-            || !hasAPIKey
-            || !screenAuthorized
-            || microphoneAccessState == .notAsked
-    }
+    // Everything a meeting needs, from the first word to its notes. Someone
+    // who refused the microphone has decided, so that alone isn't missing.
+    var isSetUp: Bool { canRecord && hasAPIKey }
+
+    // Without system audio there is nothing to record.
+    var canRecord: Bool { systemAudioAccess == .allowed && microphoneAccess != .notAsked }
+
+    // Something only the user can fix.
+    var needsAttention: Bool { !processingQueue.failed.isEmpty || !isSetUp }
 
     // A new recording can start: nothing is being asked, captured or saved.
     var canStartRecording: Bool { phase.isAvailable }
 
+    var libraryIsOpen: Bool { openWindows.contains(.library) }
+
     let settings: AppSettings
+    let account: OpenRouterAccount
 
     let store: TranscriptStore
     private let recorder: ScreenAudioRecorder
@@ -171,6 +188,7 @@ final class AppModel: ObservableObject {
     private var processingWorker: Task<Void, Never>?
     // Takes a passing state (saved, couldn't start) off the screen again.
     private var expiry: Task<Void, Never>?
+    private var appSwitches: AnyCancellable?
 
     private lazy var activityMonitor = MeetingActivityMonitor(
         handler: { [weak self] candidate in
@@ -196,7 +214,8 @@ final class AppModel: ObservableObject {
         store: TranscriptStore = TranscriptStore(),
         transcriptionClient: TranscriptionClient = TranscriptionClient(),
         analysisClient: AnalysisClient = AnalysisClient(),
-        settings: AppSettings = AppSettings()
+        settings: AppSettings = AppSettings(),
+        account: OpenRouterAccount = OpenRouterAccount()
     ) {
 #if DEBUG
         // Screenshot/demo isolation: point the whole store at a scratch root.
@@ -213,6 +232,7 @@ final class AppModel: ObservableObject {
         self.transcriptionClient = transcriptionClient
         self.analysisClient = analysisClient
         self.settings = settings
+        self.account = account
         recorder = ScreenAudioRecorder(store: self.store)
     }
 
@@ -224,7 +244,7 @@ final class AppModel: ObservableObject {
         reloadTranscripts()
         // Meetings deleted in Finder since then aren't news either.
         newMeetings = settings.newMeetings.intersection(transcripts.map(\.id))
-        refreshPermissionState()
+        refreshAccess()
         recorder.failureHandler = { [weak self] error in
             self?.activeRecordingDidFail(error)
         }
@@ -239,21 +259,18 @@ final class AppModel: ObservableObject {
         recoverOrphanedRecordings()
         runProcessingQueue()
         activityMonitor.start()
+        account.keyChanged = { [weak self] isAccepted in self?.keyDidChange(isAccepted: isAccepted) }
+        // Set up in an earlier version, so there is nothing to welcome to.
+        if isSetUp { settings.hasSeenWelcome = true }
+        // Access is given and taken away in System Settings, which doesn't
+        // tell. The user is about to come back from there.
+        appSwitches = NSWorkspace.shared.notificationCenter
+            .publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .sink { [weak self] _ in
+                guard let self, !self.isSetUp else { return }
+                self.refreshAccess()
+            }
         runCaptureHarnessIfRequested()
-
-        if settings.launchAtLogin {
-            setLaunchAtLogin(true)
-        }
-        if settings.calendarBackup {
-            Task { await enableCalendarBackup() }
-        }
-
-        // The calendar only helps with names and reminders. Someone who
-        // refused it isn't asked again, by Settings or otherwise.
-        let isDemo = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--demo-") }
-        if !isDemo, !hasAPIKey || !microphoneAuthorized || !screenAuthorized {
-            settingsOpenRequest += 1
-        }
 
 #if DEBUG
         if let demo = Self.demoPhase() { phase = demo }
@@ -332,7 +349,7 @@ final class AppModel: ObservableObject {
 
     // What the calendar says about a meeting that starts now.
     private func named(_ candidate: MeetingCandidate) -> MeetingCandidate {
-        guard candidate.event == nil, settings.calendarBackup,
+        guard candidate.event == nil, settings.usesCalendar,
               let event = calendarMonitor.eventStarting(near: .now)
         else { return candidate }
         var named = candidate
@@ -391,6 +408,9 @@ final class AppModel: ObservableObject {
         phase = .preparing(candidate)
         activityMonitor.setRecording(true)
         Task {
+            // Pressing Record is the best moment to be asked, for someone who
+            // hasn't been yet.
+            if microphoneAccess == .notAsked { await requestMicrophoneAccess() }
             do {
                 try await recorder.start(candidate: candidate, microphoneID: settings.microphoneID)
                 phase = .recording(RecordingSession(candidate: candidate, startedAt: .now))
@@ -617,15 +637,27 @@ final class AppModel: ObservableObject {
         phase = .idle
     }
 
-    // Settings opens from the menu bar label, the one view that can always
-    // reach openSettings; the notch asks for it through the same counter.
-    func openSettings() {
-        settingsOpenRequest += 1
+    // MARK: - Windows
+
+    func openSettings(_ tab: SettingsTab? = nil) {
+        requestedSettings = tab
+        requestedWindow = .settings
     }
 
     func openLibrary(selecting meeting: UUID? = nil) {
         requestedMeeting = meeting
-        libraryOpenRequest += 1
+        requestedWindow = .library
+    }
+
+    // What opening the app shows: its library, or how to get started.
+    func openFirstWindow() {
+        if settings.hasSeenWelcome { openLibrary() } else { requestedWindow = .welcome }
+    }
+
+    func finishWelcome(opensAtLogin: Bool) {
+        settings.hasSeenWelcome = true
+        setOpensAtLogin(opensAtLogin)
+        openLibrary()
     }
 
     // MARK: - Notifications
@@ -637,7 +669,7 @@ final class AppModel: ObservableObject {
 
     func refreshNotificationAccess() async {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
-        notificationAccessState = switch settings.authorizationStatus {
+        notificationAccess = switch settings.authorizationStatus {
         case .authorized, .provisional: .allowed
         case .notDetermined: .notAsked
         default: .denied
@@ -670,7 +702,7 @@ final class AppModel: ObservableObject {
             } else if let record {
                 rewriteNotes(for: record)
             }
-        case let .fix(fix): self.fix(fix)
+        case let .fix(fix): self.fix(fix, forNotes: record != nil)
         }
     }
 
@@ -695,20 +727,23 @@ final class AppModel: ObservableObject {
 
     // MARK: - Fixes
 
-    // Opens the place where the user puts something right.
-    func fix(_ fix: MeetingFailure.Fix) {
+    // Opens the place where the user puts something right. The transcript and
+    // the notes each have a model of their own.
+    func fix(_ fix: MeetingFailure.Fix, forNotes: Bool = false) {
         switch fix {
-        case .updateAPIKey, .addAPIKey, .chooseModel:
-            openSettings()
+        case .signIn, .updateAPIKey:
+            openSettings(.transcription)
+        case .chooseModel:
+            openSettings(forNotes ? .notes : .transcription)
         case .addCredits:
             NSWorkspace.shared.open(AppLinks.credits)
         case .changeKeyLimit:
             NSWorkspace.shared.open(AppLinks.keys)
         case .allowSystemAudio:
             if case .cannotRecord = phase { dismissStatus() }
-            requestScreenAccess()
+            requestSystemAudioAccess()
         case .allowMicrophone:
-            if microphoneAccessState == .notAsked {
+            if microphoneAccess == .notAsked {
                 Task { await requestMicrophoneAccess() }
             } else {
                 openPrivacySettings(for: .microphone)
@@ -753,31 +788,53 @@ final class AppModel: ObservableObject {
         persistProcessingQueue()
     }
 
-    func saveAPIKey(_ value: String) throws {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            try KeychainStore.deleteAPIKey()
-        } else {
-            try KeychainStore.saveAPIKey(trimmed)
-        }
-        refreshPermissionState()
+    // A key that works is all that some meetings were waiting for.
+    private func keyDidChange(isAccepted: Bool) {
+        refreshAccess()
+        guard isAccepted else { return }
+        retryJobs(processingQueue.failed.filter { $0.failure?.isAboutTheKey == true }.map(\.id))
     }
 
-    func requestCapturePermissions() async {
-        _ = await recorder.requestPermissions()
-        refreshPermissionState()
-    }
+    // MARK: - Access
 
     private static let askedForScreenKey = "askedForScreenCapture"
 
-    var needsRecordingAccess: Bool { !microphoneAuthorized || !screenAuthorized }
+    // Reads what macOS allows at the moment. None of this asks the user.
+    func refreshAccess() {
+        hasAPIKey = account.hasKey
+        opensAtLogin = SMAppService.mainApp.status == .enabled
+        microphoneAccess = switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: .allowed
+        case .notDetermined: .notAsked
+        default: .denied
+        }
+        // macOS only says whether screen and system audio recording is allowed.
+        // Once the app has asked, its question won't show again.
+        systemAudioAccess = if CGPreflightScreenCaptureAccess() {
+            .allowed
+        } else {
+            UserDefaults.standard.bool(forKey: Self.askedForScreenKey) ? .denied : .notAsked
+        }
+        calendarAccess = switch EKEventStore.authorizationStatus(for: .event) {
+        case .fullAccess: .allowed
+        // Adding events was allowed, but not reading them.
+        case .notDetermined, .writeOnly: .notAsked
+        default: .denied
+        }
+        if settings.usesCalendar, calendarAccess == .allowed {
+            calendarMonitor.start()
+        } else {
+            calendarMonitor.stop()
+        }
+        Task { await refreshNotificationAccess() }
+    }
 
     func requestMicrophoneAccess() async {
         _ = await AVCaptureDevice.requestAccess(for: .audio)
-        refreshPermissionState()
+        refreshAccess()
     }
 
-    func requestScreenAccess() {
+    func requestSystemAudioAccess() {
         let askedBefore = UserDefaults.standard.bool(forKey: Self.askedForScreenKey)
         UserDefaults.standard.set(true, forKey: Self.askedForScreenKey)
         // The system prompt only appears the first time; after that, only
@@ -785,52 +842,56 @@ final class AppModel: ObservableObject {
         if !CGRequestScreenCaptureAccess(), askedBefore {
             openPrivacySettings(for: .screen)
         }
-        refreshPermissionState()
+        refreshAccess()
     }
 
-    enum PrivacyPane {
-        case microphone, screen
+    // On, but macOS doesn't let the app see any events. Someone who was never
+    // asked hasn't switched it on yet.
+    var calendarIsRefused: Bool { settings.usesCalendar && calendarAccess == .denied }
+    var usesCalendar: Bool { settings.usesCalendar && calendarAccess != .notAsked }
+
+    // Off means off: the calendar isn't read at all.
+    func setUsesCalendar(_ isOn: Bool) {
+        settings.usesCalendar = isOn
+        Task {
+            if isOn, calendarAccess == .notAsked, await !calendarMonitor.requestAccess() {
+                // Refusing here is an answer, not something to put right.
+                settings.usesCalendar = false
+            }
+            refreshAccess()
+        }
+    }
+
+    enum PrivacyPane: String {
+        case microphone = "Privacy_Microphone"
+        case screen = "Privacy_ScreenCapture"
+        case calendars = "Privacy_Calendars"
     }
 
     func openPrivacySettings(for pane: PrivacyPane) {
-        openPrivacySettings(pane: pane == .microphone ? "Privacy_Microphone" : "Privacy_ScreenCapture")
+        open(settingsPane: "com.apple.preference.security?\(pane.rawValue)")
     }
 
-    func openRecordingPrivacySettings() {
-        if !microphoneAuthorized {
-            openPrivacySettings(pane: "Privacy_Microphone")
+    func openNotificationSettings() {
+        open(settingsPane: "com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")")
+    }
+
+    private func open(settingsPane: String) {
+        guard let url = URL(string: "x-apple.systempreferences:\(settingsPane)") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func setOpensAtLogin(_ isOn: Bool) {
+        let loginItem = SMAppService.mainApp
+        // When it fails, the switch goes back to what macOS says.
+        if isOn {
+            try? loginItem.register()
         } else {
-            openPrivacySettings(pane: "Privacy_ScreenCapture")
+            try? loginItem.unregister()
         }
-    }
-
-    func enableCalendarBackup() async {
-        guard settings.calendarBackup else {
-            calendarMonitor.stop()
-            refreshPermissionState()
-            return
-        }
-        calendarAuthorized = await calendarMonitor.requestAccessAndStart()
-        if !calendarAuthorized {
-            calendarMonitor.stop()
-        }
-    }
-
-    func openCalendarPrivacySettings() {
-        openPrivacySettings(pane: "Privacy_Calendars")
-    }
-
-    func setLaunchAtLogin(_ enabled: Bool) {
-        settings.launchAtLogin = enabled
-        do {
-            if enabled, SMAppService.mainApp.status != .enabled {
-                try SMAppService.mainApp.register()
-            } else if !enabled, SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            }
-        } catch {
-            settings.launchAtLogin = SMAppService.mainApp.status == .enabled
-        }
+        // Switched off in System Settings before, it's only switched on there.
+        if isOn, loginItem.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        opensAtLogin = loginItem.status == .enabled
     }
 
     // MARK: - Library
@@ -1028,7 +1089,7 @@ final class AppModel: ObservableObject {
             // calendar is asked again now that the length is known. Imported
             // files carry transfer dates, not meeting times, so calendar
             // matching would confidently mistitle them.
-            let event = job.isImport || !settings.calendarBackup
+            let event = job.isImport || !settings.usesCalendar
                 ? nil
                 : candidate.event ?? calendarMonitor.eventMatching(
                     start: job.session.startedAt,
@@ -1186,42 +1247,5 @@ final class AppModel: ObservableObject {
             progress: progressHandler
         )
         return (single.text, single.cost)
-    }
-
-    func refreshPermissionState() {
-        hasAPIKey = KeychainStore.hasAPIKey()
-        let microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
-        microphoneAuthorized = microphoneStatus == .authorized
-        microphoneAccessState = switch microphoneStatus {
-        case .authorized: .allowed
-        case .notDetermined: .notAsked
-        default: .denied
-        }
-        screenAuthorized = CGPreflightScreenCaptureAccess()
-        // macOS reports screen capture only as allowed or not; once the app
-        // has asked, the system prompt won't show again.
-        screenAccessState = screenAuthorized
-            ? .allowed
-            : (UserDefaults.standard.bool(forKey: Self.askedForScreenKey) ? .denied : .notAsked)
-        let calendarStatus = EKEventStore.authorizationStatus(for: .event)
-        calendarAuthorized = calendarStatus == .fullAccess
-        calendarAccessState = switch calendarStatus {
-        case .fullAccess: .allowed
-        case .notDetermined: .notAsked
-        default: .denied
-        }
-        if settings.calendarBackup, calendarAuthorized {
-            calendarMonitor.start()
-        } else {
-            calendarMonitor.stop()
-        }
-        Task { await refreshNotificationAccess() }
-    }
-
-    private func openPrivacySettings(pane: String) {
-        guard let url = URL(
-            string: "x-apple.systempreferences:com.apple.preference.security?\(pane)"
-        ) else { return }
-        NSWorkspace.shared.open(url)
     }
 }

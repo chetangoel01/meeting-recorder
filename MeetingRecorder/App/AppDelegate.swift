@@ -21,16 +21,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notifier?.start()
         liveActivity = LiveActivityPresenter(model: model)
         liveActivity?.start()
-        showInDockWhileLibraryIsOpen(model)
+        showInDockWhileAWindowIsOpen(model)
         model.start()
         hasStarted = true
-        if !isLoginLaunch, !isDemo { model.openLibrary() }
+        if !isLoginLaunch, !isDemo { model.openFirstWindow() }
         for url in pendingOpens { model.importMeeting(from: url) }
         pendingOpens = []
     }
 
-    // Opened at login, the app is only its icon. Opened by hand, it shows the
-    // library, as any app shows its window.
+    // Opened at login, the app is only its icon. Opened by hand, it shows its
+    // window, as any app does.
     private var isLoginLaunch: Bool {
         guard let event = NSAppleEventManager.shared().currentAppleEvent, event.eventID == kAEOpenApplication else {
             return false
@@ -38,9 +38,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
     }
 
+    // Started with a flag that says what to show or do.
     private var isDemo: Bool {
 #if DEBUG
-        ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--") }
+        ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--") && $0 != "--store-root" }
 #else
         false
 #endif
@@ -58,21 +59,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Windows
 
-    // Opening the app again, from Finder, Spotlight or the Dock, shows the
-    // library. It's the way in when the menu bar icon is hidden or behind
-    // the camera.
+    // Opening the app again, from Finder, Spotlight or the Dock, shows its
+    // window. It's the way in when the menu bar icon is hidden or behind the
+    // camera.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        AppModel.shared.openLibrary()
+        AppModel.shared.openFirstWindow()
         return false
     }
 
     // With its library open the app is an app like any other: its menus are
-    // in the menu bar and its icon is in the Dock.
-    private func showInDockWhileLibraryIsOpen(_ model: AppModel) {
-        model.$libraryIsOpen
+    // in the menu bar and its icon is in the Dock. The same goes for the
+    // welcome window, which would otherwise get lost behind System Settings.
+    private func showInDockWhileAWindowIsOpen(_ model: AppModel) {
+        model.$openWindows
+            .map { !$0.isEmpty }
             .removeDuplicates()
             .dropFirst()
-            .receive(on: DispatchQueue.main)
+            // The library follows the welcome window. In between there is
+            // none, and the Dock icon shouldn't blink.
+            .map { isOpen in
+                Just(isOpen).delay(for: .milliseconds(isOpen ? 0 : 300), scheduler: DispatchQueue.main)
+            }
+            .switchToLatest()
+            .removeDuplicates()
             .sink { isOpen in
                 NSApp.setActivationPolicy(isOpen ? .regular : .accessory)
                 // The menu bar only takes over the app's menus once it is

@@ -71,7 +71,7 @@ final class SystemNoticeTests: XCTestCase {
         XCTAssertTrue(failed.playsSound)
 
         let skipped = SystemNotice.finished(record(analysis: AnalysisPlaceholder.skipped))
-        XCTAssertEqual(skipped.actions, [.fix(.addAPIKey), .tryAgain])
+        XCTAssertEqual(skipped.actions, [.fix(.signIn), .tryAgain])
     }
 
     func testAFailureSaysWhyAndThatTheRecordingIsSafe() {

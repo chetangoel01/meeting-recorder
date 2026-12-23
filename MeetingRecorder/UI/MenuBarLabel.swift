@@ -10,8 +10,6 @@ struct MenuBarLabel: View {
     @ObservedObject private var settings: AppSettings
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
-    @State private var handledSettingsRequest = 0
-    @State private var handledLibraryRequest = 0
 
     init(model: AppModel) {
         self.model = model
@@ -20,18 +18,14 @@ struct MenuBarLabel: View {
 
     var body: some View {
         MenuBarPicture(state: state)
-            .task(id: model.settingsOpenRequest) {
-                guard model.settingsOpenRequest > handledSettingsRequest else { return }
-                handledSettingsRequest = model.settingsOpenRequest
-                try? await Task.sleep(for: .milliseconds(400))
+            .task(id: model.requestedWindow) {
+                guard let window = model.requestedWindow else { return }
+                model.requestedWindow = nil
                 NSApp.activate(ignoringOtherApps: true)
-                openSettings()
-            }
-            .task(id: model.libraryOpenRequest) {
-                guard model.libraryOpenRequest > handledLibraryRequest else { return }
-                handledLibraryRequest = model.libraryOpenRequest
-                openWindow(id: "transcripts")
-                NSApp.activate(ignoringOtherApps: true)
+                switch window {
+                case .settings: openSettings()
+                case .library, .welcome: openWindow(id: window.rawValue)
+                }
             }
             .task {
 #if DEBUG
@@ -41,11 +35,10 @@ struct MenuBarLabel: View {
                     AppModel.shared.importMeeting(from: URL(filePath: arguments[flagIndex + 1]))
                 }
                 if arguments.contains("--demo-library") {
-                    openWindow(id: "transcripts")
-                    NSApp.activate(ignoringOtherApps: true)
+                    model.openLibrary()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                         NSApp.windows
-                            .first { $0.identifier?.rawValue.contains("transcripts") == true }?
+                            .first { $0.identifier?.rawValue.contains(AppWindow.library.rawValue) == true }?
                             .setFrame(NSRect(x: 236, y: 160, width: 1040, height: 640), display: true)
                     }
                 }

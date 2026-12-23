@@ -27,22 +27,8 @@ final class CalendarMeetingMonitor {
         EKEventStore.authorizationStatus(for: .event)
     }
 
-    func requestAccessAndStart() async -> Bool {
-        do {
-            let granted: Bool
-            switch authorizationStatus {
-            case .fullAccess:
-                granted = true
-            case .notDetermined, .writeOnly:
-                granted = try await eventStore.requestFullAccessToEvents()
-            default:
-                granted = false
-            }
-            if granted { start() }
-            return granted
-        } catch {
-            return false
-        }
+    func requestAccess() async -> Bool {
+        (try? await eventStore.requestFullAccessToEvents()) ?? false
     }
 
     func start() {

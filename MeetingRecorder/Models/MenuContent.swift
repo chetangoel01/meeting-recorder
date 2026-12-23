@@ -91,9 +91,9 @@ struct MenuContent {
         }
         if !hasAPIKey {
             items.append(MenuItem(
-                title: "Add OpenRouter API Key…",
+                title: "Sign In to OpenRouter…",
                 detail: "Needed to transcribe recordings",
-                command: .fix(.addAPIKey)
+                command: .fix(.signIn)
             ))
         }
         return items.isEmpty ? nil : MenuSection(header: "Finish Setting Up", items: items)
@@ -183,8 +183,8 @@ struct MenuContent {
         // offered once.
         var fixes: [MeetingFailure.Fix] = []
         for fix in failed.reversed().compactMap({ $0.failure?.fix }) where !fixes.contains(fix) {
-            // Finish Setting Up already asks for the key.
-            if fix == .addAPIKey, !hasAPIKey { continue }
+            // Finish Setting Up already asks for it.
+            if fix == .signIn, !hasAPIKey { continue }
             fixes.append(fix)
         }
         items += fixes.map { MenuItem(title: $0.title, command: .fix($0)) }

@@ -7,8 +7,8 @@ struct MeetingFailure: Equatable, Sendable {
     // Something only the user can change. Each one opens the place where
     // that happens.
     enum Fix: String, CaseIterable, Sendable {
+        case signIn
         case updateAPIKey
-        case addAPIKey
         case addCredits
         case changeKeyLimit
         case chooseModel
@@ -17,8 +17,8 @@ struct MeetingFailure: Equatable, Sendable {
 
         var title: String {
             switch self {
+            case .signIn: "Sign In to OpenRouter…"
             case .updateAPIKey: "Update API Key…"
-            case .addAPIKey: "Add API Key…"
             case .addCredits: "Add Credits…"
             case .changeKeyLimit: "Change Key Limit…"
             case .chooseModel: "Choose a Model…"
@@ -60,7 +60,7 @@ struct MeetingFailure: Equatable, Sendable {
     var reason: String {
         switch kind {
         case .keyRejected: "OpenRouter didn’t accept the API key"
-        case .keyMissing: "OpenRouter needs an API key"
+        case .keyMissing: "You aren’t signed in to OpenRouter"
         case .keyLimit: "The API key has reached its spending limit"
         case .outOfCredits: "OpenRouter is out of credits"
         case .timedOut: "OpenRouter took too long to answer"
@@ -86,12 +86,20 @@ struct MeetingFailure: Equatable, Sendable {
     var fix: Fix? {
         switch kind {
         case .keyRejected: .updateAPIKey
-        case .keyMissing: .addAPIKey
+        case .keyMissing: .signIn
         case .keyLimit: .changeKeyLimit
         case .outOfCredits: .addCredits
         case .modelUnavailable: .chooseModel
         case .timedOut, .busy, .serviceDown, .offline, .unreachable, .noSpeech, .unreadableAudio,
              .partialRecording, .other: nil
+        }
+    }
+
+    // Another key may be all it takes.
+    var isAboutTheKey: Bool {
+        switch kind {
+        case .keyRejected, .keyMissing, .keyLimit: true
+        default: false
         }
     }
 

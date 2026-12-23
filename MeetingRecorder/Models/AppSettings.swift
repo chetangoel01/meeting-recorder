@@ -3,8 +3,9 @@ import AppKit
 @MainActor
 final class AppSettings: ObservableObject {
     private enum Key {
-        static let launchAtLogin = "launchAtLogin"
-        static let calendarBackup = "calendarBackup"
+        static let hasSeenWelcome = "hasSeenWelcome"
+        // From when the calendar was only a backup.
+        static let usesCalendar = "calendarBackup"
         static let keepRecordings = "keepRecordings"
         static let transcriptionModel = "transcriptionModel"
         static let transcriptionLanguage = "transcriptionLanguage"
@@ -18,12 +19,10 @@ final class AppSettings: ObservableObject {
         static let newMeetings = "newMeetings"
     }
 
-    @Published var launchAtLogin: Bool {
-        didSet { defaults.set(launchAtLogin, forKey: Key.launchAtLogin) }
-    }
-
-    @Published var calendarBackup: Bool {
-        didSet { defaults.set(calendarBackup, forKey: Key.calendarBackup) }
+    // On from the start, but macOS asks for access first, and that waits
+    // until the user switches it on.
+    @Published var usesCalendar: Bool {
+        didSet { defaults.set(usesCalendar, forKey: Key.usesCalendar) }
     }
 
     @Published var keepRecordings: Bool {
@@ -80,6 +79,12 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(usesSystemLiveActivity, forKey: Key.usesSystemLiveActivity) }
     }
 
+    // The welcome window has done its work and isn't shown again.
+    var hasSeenWelcome: Bool {
+        get { defaults.bool(forKey: Key.hasSeenWelcome) }
+        set { defaults.set(newValue, forKey: Key.hasSeenWelcome) }
+    }
+
     // Meetings that finished and haven't been looked at yet, so they are
     // still marked as new after a restart.
     var newMeetings: Set<UUID> {
@@ -108,8 +113,7 @@ final class AppSettings: ObservableObject {
 
     init(defaults: UserDefaults = .standard, hasCameraHousing: Bool? = nil) {
         self.defaults = defaults
-        launchAtLogin = defaults.object(forKey: Key.launchAtLogin) as? Bool ?? true
-        calendarBackup = defaults.object(forKey: Key.calendarBackup) as? Bool ?? true
+        usesCalendar = defaults.object(forKey: Key.usesCalendar) as? Bool ?? true
         keepRecordings = defaults.object(forKey: Key.keepRecordings) as? Bool ?? false
         microphoneID = defaults.string(forKey: Key.microphoneID) ?? ""
         transcriptionModel = defaults.string(forKey: Key.transcriptionModel) ?? "openai/whisper-large-v3"

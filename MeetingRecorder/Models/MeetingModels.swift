@@ -130,7 +130,7 @@ enum AnalysisPlaceholder {
     }
 
     static let skipped =
-        "## Summary\n\n_Analysis skipped: no OpenRouter API key. Add one in Settings, then choose Regenerate Notes._"
+        "## Summary\n\n_Analysis skipped: not signed in to OpenRouter. Sign in in Settings, then choose Write Notes._"
 
     static func message(in analysis: String?) -> String? {
         guard let analysis else { return nil }

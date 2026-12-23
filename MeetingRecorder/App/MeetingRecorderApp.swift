@@ -14,7 +14,7 @@ struct MeetingRecorderApp: App {
         }
         .menuBarExtraStyle(.menu)
 
-        Window("Meeting Library", id: "transcripts") {
+        Window("Meeting Library", id: AppWindow.library.rawValue) {
             LibraryView(model: model, library: library)
         }
         .defaultSize(width: 1040, height: 640)
@@ -25,6 +25,17 @@ struct MeetingRecorderApp: App {
         .commands {
             LibraryCommands(model: model, library: library)
         }
+
+        Window("Welcome to Meeting Recorder", id: AppWindow.welcome.rawValue) {
+            WelcomeView(model: model)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        // It has no place in the Window menu once it's done.
+        .commandsRemoved()
 
         Settings {
             SettingsView(model: model)

@@ -72,7 +72,7 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
         Task {
             // Asked for in the welcome window. Someone who skipped it there
             // is asked once more here, when there is something to say.
-            if model.notificationAccessState == .notAsked {
+            if model.notificationAccess == .notAsked {
                 await model.requestNotificationAccess()
                 // The question may be answered by the time macOS has its own.
                 if notice.isLiveMoment, notice != liveNotice { return }

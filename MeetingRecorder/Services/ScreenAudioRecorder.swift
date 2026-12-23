@@ -131,21 +131,6 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
         captureOutput?.setIncluded(included, source: .system)
     }
 
-    func requestPermissions() async -> Bool {
-        let microphoneGranted: Bool
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .authorized:
-            microphoneGranted = true
-        case .notDetermined:
-            microphoneGranted = await AVCaptureDevice.requestAccess(for: .audio)
-        default:
-            microphoneGranted = false
-        }
-
-        let screenGranted = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
-        return microphoneGranted && screenGranted
-    }
-
     struct MicrophoneDevice: Identifiable, Equatable, Sendable {
         let id: String
         let name: String
