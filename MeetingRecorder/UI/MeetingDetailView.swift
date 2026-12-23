@@ -121,6 +121,8 @@ struct MeetingDetailView: View {
                         Button("Start Recording", action: model.startManualRecording)
                     }
                 }
+                // The view is too narrow for both, and would cut their words.
+                .fixedSize()
             }
         } else {
             ContentUnavailableView(
