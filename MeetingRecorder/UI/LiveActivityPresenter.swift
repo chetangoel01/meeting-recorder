@@ -20,6 +20,8 @@ final class LiveActivityPresenter {
     private let model: AppModel
     private var cancellables: Set<AnyCancellable> = []
     private var lastContent: MeetingActivityContent?
+    // What the activity last alerted about, so it does that only once.
+    private var lastNotice: SystemNotice?
     // The user closed the activity from the system UI: don't put it back,
     // or the camera overlay in its place, until the phase is idle again.
     private var closedByUser = false {
@@ -90,6 +92,7 @@ final class LiveActivityPresenter {
             // Idle, or switched off: end whatever is showing.
             if content == nil { closedByUser = false }
             lastContent = nil
+            lastNotice = nil
             endActivity()
             setOwnsControls(false)
             return
@@ -97,14 +100,20 @@ final class LiveActivityPresenter {
         guard !closedByUser else { return }
         guard content != lastContent else { return }
 
-        if showActivity(content) {
+        // What needs an answer must not change quietly beside the camera. It's
+        // the same that would come as a notification.
+        let notice = SystemNotice.live(model.liveMoment)
+        let isNews = notice != lastNotice && notice?.playsSound == true
+        if showActivity(content, alert: isNews ? notice : nil) {
             lastContent = content
+            lastNotice = notice
             setOwnsControls(true)
         } else {
             // The system said no (most often: the app was not in front when
             // the activity would have started). The camera overlay shows
             // this phase instead, and the next phase asks again.
             lastContent = nil
+            lastNotice = nil
             setOwnsControls(false)
         }
     }
@@ -124,10 +133,10 @@ final class LiveActivityPresenter {
         }
     }
 
-    private func showActivity(_ content: MeetingActivityContent) -> Bool {
+    private func showActivity(_ content: MeetingActivityContent, alert: SystemNotice?) -> Bool {
 #if canImport(ActivityKit)
         if #available(macOS 27.3, *), let driver = driver as? ActivityDriver {
-            return driver.show(content)
+            return driver.show(content, alert: alert)
         }
 #endif
         return false
@@ -158,10 +167,13 @@ private final class ActivityDriver {
         }
     }
 
-    func show(_ content: MeetingActivityContent) -> Bool {
+    // With an alert, macOS opens the activity for a moment, so its buttons can
+    // be seen, and plays a sound.
+    func show(_ content: MeetingActivityContent, alert: SystemNotice?) -> Bool {
         let update = ActivityContent(state: content, staleDate: nil, relevanceScore: Self.relevance(content))
+        let alert = alert.map { AlertConfiguration(title: "\($0.title)", body: "\($0.body)", sound: .default) }
         if let activity, activity.activityState != .ended, activity.activityState != .dismissed {
-            Task { await activity.update(update) }
+            Task { await activity.update(update, alertConfiguration: alert) }
             return true
         }
         do {
@@ -172,6 +184,8 @@ private final class ActivityDriver {
             )
             activity = started
             watch(started)
+            // Only an update can alert.
+            if let alert { Task { await started.update(update, alertConfiguration: alert) } }
             return true
         } catch {
             NSLog("Meeting Recorder: Live Activity not started: \(error.localizedDescription)")

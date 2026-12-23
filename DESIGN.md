@@ -18,7 +18,7 @@ Each moment has one home, says what is going on in the user's words, and offers 
 
 These types are plain values without a view, so their words and their order are tested.
 
-**The Live Activity comes first, the overlay stands in for it.** On macOS 27.3 and later, ActivityKit shows the live moments in the Dynamic Island, or in the menu bar on Macs without one. macOS starts an activity only for the app in front or for something the user pressed, so a question about a call that just began usually appears in the overlay. The overlay also serves earlier macOS and anyone who turns the Live Activity off. Both use the same words, and only one of them is on screen.
+**The Live Activity comes first, the overlay stands in for it.** On macOS 27.3 and later, ActivityKit shows the live moments in the Dynamic Island, or in the menu bar on Macs without one. macOS starts an activity only for the app in front or for something the user pressed, so a question about a call that just began usually appears in the overlay. What needs an answer goes to a running activity as an alert, so macOS opens it and its buttons can be seen. The overlay also serves earlier macOS and anyone who turns the Live Activity off. Both use the same words, and only one of them is on screen.
 
 **Notifications stand in for both.** A question, a call that ended, and a missing microphone become a notification when neither shows them where the user is looking: with the overlay off, on another display, or after the activity was closed. An answered question is withdrawn. Results always get a notification, one for each meeting, except for the meeting that is open in front.
 
