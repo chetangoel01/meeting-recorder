@@ -319,8 +319,12 @@ struct ProcessingQueue: Equatable, Codable, Sendable {
 
     var nextQueued: ProcessingJob? { jobs.first { $0.state == .queued } }
 
+    // The latest meeting first. That holds when a retry fails again, although
+    // it went to the back of the line.
     var failed: [ProcessingJob] {
-        jobs.filter { if case .failed = $0.state { return true } else { return false } }
+        jobs.reversed()
+            .filter { if case .failed = $0.state { true } else { false } }
+            .sorted { $0.session.startedAt > $1.session.startedAt }
     }
 
     var queuedCount: Int { jobs.filter { $0.state == .queued }.count }

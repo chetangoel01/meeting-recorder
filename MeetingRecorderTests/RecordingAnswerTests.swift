@@ -24,7 +24,6 @@ final class RecordingAnswerTests: XCTestCase {
 
     func testStoppingSaysWhatFollows() {
         XCTAssertEqual(RecordingAnswer.saved(next: "Writing notes…").text, "Saved. Writing notes…")
-        XCTAssertEqual(RecordingAnswer.saved(next: nil).text, "Saved.")
         XCTAssertEqual(
             RecordingAnswer.unfinished(MeetingFailure(.partialRecording)).text,
             "Saved, but only part of the call was recorded."

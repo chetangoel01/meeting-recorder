@@ -55,9 +55,11 @@ struct MeetingList {
 
         // Unfinished meetings have no folder yet, so they belong to the
         // library as a whole.
-        let jobs = scope == .all ? queue.jobs.filter { search.isEmpty || Self.contains($0.title, search) } : []
-        needsAttention = jobs.filter { $0.failure != nil }.reversed()
-        let waiting = jobs.filter { $0.failure == nil }
+        func isListed(_ job: ProcessingJob) -> Bool {
+            scope == .all && (search.isEmpty || Self.contains(job.title, search))
+        }
+        needsAttention = queue.failed.filter(isListed)
+        let waiting = queue.jobs.filter { $0.failure == nil && isListed($0) }
         inProgress = waiting.filter(\.state.isRunning) + waiting.filter { !$0.state.isRunning }
 
         var groups: [Group] = []
@@ -92,6 +94,11 @@ struct MeetingList {
     // The number under the title is the number of rows, so it never says
     // "0 meetings" above one that waits for its notes.
     var count: Int { order.count }
+
+    // The same number for the sidebar, without making a list for each folder.
+    static func count(in scope: LibraryScope, finished: [TranscriptRecord], queue: ProcessingQueue) -> Int {
+        finished.count(where: scope.contains) + (scope == .all ? queue.jobs.count : 0)
+    }
 
     // What to open when nothing was asked for: the latest meeting.
     var first: UUID? { groups.first?.records.first?.id ?? order.first }

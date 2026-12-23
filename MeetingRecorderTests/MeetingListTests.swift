@@ -39,12 +39,17 @@ final class MeetingListTests: XCTestCase {
         )
     }
 
-    private func job(_ app: String, state: ProcessingJob.State, id: UUID = UUID()) -> ProcessingJob {
+    private func job(
+        _ app: String,
+        state: ProcessingJob.State,
+        at start: Date? = nil,
+        id: UUID = UUID()
+    ) -> ProcessingJob {
         let session = RecordingSession(
             candidate: MeetingCandidate(
                 id: "native:\(app)", appName: app, bundleIdentifier: nil, processIdentifier: nil, trigger: .nativeApp
             ),
-            startedAt: date(12, 23)
+            startedAt: start ?? date(12, 23)
         )
         return ProcessingJob(id: id, session: session, source: .transcript(title: app, text: "words"), state: state)
     }
@@ -132,6 +137,38 @@ final class MeetingListTests: XCTestCase {
         let after = list([saved])
         XCTAssertEqual(after.order, [meeting.id])
         XCTAssertEqual(after.count, 1)
+    }
+
+    // A retry goes to the back of the line. When it fails again, the meeting
+    // is where it was.
+    func testAFailureKeepsItsPlaceWhenARetryFailsToo() {
+        let refused = ProcessingJob.State.failed(message: "OpenRouter returned 401: bad key")
+        let early = job("Zoom", state: refused, at: date(12, 23, 9, 0))
+        let late = job("Teams", state: refused, at: date(12, 23, 11, 0))
+        var queue = queue(early, late)
+        XCTAssertEqual(list([], queue: queue).needsAttention.map(\.id), [late.id, early.id])
+
+        queue.retry(early.id)
+        queue.setState(early.id, refused)
+        XCTAssertEqual(queue.jobs.map(\.id), [late.id, early.id])
+        XCTAssertEqual(list([], queue: queue).needsAttention.map(\.id), [late.id, early.id])
+    }
+
+    func testTheSidebarCountsWhatEachListShows() {
+        let running = job("Zoom", state: .analyzing)
+        let records = [
+            record("Northwind", at: date(12, 20), folder: "Customers"),
+            record("1:1", at: date(12, 17)),
+            // Its transcript is saved, its notes aren't written yet.
+            record("Zoom Call", at: date(12, 23), id: running.id),
+        ]
+        let queue = queue(running, job("Arc", state: .queued))
+        let finished = MeetingList.finished(records, queue: queue)
+
+        for (scope, count) in [(LibraryScope.all, 4), (.unfiled, 1), (.folder("Customers"), 1), (.folder("Old"), 0)] {
+            XCTAssertEqual(MeetingList.count(in: scope, finished: finished, queue: queue), count, scope.title)
+            XCTAssertEqual(list(records, queue: queue, scope: scope).count, count, scope.title)
+        }
     }
 
     func testFoldersOnlyListTheirMeetings() {

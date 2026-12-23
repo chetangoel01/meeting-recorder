@@ -128,7 +128,7 @@ final class NotchLayoutTests: XCTestCase {
         XCTAssertEqual(narrowNotch.centerGap(for: .starting(Self.candidate)), 138)
         XCTAssertEqual(narrowNotch.centerGap(for: .callEnded(Self.session)), 138)
         XCTAssertEqual(narrowNotch.centerGap(for: question), 79)
-        XCTAssertEqual(narrowNotch.centerGap(for: .saved(next: nil)), 79)
+        XCTAssertEqual(narrowNotch.centerGap(for: .saved(next: "Transcribing…")), 79)
         XCTAssertEqual(wideNotch.centerGap(for: recording), 205)
     }
 

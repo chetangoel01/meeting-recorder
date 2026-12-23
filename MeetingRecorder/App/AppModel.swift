@@ -147,9 +147,9 @@ final class AppModel: ObservableObject {
         liveActivityOwnsControls ? !liveActivityWasClosed : settings.showsNotchOverlay
     }
 
-    // Where a recording goes once it's saved.
-    var nextStep: String? {
-        guard hasAPIKey else { return nil }
+    // Where a recording goes once it's saved, or why it goes nowhere.
+    var nextStep: String {
+        guard hasAPIKey else { return "Not signed in" }
         return settings.analysisEnabled ? "Writing notes…" : "Transcribing…"
     }
 

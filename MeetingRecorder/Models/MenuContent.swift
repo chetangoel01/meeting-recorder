@@ -72,14 +72,22 @@ struct MenuContent {
         return (first + [inProgress, needsAttention, recentMeetings, library, app]).compactMap { $0 }
     }
 
-    // A call or a recording that can't wait for the setup. A call that can't
-    // be recorded yet can: allowing it comes first.
+    // Something that can't wait for the setup. A call that can't be recorded
+    // yet can: allowing it comes first.
     private var isLive: Bool {
         switch phase {
         case .prompt: canRecordCallAudio
         case .preparing, .recording, .saving: true
-        case .idle, .saved, .cannotRecord: false
+        case .cannotRecord: problem != nil
+        case .idle, .saved: false
         }
+    }
+
+    // What kept a meeting from being recorded, unless the setup already asks
+    // for just that.
+    private var problem: CaptureProblem? {
+        guard case let .cannotRecord(problem) = phase else { return nil }
+        return problem.fix == .allowSystemAudio && !canRecordCallAudio ? nil : problem
     }
 
     // MARK: - Setup
@@ -146,9 +154,12 @@ struct MenuContent {
         case .saving:
             return MenuSection(items: [MenuItem(title: "Saving Recording…", isEnabled: false)])
         case .idle, .saved, .cannotRecord:
-            return MenuSection(items: [
-                MenuItem(title: "Start Recording", command: .start, isEnabled: canRecordCallAudio),
-            ])
+            var items = [MenuItem(title: "Start Recording", command: .start, isEnabled: canRecordCallAudio)]
+            if let problem {
+                if let fix = problem.fix { items.insert(MenuItem(title: fix.title, command: .fix(fix)), at: 0) }
+                items.insert(MenuItem(title: Self.shortened(problem.shortDetail), isEnabled: false), at: 0)
+            }
+            return MenuSection(header: problem?.title, items: items)
         }
     }
 
@@ -184,7 +195,7 @@ struct MenuContent {
     private var needsAttention: MenuSection? {
         let failed = queue.failed
         guard !failed.isEmpty else { return nil }
-        var items = failed.suffix(Self.shownFailures).reversed().map { job in
+        var items = failed.prefix(Self.shownFailures).map { job in
             MenuItem(title: label(job), detail: job.failure?.reason, command: .openMeeting(job.id))
         }
         if failed.count > Self.shownFailures {
@@ -193,7 +204,7 @@ struct MenuContent {
         // One failure often repeats for every meeting since. Its fix is
         // offered once.
         var fixes: [MeetingFailure.Fix] = []
-        for fix in failed.reversed().compactMap({ $0.failure?.fix }) where !fixes.contains(fix) {
+        for fix in failed.compactMap({ $0.failure?.fix }) where !fixes.contains(fix) {
             // Finish Setting Up already asks for it.
             if fix == .signIn, !hasAPIKey { continue }
             fixes.append(fix)

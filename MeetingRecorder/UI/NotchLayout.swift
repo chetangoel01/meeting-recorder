@@ -96,14 +96,13 @@ enum NotchLayout {
     static func wingWidth(for moment: LiveMoment?, tucked: Bool, pastFirstHour: Bool = false) -> CGFloat {
         switch moment {
         case nil: return 0
-        case .question: return 140
+        case .question, .cannotRecord: return 140
         case .starting, .saving: return 100
         // "1:02:05" needs more room than "9:41".
         case .recording:
             return tucked ? (pastFirstHour ? 68 : 54) : (pastFirstHour ? 86 : 72)
         case .callEnded: return 112
         case .saved: return 104
-        case .cannotRecord: return 134
         }
     }
 

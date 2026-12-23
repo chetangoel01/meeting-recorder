@@ -127,6 +127,30 @@ final class MenuContentTests: XCTestCase {
         XCTAssertEqual(first(.idle), "Sign In to OpenRouter…")
     }
 
+    // The icon warns, so the menu has to say about what.
+    func testAProblemSaysWhatHappened() {
+        let content = menu(.cannotRecord(.noDisplay)) { $0.hasAPIKey = false }
+        XCTAssertEqual(content.sections[0].header, "Recording Didn’t Start")
+        XCTAssertEqual(content.sections[0].items, [
+            MenuItem(title: "No display connected", isEnabled: false),
+            MenuItem(title: "Start Recording", command: .start),
+        ])
+        XCTAssertEqual(content.sections[1].header, "Finish Setting Up")
+    }
+
+    func testAllowingSystemAudioIsAskedForOnce() {
+        func menuAfterRefusal(canRecord: Bool) -> [MenuSection] {
+            menu(.cannotRecord(.systemAudioOff)) { $0.canRecordCallAudio = canRecord }.sections
+        }
+        let setup = menuAfterRefusal(canRecord: false)
+        XCTAssertEqual(setup[0].header, "Finish Setting Up")
+        XCTAssertEqual(titles(setup[1]), ["Start Recording"])
+        // macOS can say it's allowed and still refuse, for example after an
+        // update of the app.
+        let refused = menuAfterRefusal(canRecord: true)
+        XCTAssertEqual(titles(refused[0]), ["System audio is off", "Open System Settings…", "Start Recording"])
+    }
+
     func testProgressNamesTheMeetingAndCountsTheRest() {
         let content = menu {
             $0.queue = queue(job("Zoom", .transcribing(progress: 0.42)), job("Arc", .queued), job("Webex", .queued))

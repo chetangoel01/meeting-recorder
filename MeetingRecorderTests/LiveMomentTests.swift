@@ -25,14 +25,14 @@ final class LiveMomentTests: XCTestCase {
 
     func testTheEndOfTheCallReplacesTheRecordingControls() {
         XCTAssertEqual(
-            LiveMoment(phase: .recording(session), microphone: .off, callEnded: false, next: nil),
+            LiveMoment(phase: .recording(session), microphone: .off, callEnded: false, next: "Transcribing…"),
             .recording(session, microphone: .off)
         )
         XCTAssertEqual(
-            LiveMoment(phase: .recording(session), microphone: .off, callEnded: true, next: nil),
+            LiveMoment(phase: .recording(session), microphone: .off, callEnded: true, next: "Transcribing…"),
             .callEnded(session)
         )
-        XCTAssertNil(LiveMoment(phase: .idle, microphone: .on, callEnded: false, next: nil))
+        XCTAssertNil(LiveMoment(phase: .idle, microphone: .on, callEnded: false, next: "Transcribing…"))
     }
 
     // A question must not tuck itself away before it's answered.
@@ -55,7 +55,7 @@ final class LiveMomentTests: XCTestCase {
         XCTAssertNotNil(LiveMoment.callEnded(session).announcement)
         XCTAssertNotNil(LiveMoment.cannotRecord(.systemAudioOff).announcement)
         XCTAssertNil(LiveMoment.recording(session, microphone: .off).announcement)
-        XCTAssertNil(LiveMoment.saved(next: nil).announcement)
+        XCTAssertNil(LiveMoment.saved(next: "Transcribing…").announcement)
     }
 
     func testTheTimeNeedsMoreRoomAfterAnHour() {

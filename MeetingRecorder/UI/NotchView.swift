@@ -313,12 +313,10 @@ struct NotchView: View {
             } right: {
                 // It goes on in the background, and a notification says
                 // when it's done.
-                if let next {
-                    Text(next)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(secondaryText)
-                        .lineLimit(1)
-                }
+                Text(next)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(secondaryText)
+                    .lineLimit(1)
             }
             .accessibilityElement(children: .combine)
 
@@ -491,7 +489,8 @@ struct NotchView: View {
             Text(detail)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(secondaryText)
-                .lineLimit(1)
+                .lineLimit(geometry.inlineBar ? 1 : 2)
+                .multilineTextAlignment(.trailing)
         }
         .accessibilityElement(children: .combine)
     }

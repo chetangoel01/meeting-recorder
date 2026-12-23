@@ -10,7 +10,7 @@ enum RecordingAnswer: Equatable, Sendable {
     case starting
     case notRecording
     case saving
-    case saved(next: String?)
+    case saved(next: String)
     // The recording is kept, but it won't turn into notes by itself.
     case unfinished(MeetingFailure)
 
@@ -29,7 +29,7 @@ enum RecordingAnswer: Equatable, Sendable {
         case .saving:
             "Saving the recording…"
         case let .saved(next):
-            ["Saved.", next].compactMap { $0 }.joined(separator: " ")
+            "Saved. \(next)"
         case let .unfinished(failure):
             "Saved, but \(failure.reasonAfterBecause)."
         }

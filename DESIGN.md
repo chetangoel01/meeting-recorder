@@ -39,7 +39,7 @@ Something only the user can fix outranks progress, which goes on without them.
 
 ### The menu
 
-It starts with what someone opened it for: the call or the recording that is going on or, at rest, what is missing from the setup. Then come what goes on in the background, what needs attention, and the last three meetings. The library, Settings and Quit are at the end. A line that doesn't lead anywhere is not a button. A failure has its reason as a second line, and a fix that would help several meetings is offered once.
+It starts with what someone opened it for: the call or the recording that is going on, what just kept one from starting or, at rest, what is missing from the setup. Then come what goes on in the background, what needs attention, and the last three meetings. The library, Settings and Quit are at the end. A line that doesn't lead anywhere is not a button. A failure has its reason as a second line, and a fix that would help several meetings is offered once.
 
 ## Words
 
@@ -93,7 +93,7 @@ Between meetings nothing is on screen. `--notch-style pill|notch|none` previews 
 - **Starting, saving**: what is happening on the left, which meeting on the right.
 - **Recording**: a red dot and the time on the left, microphone and Stop on the right. Call audio is in the menu. After five seconds it tucks itself to the dot and the time. It opens while the pointer rests on it, or on a click, and tucks again 1.5 s later. A microphone that went missing shows in yellow and keeps it open until the pointer has been there.
 - **Call ended**: "Stop recording?" with Keep Recording and Stop.
-- **Saved**: a check, and what happens next ("Writing notes…"). It leaves after three seconds.
+- **Saved**: a check, and what happens next ("Writing notes…") or why nothing does ("Not signed in"). It leaves after three seconds.
 - **Can't record**: why, and the button that fixes it. Only something the user can't fix leaves by itself.
 
 A red dot must never stand for an unverified capture: the recording state begins only once microphone and system-audio samples arrive.

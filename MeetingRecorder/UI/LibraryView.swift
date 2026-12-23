@@ -105,17 +105,17 @@ private struct LibrarySidebar: View {
     @ObservedObject var library: LibraryState
 
     var body: some View {
-        let meetings = MeetingList.finished(model.transcripts, queue: model.processingQueue)
+        let finished = MeetingList.finished(model.transcripts, queue: model.processingQueue)
 
         List(selection: $library.scope) {
             Section("Library") {
-                row(.all, "tray.2", in: meetings)
-                row(.unfiled, "tray", in: meetings)
+                row(.all, "tray.2", finished)
+                row(.unfiled, "tray", finished)
             }
             if !model.folders.isEmpty {
                 Section("Folders") {
                     ForEach(model.folders, id: \.self) { folder in
-                        row(.folder(folder), "folder", in: meetings)
+                        row(.folder(folder), "folder", finished)
                             .contextMenu {
                                 Button("Rename…") { library.askForName(of: .folder(folder)) }
                                 Button("Delete…", role: .destructive) { library.askToDelete(folder: folder) }
@@ -138,9 +138,9 @@ private struct LibrarySidebar: View {
         }
     }
 
-    private func row(_ scope: LibraryScope, _ symbol: String, in meetings: [TranscriptRecord]) -> some View {
+    private func row(_ scope: LibraryScope, _ symbol: String, _ finished: [TranscriptRecord]) -> some View {
         Label(scope.title, systemImage: symbol)
-            .badge(meetings.count(where: scope.contains))
+            .badge(MeetingList.count(in: scope, finished: finished, queue: model.processingQueue))
             .tag(scope)
     }
 

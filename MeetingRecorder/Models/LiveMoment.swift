@@ -56,11 +56,11 @@ enum LiveMoment: Equatable, Sendable {
     case recording(RecordingSession, microphone: MicrophoneState)
     case callEnded(RecordingSession)
     case saving(RecordingSession)
-    // What happens to the recording next, or nil when nothing does.
-    case saved(next: String?)
+    // With what happens to the recording next, or why nothing does.
+    case saved(next: String)
     case cannotRecord(CaptureProblem)
 
-    init?(phase: RecorderPhase, microphone: MicrophoneState, callEnded: Bool, next: String?) {
+    init?(phase: RecorderPhase, microphone: MicrophoneState, callEnded: Bool, next: String) {
         switch phase {
         case .idle:
             return nil
@@ -159,7 +159,7 @@ extension MeetingActivityContent {
         case let .saving(session):
             self.init(stage: .saving, title: "Saving", detail: line(session.name))
         case let .saved(next):
-            self.init(stage: .saved, title: "Saved", detail: next ?? "")
+            self.init(stage: .saved, title: "Saved", detail: next)
         case let .cannotRecord(problem):
             self.init(
                 stage: .cannotRecord,

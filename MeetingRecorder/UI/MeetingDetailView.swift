@@ -107,12 +107,19 @@ struct MeetingDetailView: View {
             ContentUnavailableView {
                 Label("No Meetings Yet", systemImage: "waveform")
             } description: {
-                Text("Meeting Recorder asks when a call starts. You can also start a recording yourself.")
+                Text("Meeting Recorder asks when a call starts. You can also start a recording yourself."
+                    + (model.hasAPIKey ? "" : " For transcripts and notes, sign in to OpenRouter."))
             } actions: {
                 HStack {
-                    Button("Start Recording", action: model.startManualRecording)
-                        .buttonStyle(.borderedProminent)
-                    Button("Import Meeting…", action: model.presentImportPanel)
+                    if model.hasAPIKey {
+                        Button("Start Recording", action: model.startManualRecording)
+                            .buttonStyle(.borderedProminent)
+                        Button("Import Meeting…", action: model.presentImportPanel)
+                    } else {
+                        Button(MeetingFailure.Fix.signIn.title) { model.fix(.signIn) }
+                            .buttonStyle(.borderedProminent)
+                        Button("Start Recording", action: model.startManualRecording)
+                    }
                 }
             }
         } else {
