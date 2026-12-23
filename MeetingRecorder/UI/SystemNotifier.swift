@@ -8,7 +8,7 @@ import UserNotifications
 // Live Activity shows it where the user is looking.
 @MainActor
 final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
-    private static let targetKey = "target"
+    private nonisolated static let targetKey = "target"
 
     private let model: AppModel
     private let center = UNUserNotificationCenter.current()
