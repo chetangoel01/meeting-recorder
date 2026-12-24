@@ -20,13 +20,13 @@ These types are plain values without a view, so their words and their order are 
 
 **The Live Activity comes first, the overlay stands in for it.** On macOS 27.3 and later, ActivityKit shows the live moments in the Dynamic Island, or in the menu bar on Macs without one. macOS starts an activity only for the app in front or for something the user pressed, so a question about a call that just began usually appears in the overlay. What needs an answer goes to a running activity as an alert, so macOS opens it and its buttons can be seen. The overlay also serves earlier macOS and anyone who turns the Live Activity off. Both use the same words, and only one of them is on screen.
 
-**The opened Dynamic Island looks like a phone call.** A waveform to the left of the camera, the time to the right, and three round buttons centered below: microphone, call audio, Stop. A side that isn't recorded turns white. Every moment keeps the same frame, with the same room on both sides of the camera, because macOS makes the island only as wide as what it is given, and anything pushed to one side runs into its round corners.
+**The opened Dynamic Island looks like a phone call.** A waveform to the left of the camera, the time to the right, and three round buttons centered below: microphone, call audio, Stop. A side that was switched off turns white, and one that should be recorded and isn't turns yellow. Every moment keeps the same frame, with the same room on both sides of the camera, because macOS makes the island only as wide as what it is given, and anything pushed to one side runs into its round corners.
 
 **In the Live Activity, whatever is on or off is a toggle.** A press there takes about a third of a second to reach the app and come back as a new picture. macOS flips a toggle right away, so the microphone and the call audio answer the press at once. A button looks unchanged until the new picture arrives, which people take for a missed click.
 
-**Notifications stand in for both.** A question, a call that ended, and a missing microphone become a notification when neither shows them where the user is looking: with the overlay off, on another display, or after the activity was closed. An answered question is withdrawn. Results always get a notification, one for each meeting, except for the meeting that is open in front.
+**Notifications stand in for both.** A question, a call that ended, and a side that isn't recorded become a notification when neither shows them where the user is looking: with the overlay off, on another display, or after the activity was closed. An answered question is withdrawn. Results always get a notification, one for each meeting, except for the meeting that is open in front.
 
-**A recording can't count on notifications.** While it runs, macOS treats the Mac as sharing its screen and hides the banners of every app, unless System Settings allows them. So whatever happens during a recording also shows in the menu bar icon, and nothing waits for an answer: a recording whose call ended stops by itself.
+**A recording doesn't count on notifications.** Someone who shares their screen in the call sees no banners, because macOS holds them back. So whatever happens during a recording also shows in the menu bar icon, and nothing waits for an answer: a recording whose call ended stops by itself.
 
 ### The menu bar icon
 
@@ -36,7 +36,8 @@ These types are plain values without a view, so their words and their order are 
 | A call waits for an answer | `phone.badge.waveform.fill` |
 | Starting | `record.circle`, red |
 | Recording | `record.circle.fill`, red, with the time only while nothing else on screen shows it |
-| Microphone off, or missing | The same with `microphone.slash.fill`, or a yellow `exclamationmark.triangle.fill` |
+| Microphone off | The same with `microphone.slash.fill` |
+| A side that should be recorded and isn't | The same with a yellow `exclamationmark.triangle.fill` |
 | The call ended, or a second one waits | The same with `phone.badge.waveform.fill`. When nothing else in sight asks whether to stop, "Call Ended" in words |
 | Saving, transcribing, writing notes | `waveform`, filling up from left to right |
 | Only the user can fix something | `waveform.badge.exclamationmark` |
@@ -97,12 +98,12 @@ Between meetings nothing is on screen. `--notch-style pill|notch|none` previews 
 
 - **Question**: the call app's icon and the meeting's name on the left, Don't Record and Record on the right.
 - **Starting, saving**: what is happening on the left, which meeting on the right.
-- **Recording**: a red dot and the time on the left, microphone and Stop on the right. Call audio is in the menu. After five seconds it tucks itself to the dot and the time. It opens while the pointer rests on it, or on a click, and tucks again 1.5 s later. A microphone that went missing shows in yellow and keeps it open until the pointer has been there.
+- **Recording**: a red dot and the time on the left, microphone and Stop on the right. Call audio is in the menu. After five seconds it tucks itself to the dot and the time. It opens while the pointer rests on it, or on a click, and tucks again 1.5 s later. A side that should be recorded and isn't shows in yellow and keeps it open until the pointer has been there. When macOS keeps the call from the app, the yellow symbol opens System Settings.
 - **Call ended**: "Stop recording?" with Keep Recording and Stop.
 - **Saved**: a check, and what happens next ("Writing notes…") or why nothing does ("Not signed in"). It leaves after three seconds.
 - **Can't record**: why, and the button that fixes it. Only something the user can't fix leaves by itself.
 
-A red dot must never stand for an unverified capture: the recording state begins only once microphone and system-audio samples arrive.
+A red dot must never stand for an unverified capture: the recording state begins only once the call's audio arrives. Without permission macOS delivers silence and says nothing, so a call that stays silent is tested with a tone nobody can hear (`CallSilencePolicy`).
 
 ### Controls
 

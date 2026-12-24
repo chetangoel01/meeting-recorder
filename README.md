@@ -46,7 +46,8 @@ The first time you open it, a welcome window explains what the app needs and ask
 
 **Recording**
 
-- Captures system audio and microphone samples directly through ScreenCaptureKit, then writes independent two-minute M4A recovery chunks instead of relying on ScreenCaptureKit's recording-output wrapper.
+- Records what the other apps play through a Core Audio process tap, and your side from the microphone, each into two-minute M4A chunks that survive a crash. Your screen isn't involved, so macOS asks for system audio only and goes on showing notifications.
+- Each side reconnects by itself. Headphones that come or go in the middle of a call interrupt only the side that changed, and only for a moment.
 - The microphone and the call audio can each be left out of the recording while it runs.
 - Asks before quitting during a recording, and saves it without asking when the Mac logs out or shuts down.
 
@@ -88,7 +89,7 @@ The default transcription model is `openai/whisper-large-v3` and the default mod
 2. Select the MeetingRecorder scheme and your Mac as the destination.
 3. The project uses the owner's Apple Development team so macOS privacy grants persist across local updates. Choose your own Development Team under Signing & Capabilities if you build it on another account. A build without a team records like any other, but macOS doesn't run its actions in Spotlight and Shortcuts or its control in Control Center.
 4. Build and run.
-5. Follow the welcome window. macOS may ask you to reopen the app once system audio recording is allowed. A permission that was refused before opens the matching pane in System Settings instead.
+5. Follow the welcome window. A permission that was refused before opens the matching pane in System Settings instead.
 6. Leave **Open at Login** on so meeting detection is always running.
 
 The question appears when a supported native client starts audio activity, when a browser has sustained microphone and output activity, or when a calendar event with a call link begins. **Don't Record** answers it until that call ends.
@@ -104,7 +105,8 @@ Recordings and notes stay on this Mac, except for the audio sent to OpenRouter f
 ## Reliability behavior
 
 - A meeting that can't be transcribed keeps its audio and stays in the library under Needs Attention with the reason, in the menu, and as a notification. Adding a working key continues the meetings that failed because of the old one.
-- The app does not show a recording until both microphone and system-audio sample flow is verified. If the microphone goes missing, the recording goes on with the call's audio and says so. If the capture itself breaks off, what was recorded until then is kept and you decide whether to transcribe it.
+- The app does not show a recording until the call's audio arrives. If one side goes missing later, the recording goes on with the other, says so, and picks the missing one up again when it's back. If both are gone, what was recorded until then is kept and you decide whether to transcribe it.
+- macOS doesn't tell an app that it may not record system audio. The app just receives silence, like in a call where nobody speaks. So when nothing has been heard, Meeting Recorder plays a tone too low and too quiet to notice and checks that it arrives. If it doesn't, the recording says so right away and offers the setting that helps.
 - Before transcription, the span of audio actually captured is checked against the visible recording timer. A silent early cutoff is reported as a failure instead of being uploaded as if it were complete.
 - If the captured chunks cannot be merged into one file, every chunk is kept and the next launch recovers the whole meeting.
 - Recording is never blocked by processing. As soon as a stopped meeting's audio is saved, the next one can be recorded while it transcribes in the background. A call that starts during those few seconds is asked about right after.
@@ -135,8 +137,7 @@ Bump `CFBundleShortVersionString` in `MeetingRecorder/Resources/Info.plist` and 
 ## Known limitations
 
 - Browser detection requires simultaneous input and output, so a meeting that starts completely silent may rely on its calendar prompt or appear only when call audio begins.
-- Recording includes all system audio playing on the selected display while capture is active. This avoids missing browser helper-process audio, but unrelated app sounds during the meeting can be included.
-- While a meeting is recorded, macOS treats the Mac as sharing its screen and hides the notification banners of every app. What you missed is in Notification Center, and the menu bar says "Call Ended" when a recording can be stopped. To see banners anyway, allow notifications when mirroring or sharing the display, in System Settings > Notifications.
+- A recording includes everything that plays on the Mac while it runs. This avoids missing the helper processes browsers play their calls from, but the sounds of other apps can be included.
 - If the app or Mac crashes mid-recording, the next launch finalizes the earlier two-minute chunks and runs them through the normal pipeline. The chunk that was still open at the crash is usually lost.
 
 ## License

@@ -256,12 +256,11 @@ final class PCMInput: @unchecked Sendable {
                 lost += count
                 return
             }
-            let slot = slots[next]
-            next = (next + 1) % slots.count
-            Self.copy(buffers, from: start, count: count, to: slot)
-            handOn(slot, at: time)
+            Self.copy(buffers, from: start, count: count, to: slots[next])
+            handOn(next, at: time)
             start += count
-            time = time + CMTime(value: CMTimeValue(count), timescale: CMTimeScale(slot.format.sampleRate))
+            time = time + CMTime(value: CMTimeValue(count), timescale: CMTimeScale(slots[next].format.sampleRate))
+            next = (next + 1) % slots.count
         }
     }
 
@@ -299,7 +298,7 @@ final class PCMInput: @unchecked Sendable {
         }
     }
 
-    private func handOn(_ slot: AVAudioPCMBuffer, at time: CMTime) {
+    private func handOn(_ slot: Int, at time: CMTime) {
         let lost = lost
         self.lost = 0
         output.sampleQueue.async { [self] in
@@ -308,7 +307,7 @@ final class PCMInput: @unchecked Sendable {
                 Self.logger.error("\(self.source.rawValue, privacy: .public): \(lost, privacy: .public) frames came too fast and are lost")
             }
             guard output.isCurrent(source, generation: generation) else { return }
-            guard let sample = Self.sampleBuffer(slot, at: time) else {
+            guard let sample = Self.sampleBuffer(slots[slot], at: time) else {
                 output.conversionFailed(source)
                 return
             }

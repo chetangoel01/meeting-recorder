@@ -153,10 +153,10 @@ final class MeetingAudioRecorderTests: XCTestCase {
         XCTAssertEqual(status.microphoneName, "Headset")
         XCTAssertNil(status.microphone)
         XCTAssertEqual(inputs.microphoneStarts, ["headset"])
-        inputs.advance(8)
-        let tracks = try await recorder.stop(expectedDuration: 0.8)
-        XCTAssertEqual(try seconds(tracks.systemURL), 0.8, accuracy: 0.1)
-        XCTAssertEqual(try seconds(tracks.microphoneURL), 0.8, accuracy: 0.1, "nothing from before the start")
+        inputs.advance(12)
+        let tracks = try await recorder.stop(expectedDuration: 1.2)
+        XCTAssertEqual(try seconds(tracks.systemURL), 1.2, accuracy: 0.1)
+        XCTAssertEqual(try seconds(tracks.microphoneURL), 1.2, accuracy: 0.1, "nothing from before the start")
         XCTAssertTrue(inputs.isCallStopped)
         XCTAssertTrue(inputs.isMicrophoneStopped)
         XCTAssertEqual(status, CaptureStatus(), "the next recording starts afresh")
@@ -178,9 +178,9 @@ final class MeetingAudioRecorderTests: XCTestCase {
         try await recorder.start(candidate: .manual)
         XCTAssertEqual(status.microphone, .unavailable)
         XCTAssertNil(status.callAudio)
-        inputs.advance(5)
-        let tracks = try await recorder.stop(expectedDuration: 0.5)
-        XCTAssertEqual(try seconds(tracks.combinedURL), 0.5, accuracy: 0.1)
+        inputs.advance(12)
+        let tracks = try await recorder.stop(expectedDuration: 1.2)
+        XCTAssertEqual(try seconds(tracks.combinedURL), 1.2, accuracy: 0.1)
         XCTAssertNil(tracks.microphoneURL)
     }
 
@@ -307,27 +307,27 @@ final class MeetingAudioRecorderTests: XCTestCase {
         recorder.failureHandler = { failure = $0 }
         inputs.refusesMicrophone = true
         try await recorder.start(candidate: .manual)
-        inputs.advance(5)
+        inputs.advance(12)
         inputs.refusesCall = true
         inputs.callMoved = true
         await recorder.checkInputs()
         try await eventually("the recording gives up") { failure != nil }
         do {
-            _ = try await recorder.stop(expectedDuration: 0.5)
+            _ = try await recorder.stop(expectedDuration: 1.2)
             XCTFail("it has to say that the recording broke off")
         } catch RecordingError.captureInterrupted {
-            XCTAssertEqual(try seconds(recorder.lastArtifacts?.combinedURL), 0.5, accuracy: 0.1, "and keep what there is")
+            XCTAssertEqual(try seconds(recorder.lastArtifacts?.combinedURL), 1.2, accuracy: 0.1, "and keep what there is")
         }
     }
 
     func testNothingStartsAgainAfterStopping() async throws {
         try await recorder.start(candidate: .manual)
-        inputs.advance(5)
+        inputs.advance(12)
         inputs.refusesCall = true
         inputs.callMoved = true
         await recorder.checkInputs()
         try await eventually("it tries again") { inputs.callStarts > 1 }
-        _ = try await recorder.stop(expectedDuration: 0.5)
+        _ = try await recorder.stop(expectedDuration: 1.2)
         let starts = inputs.callStarts
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertEqual(inputs.callStarts, starts)
