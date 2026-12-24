@@ -16,6 +16,8 @@ protocol AudioInputs: AnyObject, Sendable {
     // Headphones came or went, or a headset switched to another profile.
     func systemRouteChanged() async -> Bool
     func microphoneRouteChanged() async -> Bool
+    // Called when it may be so, to save the wait for the next look.
+    var routeHandler: (@MainActor () -> Void)? { get set }
     // False when it couldn't be played.
     func playTestTone() async -> Bool
 }
@@ -23,6 +25,11 @@ protocol AudioInputs: AnyObject, Sendable {
 final class MacAudioInputs: AudioInputs {
     private let tap = SystemAudioTap()
     private let microphone = MicrophoneInput()
+    var routeHandler: (@MainActor () -> Void)?
+
+    init() {
+        SystemAudioTap.watchDevices { [weak self] in self?.routeHandler?() }
+    }
 
     var microphoneAuthorized: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
 

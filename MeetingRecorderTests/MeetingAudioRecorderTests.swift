@@ -17,6 +17,7 @@ final class MeetingAudioRecorderTests: XCTestCase {
         var isCallAllowed = true
         // What the microphone hears while macOS asks about the call.
         var blocksBeforeTheCall = 0
+        var routeHandler: (@MainActor () -> Void)?
 
         private(set) var callStarts = 0
         private(set) var microphoneStarts: [String] = []
@@ -305,6 +306,19 @@ final class MeetingAudioRecorderTests: XCTestCase {
         XCTAssertEqual(try seconds(tracks.microphoneURL), 1.5, accuracy: 0.1)
     }
 
+    func testHeadphonesThatGoAreNoticedAtOnce() async throws {
+        try await recorder.start(candidate: .manual)
+        // The first look comes right away, the second two seconds later.
+        try await Task.sleep(for: .milliseconds(100))
+        inputs.callMoved = true
+        inputs.microphoneMoved = true
+        let moved = ContinuousClock.now
+        inputs.routeHandler?()
+        try await eventually("both sides start over") { inputs.callStarts == 2 && inputs.microphoneStarts.count == 2 }
+        XCTAssertLessThan(ContinuousClock.now - moved, .seconds(1))
+        await recorder.cancel()
+    }
+
     func testWithoutEitherSideTheRecordingEnds() async throws {
         var failure: (any Error)?
         recorder.failureHandler = { failure = $0 }
@@ -332,6 +346,8 @@ final class MeetingAudioRecorderTests: XCTestCase {
         try await eventually("it tries again") { inputs.callStarts > 1 }
         _ = try await recorder.stop(expectedDuration: 1.2)
         let starts = inputs.callStarts
+        inputs.callMoved = true
+        inputs.routeHandler?()
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertEqual(inputs.callStarts, starts)
         XCTAssertNil(inputs.call)

@@ -14,6 +14,13 @@ func check(_ status: OSStatus, _ step: String) {
     exit(1)
 }
 
+// With the time, to compare it with what the app logs.
+func report(_ what: String) {
+    let clock = DateFormatter()
+    clock.dateFormat = "HH:mm:ss.S"
+    print("| \(clock.string(from: .now))  \(what)")
+}
+
 func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress(
         mSelector: selector,
@@ -66,9 +73,9 @@ Thread.sleep(forTimeInterval: 1)
 let rate = rates(of: headset).filter { $0 >= 16_000 && $0 != usualRate }.min() ?? usualRate
 write(headset, kAudioHardwarePropertyDefaultOutputDevice, of: system)
 write(rate, kAudioDevicePropertyNominalSampleRate, of: headset)
-print("headset connected, \(Int(rate)) Hz instead of \(Int(usualRate)) Hz")
+report("Headset connected, \(Int(rate)) Hz instead of \(Int(usualRate)) Hz")
 Thread.sleep(forTimeInterval: Double(CommandLine.arguments[1]) ?? 5)
 write(speakers, kAudioHardwarePropertyDefaultOutputDevice, of: system)
 AudioHardwareDestroyAggregateDevice(headset)
 write(usualRate, kAudioDevicePropertyNominalSampleRate, of: speakers)
-print("headset gone")
+report("Headset gone")

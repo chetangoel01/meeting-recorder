@@ -62,6 +62,14 @@ final class SystemAudioTap: @unchecked Sendable {
         }
     }
 
+    // Headphones came or went, or the user picked another output or
+    // microphone. This goes on for as long as the app runs.
+    static func watchDevices(_ changed: @escaping @MainActor @Sendable () -> Void) {
+        for selector in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultInputDevice] {
+            AudioObjectID.system.watch(selector, changed)
+        }
+    }
+
     private var currentRoute: Route {
         let output = AudioObjectID.system.object(kAudioHardwarePropertyDefaultOutputDevice)
         return Route(output: output, outputRate: output.nominalRate, deviceRate: device.nominalRate)
@@ -432,6 +440,13 @@ private extension AudioObjectID {
             AudioObjectGetPropertyData(self, &address, 0, nil, &size, $0)
         }
         return status == noErr ? value : nil
+    }
+
+    func watch(_ selector: AudioObjectPropertySelector, _ changed: @escaping @MainActor @Sendable () -> Void) {
+        var address = Self.address(selector)
+        AudioObjectAddPropertyListenerBlock(self, &address, DispatchQueue.main) { _, _ in
+            MainActor.assumeIsolated { changed() }
+        }
     }
 
     func object(_ selector: AudioObjectPropertySelector) -> AudioObjectID {

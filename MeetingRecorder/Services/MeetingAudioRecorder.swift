@@ -112,6 +112,7 @@ final class MeetingAudioRecorder {
         self.store = store
         self.inputs = inputs
         self.reconnectPause = reconnectPause
+        inputs.routeHandler = { [weak self] in self?.routeMayHaveChanged() }
     }
 
     var isRecording: Bool { captureOutput != nil }
@@ -224,13 +225,23 @@ final class MeetingAudioRecorder {
 
     // MARK: - Watching
 
-    private func startHealthMonitor() {
+    private func startHealthMonitor(after pause: Duration = .zero) {
+        healthTask?.cancel()
         healthTask = Task { [weak self] in
-            while !Task.isCancelled {
+            var pause = pause
+            while true {
+                do { try await Task.sleep(for: pause) } catch { return }
                 await self?.checkInputs()
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                pause = .seconds(2)
             }
         }
+    }
+
+    // Nothing arrives from headphones that are gone, so every second counts.
+    // But macOS changes one thing after the other, and this waits for the last.
+    private func routeMayHaveChanged() {
+        guard let captureOutput, isLive(captureOutput) else { return }
+        startHealthMonitor(after: .milliseconds(300))
     }
 
     // Call-audio writer errors are fatal (disk full, file system). Anything
