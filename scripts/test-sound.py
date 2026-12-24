@@ -5,7 +5,7 @@
 
 Another program plays a tone, as a call would. Its pitch, loudness, sides and
 gaps have to be right in the file, also when the output changes in the middle.
-And when macOS keeps the call from the app, the app has to say so.
+And when macOS keeps the call from the app, the app has to notice.
 
 Only for GitHub's Macs: it decides which programs may record sound.
 """
@@ -15,7 +15,6 @@ import itertools
 import math
 import operator
 import os
-import plistlib
 import re
 import subprocess
 import sys
@@ -70,45 +69,16 @@ def allow(answer):
 
 
 def decisions():
-    """What macOS was asked about recording and what it said, for when the app hears something else."""
+    """What macOS says about recording the call, for when the app hears something else."""
     said = run("sudo", "log", "show", "--last", "1m", "--info", "--style", "compact", "--predicate",
                'process == "tccd" AND eventMessage CONTAINS "msgID="').stdout.splitlines()
     questions = {}
     for line in said:
         for number in re.findall(r"msgID=([\d.]+)", line)[:1]:
-            told = re.findall(r"\b(service|preflight|subject|authValue|authReason)=([^,\s]+)", line)
-            questions.setdefault(number, {"at": line[11:19]}).update(told)
-    for question in questions.values():
-        if re.search("Capture|Microphone", question.get("service", "")):
-            print("  asked: " + " ".join(f"{name}={value}" for name, value in question.items()))
-
-
-class Call:
-    """Another program that plays the tone.
-
-    launchd starts it. As a child of this script, macOS would take it for a
-    part of whatever records here.
-    """
-
-    name = "sound-test-call"
-    domain = f"gui/{os.getuid()}"
-
-    def __init__(self, work, sound):
-        self.job = os.path.join(work, self.name + ".plist")
-        with open(self.job, "wb") as file:
-            plistlib.dump({
-                "Label": self.name, "ProgramArguments": ["/usr/bin/afplay", sound], "RunAtLoad": True,
-                # Not slowed down like something in the background.
-                "ProcessType": "Interactive",
-            }, file)
-
-    def start(self):
-        said = run("launchctl", "bootstrap", self.domain, self.job)
-        if said.returncode:
-            print("  the call didn't start: " + said.stderr.strip())
-
-    def stop(self):
-        run("launchctl", "bootout", f"{self.domain}/{self.name}")
+            questions.setdefault(number, {}).update(re.findall(r"\b(service|subject|authValue)=([^,\s]+)", line))
+    answers = [" ".join(question.values()) for question in questions.values() if "Capture" in question.get("service", "")]
+    for answer in dict.fromkeys(answers):
+        print("  macOS says: " + answer)
 
 
 class Recording:
@@ -156,12 +126,12 @@ class Recording:
             if not any(noise in line for noise in ("[Connection]", "[Application]", "AddInstanceForFactory")):
                 print("  : " + line[11:260])
 
-    def until(self, seconds, *answers):
-        """Waits for one of these answers, and returns what the app thinks then."""
+    def until(self, access, seconds):
+        """Waits until the app thinks so."""
         deadline = time.time() + seconds
-        while self.access not in answers and time.time() < deadline:
+        while self.access != access and time.time() < deadline:
             time.sleep(0.5)
-        return self.access
+        return self.access == access
 
     @property
     def access(self):
@@ -239,7 +209,6 @@ def main():
     with wave.open(call, "wb") as file:
         file.setparams((2, 2, RATE, 0, "NONE", ""))
         file.writeframes((period * (200 * 90)).tobytes())
-    call = Call(work, call)
     headset = os.path.join(work, "headset")
     subprocess.run(["swiftc", "-o", headset, os.path.join(HERE, "headset.swift")], check=True)
 
@@ -251,12 +220,12 @@ def main():
     expect(them is not None and "#" not in them.heard() and "x" not in them.heard(), "its own tone is too quiet to hear")
 
     recording = Recording(app, work, "Someone speaks", 34, "--simulate-interruption-at", "9")
-    call.start()
+    player = subprocess.Popen(["afplay", call])
     time.sleep(17)
     run("osascript", "-e", "set volume output volume 0")
     print("  " + subprocess.run([headset, "7"], capture_output=True, text=True).stdout.strip().replace("\n", "\n  "))
     them, me = recording.files()
-    call.stop()
+    player.terminate()
     if them and me:
         heard = them.show()
         gaps = [len(gap) / 10 for gap in heard.strip(".x").split("#") if gap]
@@ -272,24 +241,21 @@ def main():
 
     allow(False)
     recording = Recording(app, work, "macOS keeps the call silent", 48)
-    call.start()
-    said = recording.until(20, "allowed", "denied")
-    decisions()
-    call.stop()
+    player = subprocess.Popen(["afplay", call])
+    if not recording.until("denied", 20):
+        decisions()
+    expect(recording.access == "denied", f"the app notices ({recording.access})")
+    player.terminate()
     # The Mac's whole sound starts anew here, and the recording has to cope.
     allow(True)
-    call.start()
-    said_later = recording.until(25, "allowed")
-    expect(said_later == "allowed", f"the app notices when it's allowed ({said_later})")
+    player = subprocess.Popen(["afplay", call])
+    expect(recording.until("allowed", 25), f"and notices when it's allowed ({recording.access})")
     them, me = recording.files()
-    call.stop()
+    player.terminate()
     if them and me:
         heard = them.show()
-        # Not every Mac does as it's told. What the app says has to be true.
-        silent = not heard[:50].strip(".")
-        print(f"  before that, macOS {'kept the call silent' if silent else 'let the call through, although it was told not to'}")
-        expect(said == ("denied" if silent else "allowed"), f"and the app knew ({said})")
-        expect(heard[-20:].count("#") >= 18, "the call is there until the end")
+        expect(heard[:50].strip(".") == "", "nothing of the call got through before")
+        expect(heard[-20:].count("#") >= 18, "and all of it after")
         expect(abs(them.seconds - me.seconds) < 1, f"both sides are as long ({them.seconds:.1f} s and {me.seconds:.1f} s)")
     else:
         expect(False, "both sides have a file")
