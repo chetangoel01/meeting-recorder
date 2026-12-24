@@ -55,32 +55,10 @@ def allow(answer):
             INSERT INTO main.access SELECT * FROM answers;
             SELECT count(*) || ' programs' FROM main.access WHERE service = 'kTCCServiceAudioCapture';
         """)
-        print(f"  {'allowed' if answer else 'refused'} in {database}: {result.stdout.strip()} {result.stderr.strip()}")
-    # It starts again by itself and reads them.
-    run("sudo", "killall", "tccd")
-
-
-def answer(button):
-    """Answers macOS's question, should it ask one."""
-    question = 'tell application "System Events" to tell process "UserNotificationCenter" to '
-    deadline = time.time() + 6
-    while time.time() < deadline:
-        texts = run("osascript", "-e", question + "get {value of static texts, name of buttons} of window 1")
-        if texts.returncode == 0:
-            pressed = run("osascript", "-e", question + f'click button "{button}" of window 1')
-            print(f"  macOS asked: {texts.stdout.strip()}")
-            print(f"  answered: {(pressed.stdout + pressed.stderr).strip()}")
-            return
-        time.sleep(0.5)
-    print(f"  no question ({texts.stderr.strip()})")
-
-
-def explain():
-    """What macOS thought about it."""
-    said = run("sudo", "log", "show", "--last", "2m", "--style", "compact", "--predicate",
-               'process == "tccd" AND eventMessage CONTAINS "AudioCapture"').stdout.splitlines()
-    for line in said[-14:]:
-        print("  tccd: " + line[:600])
+        print(f"  {'allowed' if answer else 'refused'}: {result.stdout.strip()} {result.stderr.strip()}")
+    # Both remember what they were told, and start again by themselves.
+    run("sudo", "killall", "tccd", "coreaudiod")
+    time.sleep(3)
 
 
 class Recording:
@@ -100,7 +78,6 @@ class Recording:
             # Prints what the app logs.
             env={**os.environ, "OS_ACTIVITY_DT_MODE": "YES"},
         )
-        answer("Allow")
 
     def files(self):
         """The call's and the microphone's side, once both are written."""
@@ -119,8 +96,6 @@ class Recording:
             lines = log.read().splitlines()
         logged = [line.split("] ", 1)[-1] for line in lines if f"[{DOMAIN}:Capture]" in line]
         found = [glob.glob(f"{folder}/*-meeting-{side}.m4a") for side in ("them", "me")]
-        if not found[0]:
-            explain()
         for line in logged if all(found) else lines[-40:]:
             print("  | " + line.strip()[:200])
         return [Track(files[0]) if files else None for files in found]
@@ -176,6 +151,7 @@ class Track:
 def main():
     if os.environ.get("GITHUB_ACTIONS") != "true":
         sys.exit("This changes the privacy settings of the Mac it runs on, so it only runs on GitHub's.")
+    sys.stdout.reconfigure(line_buffering=True)
     app = os.path.abspath(sys.argv[1])
     work = tempfile.mkdtemp()
 
@@ -221,17 +197,21 @@ def main():
     recording = Recording(app, work, "macOS keeps the call silent", 48)
     player = subprocess.Popen(["afplay", call])
     expect(recording.until("denied", 20), f"the app notices ({recording.access})")
-    allow(True)
-    expect(recording.until("allowed", 25), f"and notices when it's allowed ({recording.access})")
-    them, _ = recording.files()
     player.terminate()
-    if them:
+    # The Mac's whole sound starts anew here, and the recording has to cope.
+    allow(True)
+    player = subprocess.Popen(["afplay", call])
+    expect(recording.until("allowed", 25), f"and notices when it's allowed ({recording.access})")
+    them, me = recording.files()
+    player.terminate()
+    if them and me:
         heard = them.heard()
         print("  " + heard)
         expect(heard[:50].strip(".") == "", "nothing of the call got through before")
         expect(heard[-20:].count("#") >= 18, "and all of it after")
+        expect(abs(them.seconds - me.seconds) < 1, f"both sides are as long ({them.seconds:.1f} s and {me.seconds:.1f} s)")
     else:
-        expect(False, "the call's side has a file")
+        expect(False, "both sides have a file")
 
     if failures:
         sys.exit("\n" + "\n".join(["Not as it should be:", *failures]))
