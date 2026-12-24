@@ -11,9 +11,11 @@ Only for GitHub's Macs: it decides which programs may record sound.
 """
 import array
 import glob
+import itertools
 import math
 import operator
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -56,17 +58,20 @@ def allow(answer):
             SELECT count(*) || ' programs' FROM main.access WHERE service = 'kTCCServiceAudioCapture';
         """)
         print(f"  {'allowed' if answer else 'refused'}: {result.stdout.strip()} {result.stderr.strip()}")
-    # Both remember what they were told, and start again by themselves.
-    run("sudo", "killall", "tccd", "coreaudiod")
+    # Both remember what they were told, and start again by themselves. A mere
+    # request to quit is something that tccd puts off.
+    run("sudo", "killall", "-9", "tccd", "coreaudiod")
     time.sleep(3)
 
 
 def decisions():
     """What macOS decided about recording the call, for when it's not what was asked for."""
-    said = run("sudo", "log", "show", "--last", "1m", "--style", "compact", "--predicate",
-               'process == "tccd" AND eventMessage CONTAINS "AudioCapture"').stdout.splitlines()
-    for line in said[-20:]:
-        print("  tccd: " + line[:700])
+    said = run("sudo", "log", "show", "--last", "1m", "--info", "--debug", "--style", "compact", "--predicate",
+               'process == "tccd" AND subsystem == "com.apple.TCC"').stdout.splitlines()
+    asked = {number for line in said if "AudioCapture" in line for number in re.findall(r"msgID=([\d.]+)", line)}
+    about = [line for line in said if "AudioCapture" in line or asked & set(re.findall(r"msgID=([\d.]+)", line))]
+    for line in about[-40:]:
+        print("  tccd: " + line[11:600])
 
 
 class Recording:
@@ -133,7 +138,7 @@ class Track:
         subprocess.run(["afconvert", "-f", "WAVE", "-d", f"LEI16@{RATE}", "-c", "2", path, sound], check=True)
         with wave.open(sound) as file:
             samples = array.array("h", file.readframes(file.getnframes()))
-        sides = [samples[side::2] for side in range(2)]
+        self.sides = sides = [samples[side::2] for side in range(2)]
         self.seconds = len(sides[0]) / RATE
         self.windows = [
             [self.measure(side[start:start + WINDOW], pitch) for side, pitch in zip(sides, PITCHES)]
@@ -160,6 +165,25 @@ class Track:
                 return "#"
             return "." if all(everything < 0.001 for _, everything in sides) else "x"
         return "".join(map(symbol, self.windows))
+
+    def show(self):
+        """The same for people, and what it sounds like where it's something else."""
+        heard = self.heard()
+        print("  " + heard)
+        start = 0
+        for symbol, group in itertools.groupby(heard):
+            count = len(list(group))
+            if symbol == "x" and count >= 5:
+                middle = (start + count // 2) * WINDOW
+                sounds = [side[middle:middle + WINDOW] for side in self.sides]
+                print(f"  {start / 10} to {(start + count) / 10} s: " + " and ".join(map(self.sound, sounds)))
+            start += count
+        return heard
+
+    @staticmethod
+    def sound(samples):
+        turns = sum(1 for one, other in zip(samples, samples[1:]) if one < 0 <= other)
+        return f"{turns * RATE / WINDOW:.0f} Hz at {max(map(abs, samples)) / 32768:.2f}"
 
 
 def main():
@@ -196,8 +220,7 @@ def main():
     them, me = recording.files()
     player.terminate()
     if them and me:
-        heard = them.heard()
-        print("  " + heard)
+        heard = them.show()
         gaps = [len(gap) / 10 for gap in heard.strip(".x").split("#") if gap]
         expect(heard.count("#") > 0.8 * len(heard), "the call is in the file as it was played")
         expect(len(gaps) <= 6 and all(gap <= 2.5 for gap in gaps), f"each time it's soon back ({gaps} s)")
@@ -223,8 +246,7 @@ def main():
     them, me = recording.files()
     player.terminate()
     if them and me:
-        heard = them.heard()
-        print("  " + heard)
+        heard = them.show()
         expect(heard[:50].strip(".") == "", "nothing of the call got through before")
         expect(heard[-20:].count("#") >= 18, "and all of it after")
         expect(abs(them.seconds - me.seconds) < 1, f"both sides are as long ({them.seconds:.1f} s and {me.seconds:.1f} s)")
