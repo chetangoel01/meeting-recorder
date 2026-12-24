@@ -68,8 +68,8 @@ enum ModelPricing: Equatable, Sendable {
     }
 }
 
-// Rough cost of one meeting, for the settings. Real charges come back from
-// OpenRouter with each request and are shown in each meeting's Info.
+// Roughly what a meeting costs, for the settings. The real charge comes back
+// from OpenRouter with each request and is in each meeting's Info.
 enum CostEstimate {
     // Both sides of a call are transcribed as separate tracks, so an hour of
     // meeting is about two hours of audio.
@@ -108,35 +108,27 @@ enum CostEstimate {
         }
     }
 
-    // "$0.054", "$1.20", "<$0.001"
-    static func dollars(_ amount: Double) -> String {
-        if amount == 0 { return "Free" }
-        if amount < 0.001 { return "<$0.001" }
-        if amount < 1 { return String(format: "$%.3f", amount) }
-        return String(format: "$%.2f", amount)
+    // Transcript and notes together. Nil when one of the two prices isn't
+    // known, because half a total is wrong.
+    static func oneHourMeeting(transcription: ModelPricing, notes: ModelPricing?) -> Double? {
+        guard let transcript = transcriptionPerMeetingHour(transcription) else { return nil }
+        guard let notes else { return transcript }
+        return notesPerMeetingHour(notes).map { transcript + $0 }
     }
 
-    // Token prices per million, to the cent, as providers publish them:
-    // "$0.70", "$15.00"; only prices under a dime keep a third decimal.
-    static func perMillion(_ pricePerToken: Double) -> String {
-        let amount = pricePerToken * 1_000_000
+    // "About $0.07". An estimate has no use for more digits.
+    static func label(_ amount: Double, locale: Locale = .current) -> String {
+        let style = FloatingPointFormatStyle<Double>.Currency(code: "USD", locale: locale)
+            .precision(.fractionLength(2))
         if amount == 0 { return "Free" }
-        if amount < 0.1 { return dollars(amount) }
-        return String(format: "$%.2f", amount)
+        if amount < 0.01 { return "Less than \(0.01.formatted(style))" }
+        return "About \(amount.formatted(style))"
     }
 
-    // The model's own price, the way providers publish it.
-    static func priceLabel(_ pricing: ModelPricing) -> String {
-        switch pricing {
-        case let .perSecond(price):
-            return "\(dollars(price * 3600)) per hour of audio"
-        case let .perToken(prompt, completion):
-            return "\(perMillion(prompt)) in · \(perMillion(completion)) out per million tokens"
-        case .free:
-            return "Free"
-        case .unknown:
-            return "Price not listed"
-        }
+    // What a model's menu item says, in the unit of the total.
+    static func menuLabel(_ amount: Double?, locale: Locale = .current) -> String {
+        guard let amount else { return "Price not listed" }
+        return amount == 0 ? "Free" : "\(label(amount, locale: locale)) per hour of meeting"
     }
 }
 

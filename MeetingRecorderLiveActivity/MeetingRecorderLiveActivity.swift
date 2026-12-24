@@ -5,11 +5,12 @@ import WidgetKit
 
 // The system draws this: in the Dynamic Island on MacBook Pros that have
 // one, and in the menu bar on every other Mac running macOS 27.3 or later.
-// It mirrors the camera overlay's states, with the same symbols and words.
+// It shows the same moments as the camera overlay, in the same words.
 @main
 struct MeetingRecorderLiveActivityBundle: WidgetBundle {
     var body: some Widget {
         MeetingLiveActivity()
+        RecordMeetingControl()
     }
 }
 
@@ -25,35 +26,23 @@ struct MeetingLiveActivity: Widget {
             let state = context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    StageSymbol(state: state)
-                        .font(.title2)
-                        .padding(.leading, 4)
-                }
-                DynamicIslandExpandedRegion(.center) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(state.title)
-                            .font(.headline)
-                            .lineLimit(1)
-                        DetailLine(state: state)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    IslandMark(state: state)
+                        .frame(width: Island.side, height: Island.top, alignment: .leading)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if state.stage == .recording, let start = state.startedAt {
-                        // A timer Text claims all the width it is offered,
-                        // so it needs a fixed frame to stay visible.
-                        Text(start, style: .timer)
-                            .font(.title3.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(.red)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.5)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 72, alignment: .trailing)
-                            .padding(.trailing, 4)
-                    }
+                    // Without a time it still keeps its room.
+                    Color.clear
+                        .frame(width: Island.side, height: Island.top)
+                        .overlay(alignment: .trailing) {
+                            if let start = state.startedAt {
+                                RecordingTimer(start: start, width: Island.side)
+                                    .font(.title3)
+                            }
+                        }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    ActionRow(state: state)
+                    IslandContent(state: state)
+                        .frame(minWidth: Island.content, maxWidth: .infinity)
                 }
             } compactLeading: {
                 StageSymbol(state: state)
@@ -62,42 +51,141 @@ struct MeetingLiveActivity: Widget {
             } minimal: {
                 StageSymbol(state: state)
             }
-            .keylineTint(state.stage == .recording ? .red : .accentColor)
+            .contentMargins(.horizontal, 18, for: .expanded)
+            .contentMargins(.vertical, 10, for: .expanded)
+            .keylineTint(state.isRecording ? .red : .accentColor)
+        }
+    }
+}
+
+// MARK: - The opened Dynamic Island
+
+// Sizes before macOS scales the island down to four fifths. Both sides of the
+// camera always take the same room and the content below is never narrower, so
+// the island is as wide in every moment and everything in it sits centered.
+private enum Island {
+    static let side: CGFloat = 116
+    static let top: CGFloat = 34
+    static let content: CGFloat = 316
+}
+
+// Left of the camera: a waveform while it records, else the moment's symbol.
+private struct IslandMark: View {
+    let state: MeetingActivityContent
+
+    var body: some View {
+        if state.isRecording {
+            Waveform()
+                .accessibilityElement()
+                .accessibilityLabel("Recording")
+        } else {
+            StageSymbol(state: state)
+                .font(.title)
+        }
+    }
+}
+
+private struct Waveform: View {
+    private static let bars: [CGFloat] = [6, 11, 18, 9, 14, 23, 14, 7, 17, 10, 5]
+
+    var body: some View {
+        HStack(spacing: 2.5) {
+            ForEach(Self.bars.indices, id: \.self) { index in
+                Capsule()
+                    .frame(width: 3, height: Self.bars[index])
+            }
+        }
+        .foregroundStyle(.red)
+    }
+}
+
+// Below the camera: what this is about and what can be done.
+private struct IslandContent: View {
+    let state: MeetingActivityContent
+
+    var body: some View {
+        if state.stage == .recording {
+            // The waveform and the time say enough. Words come only for what
+            // the switches can't say, and below them, so that nothing moves
+            // away under the pointer.
+            VStack(spacing: 8) {
+                RecordingControls(state: state, diameter: 46, spacing: 14, hasCallAudio: true)
+                if state.needsWords {
+                    Text(state.detail)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.vertical, 11)
+        } else {
+            VStack(spacing: 10) {
+                VStack(spacing: 2) {
+                    Text(state.title)
+                        .font(.title2.weight(.semibold))
+                    if !state.detail.isEmpty {
+                        Text(state.detail)
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .lineLimit(1)
+                AnswerRow(state: state, height: 36, fillsWidth: true)
+            }
+            .padding(.bottom, 4)
         }
     }
 }
 
 // MARK: - Pieces
 
+private extension MeetingActivityContent {
+    // A recording whose call has ended goes on until it is stopped.
+    var isRecording: Bool { stage == .recording || stage == .callEnded }
+
+    var hasProblem: Bool { microphone == .problem || callAudio == .problem }
+
+    // The side of the call that isn't recorded, which the small forms show in
+    // place of the waveform. What should be recorded comes before what was
+    // switched off.
+    var missingSide: String? {
+        if microphone == .problem { return "microphone.slash.fill" }
+        if callAudio == .problem { return "speaker.slash.fill" }
+        if microphone == .off { return "microphone.slash.fill" }
+        return callAudio == .off ? "speaker.slash.fill" : nil
+    }
+
+    // A switch that is off says so itself. A side that doesn't work, a
+    // recording of nothing at all and a reconnect need words.
+    var needsWords: Bool {
+        switch (microphone, callAudio) {
+        case (.off, .on), (.on, .off): false
+        default: !detail.isEmpty
+        }
+    }
+}
+
 private struct StageSymbol: View {
     let state: MeetingActivityContent
 
     var body: some View {
         switch state.stage {
-        case .prompt:
+        case .question:
             Image(systemName: state.fromBrowser ? "globe" : "video.fill")
                 .foregroundStyle(.tint)
-        case .preparing:
+        case .starting:
             Image(systemName: "record.circle")
                 .foregroundStyle(.red)
-        case .recording:
-            Image(systemName: state.hasWarning ? "exclamationmark.triangle.fill" : "record.circle.fill")
-                .foregroundStyle(state.hasWarning ? .yellow : .red)
-                .symbolEffect(.pulse, isActive: !state.hasWarning)
-        case .saving, .analyzing:
+        case .recording, .callEnded:
+            Image(systemName: state.missingSide ?? "waveform")
+                .foregroundStyle(state.hasProblem ? .yellow : .red)
+                .accessibilityLabel(state.missingSide == nil ? "Recording" : "Recording. \(state.detail)")
+        case .saving:
             Image(systemName: "progress.indicator")
                 .symbolEffect(.variableColor.iterative, isActive: true)
-        case .transcribing:
-            if let progress = state.progress {
-                ProgressView(value: progress)
-                    .progressViewStyle(.circular)
-            } else {
-                Image(systemName: "progress.indicator")
-            }
-        case .completed:
+        case .saved:
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(.green)
-        case .failed:
+        case .cannotRecord:
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.yellow)
         }
@@ -111,21 +199,13 @@ private struct CompactTrailing: View {
         switch state.stage {
         case .recording:
             if let start = state.startedAt {
-                Text(start, style: .timer)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 44, alignment: .trailing)
+                RecordingTimer(start: start, width: 44)
             }
-        case .transcribing:
-            Text(state.detail)
-                .monospacedDigit()
-        case .prompt:
+        case .question:
             Text(state.title)
                 .lineLimit(1)
                 .frame(maxWidth: 80)
-        default:
+        case .starting, .callEnded, .saving, .saved, .cannotRecord:
             Text(state.title)
                 .lineLimit(1)
                 .frame(maxWidth: 96)
@@ -133,82 +213,207 @@ private struct CompactTrailing: View {
     }
 }
 
-private struct DetailLine: View {
-    let state: MeetingActivityContent
+// The system runs this timer. Its Text claims all the width it is offered, so
+// it needs a fixed frame to stay visible; after an hour it shrinks to fit.
+private struct RecordingTimer: View {
+    let start: Date
+    let width: CGFloat
+    var alignment = Alignment.trailing
 
     var body: some View {
-        if !state.detail.isEmpty {
-            Text(state.detail)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .contentTransition(.numericText())
-        }
+        Text(start, style: .timer)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
+            .frame(width: width, alignment: alignment)
     }
 }
 
-// The same two or three controls the camera overlay offers for each state.
-private struct ActionRow: View {
+// MARK: - Controls
+
+// The round buttons of a call: one switch for each side, and Stop.
+private struct RecordingControls: View {
     let state: MeetingActivityContent
+    let diameter: CGFloat
+    let spacing: CGFloat
+    var hasCallAudio = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            switch state.stage {
-            case .prompt:
-                button("Not a Meeting", "xmark", .notAMeeting)
-                prominent("Record", "record.circle", .record)
-            case .recording:
-                button(
-                    state.microphoneOn ? "Mute Microphone" : "Unmute Microphone",
-                    state.microphoneOn ? "mic.fill" : "mic.slash.fill",
+        HStack(spacing: spacing) {
+            if state.microphone == .problem {
+                // It can't be switched on from here.
+                problem("microphone.slash.fill")
+            } else {
+                toggle(
+                    "Microphone",
+                    isOn: state.microphone == .on,
+                    symbols: ("microphone.fill", "microphone.slash.fill"),
                     .toggleMicrophone
                 )
-                prominent("Stop", "stop.fill", .stop, tint: .red)
-            case .completed:
-                button("Copy Transcript", "doc.on.doc", .copyTranscript)
-                button("Dismiss", "xmark", .dismiss)
-            case .failed:
-                if state.needsSettings {
-                    prominent("Settings", "key.fill", .openSettings)
-                } else if state.canRetry {
-                    prominent("Retry", "arrow.clockwise", .retry)
-                    button("Show Audio", "waveform", .revealAudio)
-                }
-                button("Dismiss", "xmark", .dismiss)
-            case .preparing, .saving, .transcribing, .analyzing:
-                if let progress = state.progress {
-                    ProgressView(value: progress)
-                        .tint(.accentColor)
-                }
             }
+            if state.callAudio == .problem {
+                if state.offersSystemAudio {
+                    Button(intent: MeetingActivityActionIntent(.allowSystemAudio)) {
+                        problem("speaker.slash.fill")
+                    }
+                    .buttonStyle(.plain)
+                    .help("Allow System Audio…")
+                } else {
+                    problem("speaker.slash.fill")
+                }
+            } else if hasCallAudio {
+                toggle(
+                    "Call Audio",
+                    isOn: state.callAudio == .on,
+                    symbols: ("speaker.wave.2.fill", "speaker.slash.fill"),
+                    .toggleCallAudio
+                )
+            }
+            Button(intent: MeetingActivityActionIntent(.stop)) {
+                Label("Stop", systemImage: "stop.fill")
+                    .labelStyle(.iconOnly)
+                    .modifier(RoundFace(symbol: .red, fill: .red.opacity(0.2), diameter: diameter))
+            }
+            .buttonStyle(.plain)
+            .help("Stop")
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    private func button(_ label: String, _ symbol: String, _ action: MeetingActivityAction) -> some View {
-        Button(intent: MeetingActivityActionIntent(action)) {
-            Label(label, systemImage: symbol)
+    private func problem(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .modifier(RoundFace(symbol: .yellow, diameter: diameter))
+            .accessibilityLabel(state.detail)
+    }
+
+    // Whatever is on or off is a toggle, because macOS flips one the moment
+    // it's pressed. A button changes only when the app has answered and the
+    // activity is drawn again, a third of a second later.
+    private func toggle(
+        _ label: String,
+        isOn: Bool,
+        symbols: (on: String, off: String),
+        _ action: MeetingActivityAction
+    ) -> some View {
+        Toggle(isOn: isOn, intent: MeetingActivityActionIntent(action)) {
+            Text(label)
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .labelStyle(.iconOnly)
+        .toggleStyle(SourceToggleStyle(on: symbols.on, off: symbols.off, diameter: diameter))
         .help(label)
     }
+}
 
-    private func prominent(
-        _ label: String,
-        _ symbol: String,
-        _ action: MeetingActivityAction,
-        tint: Color = .accentColor
-    ) -> some View {
-        Button(intent: MeetingActivityActionIntent(action)) {
-            Label(label, systemImage: symbol)
+// Dark while its side is recorded, white when it's switched off, like the mute
+// button of a phone call. macOS draws both ahead of time, so everything that
+// tells them apart has to come from the switch and not from the activity's
+// state.
+private struct SourceToggleStyle: ToggleStyle {
+    let on: String
+    let off: String
+    let diameter: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            Label {
+                configuration.label
+            } icon: {
+                Image(systemName: configuration.isOn ? on : off)
+            }
+            .labelStyle(.iconOnly)
+            .modifier(RoundFace(
+                symbol: configuration.isOn ? .white : .black,
+                fill: configuration.isOn ? RoundFace.quiet : .white,
+                diameter: diameter
+            ))
         }
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.capsule)
-        .tint(tint)
+        .buttonStyle(.plain)
+        .accessibilityValue(configuration.isOn ? "On" : "Off")
     }
 }
+
+private struct RoundFace: ViewModifier {
+    static let quiet = Color.white.opacity(0.15)
+
+    let symbol: Color
+    var fill = Self.quiet
+    let diameter: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: diameter * 0.35, weight: .medium))
+            .foregroundStyle(symbol)
+            .frame(width: diameter, height: diameter)
+            .background(fill, in: .circle)
+            .contentShape(.circle)
+    }
+}
+
+// The answers to a question, "no" first. The opened island has room for the
+// words; the banner says "no" with a cross.
+private struct AnswerRow: View {
+    let state: MeetingActivityContent
+    let height: CGFloat
+    var fillsWidth = false
+
+    var body: some View {
+        HStack(spacing: fillsWidth ? 12 : 8) {
+            switch state.stage {
+            case .question:
+                no("Don’t Record", .dontRecord)
+                yes("Record", .record)
+            case .callEnded:
+                no("Keep Recording", .keepRecording)
+                yes("Stop", .stop, fill: .red)
+            case .cannotRecord:
+                no("Dismiss", .dismiss)
+                if state.offersSystemAudio {
+                    yes("Allow…", .allowSystemAudio)
+                }
+            case .starting, .recording, .saving, .saved:
+                EmptyView()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func no(_ title: String, _ action: MeetingActivityAction) -> some View {
+        if fillsWidth {
+            capsule(title, action, fill: RoundFace.quiet)
+        } else {
+            Button(intent: MeetingActivityActionIntent(action)) {
+                Label(title, systemImage: "xmark")
+                    .labelStyle(.iconOnly)
+                    .modifier(RoundFace(symbol: .white, diameter: height))
+            }
+            .buttonStyle(.plain)
+            .help(title)
+        }
+    }
+
+    private func yes(_ title: String, _ action: MeetingActivityAction, fill: Color = .accentColor) -> some View {
+        capsule(title, action, fill: fill)
+    }
+
+    private func capsule(_ title: String, _ action: MeetingActivityAction, fill: Color) -> some View {
+        Button(intent: MeetingActivityActionIntent(action)) {
+            Text(title)
+                .font(.title3.weight(.medium))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: fillsWidth ? .infinity : nil)
+                .frame(height: height)
+                .background(fill, in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - The banner
 
 private struct MeetingActivityBanner: View {
     let state: MeetingActivityContent
@@ -222,17 +427,25 @@ private struct MeetingActivityBanner: View {
                     Text(state.title)
                         .font(.headline)
                         .lineLimit(1)
-                    if state.stage == .recording, let start = state.startedAt {
-                        Text(start, style: .timer)
-                            .font(.headline.monospacedDigit())
-                            .foregroundStyle(.red)
+                    if let start = state.startedAt {
+                        RecordingTimer(start: start, width: 60, alignment: .leading)
+                            .font(.headline)
                     }
                 }
-                DetailLine(state: state)
+                if !state.detail.isEmpty {
+                    Text(state.detail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 8)
-            ActionRow(state: state)
-                .fixedSize()
+            if state.stage == .recording {
+                RecordingControls(state: state, diameter: 34, spacing: 8)
+            } else {
+                AnswerRow(state: state, height: 34)
+                    .fixedSize()
+            }
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)

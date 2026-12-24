@@ -1,0 +1,52 @@
+import AppKit
+
+// What the menu bar menu shows for the model as it is now, and what its items
+// do.
+extension AppModel {
+    var menuContent: MenuContent {
+        MenuContent(
+            phase: phase,
+            callEnded: callHasEnded,
+            otherCall: otherCall,
+            sides: sides,
+            microphoneName: captureStatus.microphoneName,
+            systemAudio: systemAudioAccess,
+            microphoneAccess: microphoneAccess,
+            hasAPIKey: hasAPIKey,
+            queue: processingQueue,
+            recent: MeetingList.finished(transcripts, queue: processingQueue).prefix(3).map { record in
+                RecentMeeting(
+                    id: record.id,
+                    title: record.title,
+                    startedAt: record.startedAt,
+                    duration: record.duration,
+                    isNew: newMeetings.contains(record.id)
+                )
+            }
+        )
+    }
+
+    func perform(_ command: MenuCommand) {
+        switch command {
+        case let .fix(fix): self.fix(fix)
+        case .record: recordPromptedMeeting()
+        case .dontRecord: dismissPrompt()
+        case .start: startManualRecording()
+        case .stop: stopRecording()
+        case .keepRecording: keepRecording()
+        case .stopAndRecordOtherCall: stopAndRecordOtherCall()
+        case .toggleMicrophone: toggleMicrophoneIncluded()
+        case .toggleCallAudio: toggleSystemAudioIncluded()
+        case .tryAgain: retryAllJobs()
+        case let .openMeeting(id): openLibrary(selecting: id)
+        case .openLibrary: openLibrary()
+        case .importMeeting: presentImportPanel()
+        case .settings: openSettings()
+        case .help: NSWorkspace.shared.open(AppLinks.help)
+        case .about:
+            NSApp.activate(ignoringOtherApps: true)
+            NSApp.orderFrontStandardAboutPanel(nil)
+        case .quit: NSApp.terminate(nil)
+        }
+    }
+}

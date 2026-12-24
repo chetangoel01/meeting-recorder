@@ -1,45 +1,34 @@
 import EventKit
 import Foundation
 
-struct MatchedCalendarEvent: Equatable, Sendable {
-    let title: String
-    let attendees: [String]
-    let calendarName: String?
-}
-
 @MainActor
 final class CalendarMeetingMonitor {
     typealias Handler = @MainActor (MeetingCandidate) -> Void
+    typealias EndedHandler = @MainActor (String) -> Void
+
+    // Nobody joined: the question about a meeting without a call goes away
+    // this long after its start.
+    private static let questionLifetime: TimeInterval = 10 * 60
 
     private let eventStore = EKEventStore()
     private let handler: Handler
+    private let endedHandler: EndedHandler
     private var timer: Timer?
     private var promptedEventIdentifiers: Set<String> = []
+    // When each open question goes away, by candidate id.
+    private var questions: [String: Date] = [:]
 
-    init(handler: @escaping Handler) {
+    init(handler: @escaping Handler, endedHandler: @escaping EndedHandler = { _ in }) {
         self.handler = handler
+        self.endedHandler = endedHandler
     }
 
     var authorizationStatus: EKAuthorizationStatus {
         EKEventStore.authorizationStatus(for: .event)
     }
 
-    func requestAccessAndStart() async -> Bool {
-        do {
-            let granted: Bool
-            switch authorizationStatus {
-            case .fullAccess:
-                granted = true
-            case .notDetermined, .writeOnly:
-                granted = try await eventStore.requestFullAccessToEvents()
-            default:
-                granted = false
-            }
-            if granted { start() }
-            return granted
-        } catch {
-            return false
-        }
+    func requestAccess() async -> Bool {
+        (try? await eventStore.requestFullAccessToEvents()) ?? false
     }
 
     func start() {
@@ -53,6 +42,10 @@ final class CalendarMeetingMonitor {
     func stop() {
         timer?.invalidate()
         timer = nil
+        // Nothing would take its questions away any more.
+        let open = questions.keys
+        questions = [:]
+        for id in open { endedHandler(id) }
     }
 
     private func poll(now: Date = .now) {
@@ -74,64 +67,75 @@ final class CalendarMeetingMonitor {
             let eventID = Self.stableIdentifier(for: event)
             guard promptedEventIdentifiers.insert(eventID).inserted else { continue }
 
-            handler(
-                MeetingCandidate(
-                    id: "calendar:\(eventID)",
-                    appName: event.title?.isEmpty == false ? event.title! : provider,
-                    bundleIdentifier: nil,
-                    processIdentifier: nil,
-                    trigger: .calendar
-                )
+            let candidate = MeetingCandidate(
+                id: "calendar:\(eventID)",
+                appName: provider,
+                bundleIdentifier: nil,
+                processIdentifier: nil,
+                trigger: .calendar,
+                event: Self.matched(event)
             )
+            questions[candidate.id] = min(event.endDate, event.startDate.addingTimeInterval(Self.questionLifetime))
+            handler(candidate)
+        }
+
+        for (id, end) in questions where end <= now {
+            questions[id] = nil
+            endedHandler(id)
         }
 
         let liveIDs = Set(events.map(Self.stableIdentifier(for:)))
         promptedEventIdentifiers = promptedEventIdentifiers.filter { liveIDs.contains($0) }
     }
 
-    // Finds the calendar event that best overlaps a finished recording so the
-    // saved note can carry a real meeting title and attendee list. Works even
-    // when calendar backup prompts are disabled, as long as access is granted.
+    // The event a call that starts now belongs to, so the question, the
+    // recording and the notes all carry its name from the beginning.
+    func eventStarting(near now: Date) -> MatchedCalendarEvent? {
+        let events = possibleMeetings(from: now, to: now.addingTimeInterval(CalendarMatch.earliestJoin))
+        return CalendarMatch.index(startingNear: now, in: events.map(Self.slot)).map { Self.matched(events[$0]) }
+    }
+
+    // The event that best fits a finished recording, for the ones that had
+    // no name while they were running.
     func eventMatching(start: Date, end: Date) -> MatchedCalendarEvent? {
-        guard authorizationStatus == .fullAccess else { return nil }
+        let events = possibleMeetings(from: start, to: end)
+        return CalendarMatch.index(overlapping: start, end, in: events.map(Self.slot)).map { Self.matched(events[$0]) }
+    }
+
+    // Leaves out what can't be the call: declined invitations and blocks
+    // marked free (focus time, reminders).
+    private func possibleMeetings(from start: Date, to end: Date) -> [EKEvent] {
+        guard authorizationStatus == .fullAccess else { return [] }
         let predicate = eventStore.predicateForEvents(
             withStart: start.addingTimeInterval(-10 * 60),
-            end: end,
+            end: max(end, start.addingTimeInterval(60)),
             calendars: nil
         )
+        return eventStore.events(matching: predicate).filter { event in
+            !event.isAllDay
+                && event.status != .canceled
+                && event.availability != .free
+                && event.startDate != nil
+                && event.endDate != nil
+                && !Self.currentUserDeclined(event)
+        }
+    }
 
-        // Skip events that can't be the call: declined invitations and
-        // blocks marked free (focus time, reminders). Among the rest, an
-        // event with a meeting link or other attendees beats a solo block
-        // that merely overlaps more, so lunch doesn't title the standup.
-        let candidates = eventStore.events(matching: predicate)
-            .filter { event in
-                !event.isAllDay
-                    && event.status != .canceled
-                    && event.availability != .free
-                    && !Self.currentUserDeclined(event)
-                    && overlap(of: event, start: start, end: end) > 0
-            }
-        let meetingLike = candidates.filter { Self.looksLikeMeeting($0) }
-        let best = (meetingLike.isEmpty ? candidates : meetingLike)
-            .max { lhs, rhs in
-                overlap(of: lhs, start: start, end: end) < overlap(of: rhs, start: start, end: end)
-            }
-        guard let best else { return nil }
+    private static func slot(_ event: EKEvent) -> CalendarSlot {
+        CalendarSlot(start: event.startDate, end: event.endDate, isMeeting: looksLikeMeeting(event))
+    }
 
-        let attendees = (best.attendees ?? [])
+    private static func matched(_ event: EKEvent) -> MatchedCalendarEvent {
+        let attendees = (event.attendees ?? [])
             .filter { $0.participantType == .person && !$0.isCurrentUser }
             .compactMap { $0.name ?? $0.url.absoluteString.replacingOccurrences(of: "mailto:", with: "") }
         return MatchedCalendarEvent(
-            title: best.title?.isEmpty == false ? best.title! : "Meeting",
+            // Every occurrence of a repeating event has the same identifier.
+            id: "\(stableIdentifier(for: event)):\(Int(event.startDate.timeIntervalSince1970))",
+            title: event.title?.isEmpty == false ? event.title! : "Meeting",
             attendees: attendees,
-            calendarName: best.calendar?.title
+            calendarName: event.calendar?.title
         )
-    }
-
-    private func overlap(of event: EKEvent, start: Date, end: Date) -> TimeInterval {
-        guard let eventStart = event.startDate, let eventEnd = event.endDate else { return 0 }
-        return max(0, min(end, eventEnd).timeIntervalSince(max(start, eventStart)))
     }
 
     static func looksLikeMeeting(_ event: EKEvent) -> Bool {

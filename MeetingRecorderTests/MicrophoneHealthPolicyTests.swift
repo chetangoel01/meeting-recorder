@@ -74,4 +74,17 @@ final class MicrophoneHealthPolicyTests: XCTestCase {
         )
         XCTAssertEqual(policy.evaluate(observe(available: false, at: 2)), .resume)
     }
+
+    func testUnresponsiveMicGetsSpacedRetriesUntilItReturns() {
+        var policy = MicrophoneHealthPolicy()
+        func missing(_ time: TimeInterval) -> MicrophoneHealthPolicy.Observation {
+            observe(available: false, stalled: true, hasReceivedSamples: false, at: time)
+        }
+        XCTAssertEqual(policy.evaluate(missing(0)), .none)
+        XCTAssertEqual(policy.evaluate(missing(29)), .none)
+        XCTAssertEqual(policy.evaluate(missing(30)), .restart)
+        XCTAssertEqual(policy.evaluate(missing(31)), .none)
+        XCTAssertEqual(policy.evaluate(missing(60)), .restart)
+        XCTAssertEqual(policy.evaluate(observe(available: false, at: 62)), .resume)
+    }
 }

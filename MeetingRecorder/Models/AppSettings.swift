@@ -3,8 +3,9 @@ import AppKit
 @MainActor
 final class AppSettings: ObservableObject {
     private enum Key {
-        static let launchAtLogin = "launchAtLogin"
-        static let calendarBackup = "calendarBackup"
+        static let hasSeenWelcome = "hasSeenWelcome"
+        // From when the calendar was only a backup.
+        static let usesCalendar = "calendarBackup"
         static let keepRecordings = "keepRecordings"
         static let transcriptionModel = "transcriptionModel"
         static let transcriptionLanguage = "transcriptionLanguage"
@@ -13,17 +14,15 @@ final class AppSettings: ObservableObject {
         static let analysisModel = "analysisModel"
         static let analysisPrompt = "analysisPrompt"
         static let obsidianVaultPath = "obsidianVaultPath"
-        static let showsIdleNotchBar = "showsIdleNotchBar"
         static let showsNotchOverlay = "showsNotchOverlay"
         static let usesSystemLiveActivity = "usesSystemLiveActivity"
+        static let newMeetings = "newMeetings"
     }
 
-    @Published var launchAtLogin: Bool {
-        didSet { defaults.set(launchAtLogin, forKey: Key.launchAtLogin) }
-    }
-
-    @Published var calendarBackup: Bool {
-        didSet { defaults.set(calendarBackup, forKey: Key.calendarBackup) }
+    // On from the start, but macOS asks for access first, and that waits
+    // until the user switches it on.
+    @Published var usesCalendar: Bool {
+        didSet { defaults.set(usesCalendar, forKey: Key.usesCalendar) }
     }
 
     @Published var keepRecordings: Bool {
@@ -62,14 +61,6 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(obsidianVaultPath, forKey: Key.obsidianVaultPath) }
     }
 
-    // The idle surface exists only to disappear into a physical camera
-    // housing; a Mac without one draws it as a dark bar across the middle of
-    // the menu bar. Switching it off leaves every active state untouched — the
-    // overlay still expands at the notch, it just stops resting there.
-    @Published var showsIdleNotchBar: Bool {
-        didSet { defaults.set(showsIdleNotchBar, forKey: Key.showsIdleNotchBar) }
-    }
-
     // The live overlay around the camera. On by default on Macs with a camera
     // housing (the pill on OLED MacBook Pros, the notch on earlier ones),
     // where it plays the role of the Dynamic Island: the meeting prompt and
@@ -86,6 +77,19 @@ final class AppSettings: ObservableObject {
     // belongs; the camera overlay above covers earlier macOS.
     @Published var usesSystemLiveActivity: Bool {
         didSet { defaults.set(usesSystemLiveActivity, forKey: Key.usesSystemLiveActivity) }
+    }
+
+    // The welcome window has done its work and isn't shown again.
+    var hasSeenWelcome: Bool {
+        get { defaults.bool(forKey: Key.hasSeenWelcome) }
+        set { defaults.set(newValue, forKey: Key.hasSeenWelcome) }
+    }
+
+    // Meetings that finished and haven't been looked at yet, so they are
+    // still marked as new after a restart.
+    var newMeetings: Set<UUID> {
+        get { Set((defaults.stringArray(forKey: Key.newMeetings) ?? []).compactMap(UUID.init(uuidString:))) }
+        set { defaults.set(newValue.map(\.uuidString), forKey: Key.newMeetings) }
     }
 
     static let transcriptionLanguages: [(code: String, name: String)] = [
@@ -109,8 +113,7 @@ final class AppSettings: ObservableObject {
 
     init(defaults: UserDefaults = .standard, hasCameraHousing: Bool? = nil) {
         self.defaults = defaults
-        launchAtLogin = defaults.object(forKey: Key.launchAtLogin) as? Bool ?? true
-        calendarBackup = defaults.object(forKey: Key.calendarBackup) as? Bool ?? true
+        usesCalendar = defaults.object(forKey: Key.usesCalendar) as? Bool ?? true
         keepRecordings = defaults.object(forKey: Key.keepRecordings) as? Bool ?? false
         microphoneID = defaults.string(forKey: Key.microphoneID) ?? ""
         transcriptionModel = defaults.string(forKey: Key.transcriptionModel) ?? "openai/whisper-large-v3"
@@ -119,7 +122,6 @@ final class AppSettings: ObservableObject {
         analysisModel = defaults.string(forKey: Key.analysisModel) ?? "deepseek/deepseek-v4-pro"
         analysisPrompt = defaults.string(forKey: Key.analysisPrompt) ?? AnalysisClient.defaultInstructions
         obsidianVaultPath = defaults.string(forKey: Key.obsidianVaultPath) ?? ""
-        showsIdleNotchBar = defaults.object(forKey: Key.showsIdleNotchBar) as? Bool ?? true
         showsNotchOverlay = defaults.object(forKey: Key.showsNotchOverlay) as? Bool
             ?? (hasCameraHousing ?? Self.builtInDisplayHasCameraHousing())
         usesSystemLiveActivity = defaults.object(forKey: Key.usesSystemLiveActivity) as? Bool ?? true

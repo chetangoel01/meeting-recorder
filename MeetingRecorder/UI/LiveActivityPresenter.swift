@@ -5,23 +5,30 @@ import Foundation
 @preconcurrency import ActivityKit
 #endif
 
-// On macOS 27.3 and later the prompt, the recording controls and the
-// processing status are a system Live Activity: the Dynamic Island draws it
-// on MacBook Pros that have one, and the menu bar draws the same activity on
-// every other Mac. The custom panel at the camera stays for earlier macOS,
-// for users who turn the Live Activity off, and for any moment the system
-// refuses to start one (the app must normally be in front to start one).
+// On macOS 27.3 and later the live moments (the question, the recording and
+// its controls, and what follows right after it) are a system Live Activity:
+// the Dynamic Island draws it on MacBook Pros that have one, and the menu bar
+// draws the same activity on every other Mac. The custom panel at the camera
+// stays for earlier macOS, for users who turn the Live Activity off, and for
+// any moment the system refuses to start one (the app must normally be in
+// front to start one).
 //
-// One activity covers one episode: it starts when the phase leaves idle,
-// follows every phase after that, and ends when the phase returns to idle.
+// One activity covers one episode: it starts with the first live moment,
+// follows every one after that, and ends when there is none.
 @MainActor
 final class LiveActivityPresenter {
     private let model: AppModel
     private var cancellables: Set<AnyCancellable> = []
     private var lastContent: MeetingActivityContent?
+    // What the activity last alerted about, so it does that only once.
+    private var lastNotice: SystemNotice?
     // The user closed the activity from the system UI: don't put it back,
     // or the camera overlay in its place, until the phase is idle again.
-    private var closedByUser = false
+    private var closedByUser = false {
+        didSet {
+            if model.liveActivityWasClosed != closedByUser { model.liveActivityWasClosed = closedByUser }
+        }
+    }
     private var driver: AnyObject?
 
     init(model: AppModel) {
@@ -32,6 +39,9 @@ final class LiveActivityPresenter {
             // lets work a LiveActivityIntent started begin an activity even
             // when the app isn't in front, but only while that work runs.
             self?.sync()
+            // A switch flips as soon as it's pressed. The action ends when the
+            // activity agrees with it.
+            await self?.waitForActivity()
         }
 #if canImport(ActivityKit)
         if #available(macOS 27.3, *) {
@@ -42,17 +52,13 @@ final class LiveActivityPresenter {
 
     func start() {
         refreshAvailability()
-        Publishers.CombineLatest4(
-            model.$phase.removeDuplicates(),
-            model.$microphoneIncluded.removeDuplicates(),
-            model.$recordingWarning.removeDuplicates(),
+        Publishers.CombineLatest(
+            model.liveMoments,
             model.settings.$usesSystemLiveActivity.removeDuplicates()
         )
-        .receive(on: RunLoop.main)
-        .sink { [weak self] _, _, _, _ in
-            // Published values change in willSet; read them after.
-            DispatchQueue.main.async { self?.sync() }
-        }
+        // Published values change in willSet; read them after.
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _ in self?.sync() }
         .store(in: &cancellables)
 
 #if canImport(ActivityKit)
@@ -83,18 +89,13 @@ final class LiveActivityPresenter {
 
     private func sync() {
         refreshAvailability()
-        let content = MeetingActivityContent.make(
-            phase: model.phase,
-            microphoneIncluded: model.microphoneIncluded,
-            recordingWarning: model.recordingWarning,
-            capturingSourceName: model.capturingSourceName,
-            runningJobTitle: model.processingQueue.running?.title
-        )
+        let content = MeetingActivityContent(model.liveMoment)
 
         guard let content, model.systemLiveActivityAvailable else {
             // Idle, or switched off: end whatever is showing.
             if content == nil { closedByUser = false }
             lastContent = nil
+            lastNotice = nil
             endActivity()
             setOwnsControls(false)
             return
@@ -102,14 +103,20 @@ final class LiveActivityPresenter {
         guard !closedByUser else { return }
         guard content != lastContent else { return }
 
-        if showActivity(content) {
+        // What needs an answer must not change quietly beside the camera. It's
+        // the same that would come as a notification.
+        let notice = SystemNotice.live(model.liveMoment)
+        let isNews = notice != lastNotice && notice?.playsSound == true
+        if showActivity(content, alert: isNews ? notice : nil) {
             lastContent = content
+            lastNotice = notice
             setOwnsControls(true)
         } else {
             // The system said no (most often: the app was not in front when
             // the activity would have started). The camera overlay shows
             // this phase instead, and the next phase asks again.
             lastContent = nil
+            lastNotice = nil
             setOwnsControls(false)
         }
     }
@@ -129,10 +136,10 @@ final class LiveActivityPresenter {
         }
     }
 
-    private func showActivity(_ content: MeetingActivityContent) -> Bool {
+    private func showActivity(_ content: MeetingActivityContent, alert: SystemNotice?) -> Bool {
 #if canImport(ActivityKit)
         if #available(macOS 27.3, *), let driver = driver as? ActivityDriver {
-            return driver.show(content)
+            return driver.show(content, alert: alert)
         }
 #endif
         return false
@@ -145,6 +152,14 @@ final class LiveActivityPresenter {
         }
 #endif
     }
+
+    private func waitForActivity() async {
+#if canImport(ActivityKit)
+        if #available(macOS 27.3, *), let driver = driver as? ActivityDriver {
+            await driver.waitForDelivery()
+        }
+#endif
+    }
 }
 
 #if canImport(ActivityKit)
@@ -153,6 +168,9 @@ final class LiveActivityPresenter {
 private final class ActivityDriver {
     private var activity: Activity<MeetingActivityAttributes>?
     private var stateTask: Task<Void, Never>?
+    // The latest change on its way to the activity. Each one waits for the
+    // one before it: after two quick presses the first must not arrive last.
+    private var delivery: Task<Void, Never>?
     private let onDismissedByUser: () -> Void
 
     init(onDismissedByUser: @escaping () -> Void) {
@@ -163,10 +181,13 @@ private final class ActivityDriver {
         }
     }
 
-    func show(_ content: MeetingActivityContent) -> Bool {
+    // With an alert, macOS opens the activity for a moment, so its buttons can
+    // be seen, and plays a sound.
+    func show(_ content: MeetingActivityContent, alert: SystemNotice?) -> Bool {
         let update = ActivityContent(state: content, staleDate: nil, relevanceScore: Self.relevance(content))
+        let alert = alert.map { AlertConfiguration(title: "\($0.title)", body: "\($0.body)", sound: .default) }
         if let activity, activity.activityState != .ended, activity.activityState != .dismissed {
-            Task { await activity.update(update) }
+            deliver(update, alert: alert, to: activity)
             return true
         }
         do {
@@ -177,6 +198,8 @@ private final class ActivityDriver {
             )
             activity = started
             watch(started)
+            // Only an update can alert.
+            if let alert { deliver(update, alert: alert, to: started) }
             return true
         } catch {
             NSLog("Meeting Recorder: Live Activity not started: \(error.localizedDescription)")
@@ -189,7 +212,25 @@ private final class ActivityDriver {
         self.activity = nil
         stateTask?.cancel()
         stateTask = nil
-        Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        delivery = Task { [delivery] in
+            await delivery?.value
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+
+    func waitForDelivery() async {
+        await delivery?.value
+    }
+
+    private func deliver(
+        _ update: ActivityContent<MeetingActivityContent>,
+        alert: AlertConfiguration?,
+        to activity: Activity<MeetingActivityAttributes>
+    ) {
+        delivery = Task { [delivery] in
+            await delivery?.value
+            await activity.update(update, alertConfiguration: alert)
+        }
     }
 
     private func watch(_ activity: Activity<MeetingActivityAttributes>) {
@@ -208,73 +249,13 @@ private final class ActivityDriver {
     }
 
     // Asking the user something outranks a running recording, which
-    // outranks background status.
+    // outranks what follows it.
     private static func relevance(_ content: MeetingActivityContent) -> Double {
         switch content.stage {
-        case .prompt, .failed: 100
-        case .preparing, .recording: 80
-        case .completed: 60
-        case .saving, .transcribing, .analyzing: 40
+        case .question, .callEnded, .cannotRecord: 100
+        case .starting, .recording: 80
+        case .saving, .saved: 60
         }
     }
 }
 #endif
-
-extension MeetingActivityContent {
-    // The Live Activity's state for a phase; nil when nothing should show.
-    // Mirrors what the camera overlay shows for the same phase.
-    static func make(
-        phase: RecorderPhase,
-        microphoneIncluded: Bool,
-        recordingWarning: String?,
-        capturingSourceName: String?,
-        runningJobTitle: String?
-    ) -> MeetingActivityContent? {
-        switch phase {
-        case .idle:
-            return nil
-        case let .prompt(candidate):
-            return MeetingActivityContent(
-                stage: .prompt,
-                title: NotchView.serviceName(candidate.appName),
-                detail: "Record this meeting?",
-                fromBrowser: candidate.trigger == .browser
-            )
-        case let .preparing(candidate):
-            return MeetingActivityContent(stage: .preparing, title: "Starting", detail: candidate.appName)
-        case let .recording(session):
-            return MeetingActivityContent(
-                stage: .recording,
-                title: NotchView.serviceName(session.candidate.appName),
-                detail: recordingWarning ?? "",
-                startedAt: session.startedAt,
-                microphoneOn: microphoneIncluded,
-                hasWarning: recordingWarning != nil
-            )
-        case .saving:
-            return MeetingActivityContent(stage: .saving, title: "Saving", detail: capturingSourceName ?? "audio")
-        case let .transcribing(progress):
-            let percent = (min(max(progress, 0), 1) * 100).rounded(.down) / 100
-            return MeetingActivityContent(
-                stage: .transcribing,
-                title: "Transcribing",
-                detail: "\(Int(percent * 100))%",
-                progress: percent
-            )
-        case .analyzing:
-            return MeetingActivityContent(stage: .analyzing, title: "Writing notes", detail: runningJobTitle ?? "")
-        case let .completed(record):
-            return MeetingActivityContent(stage: .completed, title: "Notes saved", detail: record.title)
-        case let .failed(message, audioURL):
-            let summary = NotchView.failureSummary(message)
-            let needsSettings = NotchView.isAPIKeyProblem(message)
-            return MeetingActivityContent(
-                stage: .failed,
-                title: summary.title,
-                detail: summary.detail,
-                canRetry: !needsSettings && audioURL != nil,
-                needsSettings: needsSettings
-            )
-        }
-    }
-}
