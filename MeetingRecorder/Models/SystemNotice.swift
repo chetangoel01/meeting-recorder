@@ -155,7 +155,7 @@ extension SystemNotice {
     static func live(_ moment: LiveMoment?) -> SystemNotice? {
         switch moment {
         case let .question(candidate): question(candidate)
-        case let .recording(_, microphone): self.microphone(microphone)
+        case let .recording(_, microphone, _): self.microphone(microphone)
         case let .callEnded(session): callEnded(session)
         case let .cannotRecord(problem): cannotRecord(problem)
         case nil, .starting, .saving, .saved: nil

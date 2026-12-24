@@ -48,7 +48,7 @@ struct MeetingLiveActivity: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    ActionRow(state: state)
+                    ActionRow(state: state, hasRoomForCallAudio: true)
                 }
             } compactLeading: {
                 StageSymbol(state: state)
@@ -165,9 +165,11 @@ private struct DetailLine: View {
     }
 }
 
-// The same controls the camera overlay offers for each moment.
+// The same controls the camera overlay offers for each moment. Where there is
+// room for it, a recording also has the switch for the call audio.
 private struct ActionRow: View {
     let state: MeetingActivityContent
+    var hasRoomForCallAudio = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -179,10 +181,19 @@ private struct ActionRow: View {
                 // A missing microphone can't be switched on from here; the
                 // line under the name says what is wrong with it.
                 if state.microphone != .problem {
-                    button(
-                        state.microphone == .on ? "Turn Microphone Off" : "Turn Microphone On",
-                        state.microphone == .on ? "microphone.fill" : "microphone.slash.fill",
+                    toggle(
+                        "Microphone",
+                        isOn: state.microphone == .on,
+                        SourceToggleStyle(on: "microphone.fill", off: "microphone.slash.fill"),
                         .toggleMicrophone
+                    )
+                }
+                if hasRoomForCallAudio {
+                    toggle(
+                        "Call Audio",
+                        isOn: state.callAudio,
+                        SourceToggleStyle(on: "speaker.wave.2.fill", off: "speaker.slash.fill"),
+                        .toggleCallAudio
                     )
                 }
                 prominent("Stop", "stop.fill", .stop, tint: .red)
@@ -199,6 +210,22 @@ private struct ActionRow: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    // Whatever is on or off is a toggle, because macOS flips one the moment
+    // it's pressed. A button changes only when the app has answered and the
+    // activity is drawn again, a third of a second later.
+    private func toggle(
+        _ label: String,
+        isOn: Bool,
+        _ style: SourceToggleStyle,
+        _ action: MeetingActivityAction
+    ) -> some View {
+        Toggle(isOn: isOn, intent: MeetingActivityActionIntent(action)) {
+            Text(label)
+        }
+        .toggleStyle(style)
+        .help(label)
     }
 
     private func button(_ label: String, _ symbol: String, _ action: MeetingActivityAction) -> some View {
@@ -223,6 +250,37 @@ private struct ActionRow: View {
         .buttonStyle(.borderedProminent)
         .buttonBorderShape(.capsule)
         .tint(tint)
+    }
+}
+
+// One side of the call: filled while it's recorded, plain and crossed out when
+// it isn't. macOS draws both ahead of time, so everything that tells them
+// apart has to come from the switch and not from the activity's state.
+private struct SourceToggleStyle: ToggleStyle {
+    let on: String
+    let off: String
+
+    func makeBody(configuration: Configuration) -> some View {
+        let button = Button {
+            configuration.isOn.toggle()
+        } label: {
+            Label {
+                configuration.label
+            } icon: {
+                // As wide as the widest of the symbols, so nothing moves.
+                Image(systemName: configuration.isOn ? on : off)
+                    .frame(width: 24)
+            }
+            .labelStyle(.iconOnly)
+        }
+        .buttonBorderShape(.capsule)
+        .accessibilityValue(configuration.isOn ? "On" : "Off")
+
+        if configuration.isOn {
+            button.buttonStyle(.borderedProminent)
+        } else {
+            button.buttonStyle(.bordered)
+        }
     }
 }
 

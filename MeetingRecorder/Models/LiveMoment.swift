@@ -53,14 +53,20 @@ enum MicrophoneState: Equatable, Sendable {
 enum LiveMoment: Equatable, Sendable {
     case question(MeetingCandidate)
     case starting(MeetingCandidate)
-    case recording(RecordingSession, microphone: MicrophoneState)
+    case recording(RecordingSession, microphone: MicrophoneState, callAudio: Bool = true)
     case callEnded(RecordingSession)
     case saving(RecordingSession)
     // With what happens to the recording next, or why nothing does.
     case saved(next: String)
     case cannotRecord(CaptureProblem)
 
-    init?(phase: RecorderPhase, microphone: MicrophoneState, callEnded: Bool, next: String) {
+    init?(
+        phase: RecorderPhase,
+        microphone: MicrophoneState,
+        callAudio: Bool = true,
+        callEnded: Bool,
+        next: String
+    ) {
         switch phase {
         case .idle:
             return nil
@@ -69,7 +75,9 @@ enum LiveMoment: Equatable, Sendable {
         case let .preparing(candidate):
             self = .starting(candidate)
         case let .recording(session):
-            self = callEnded ? .callEnded(session) : .recording(session, microphone: microphone)
+            self = callEnded
+                ? .callEnded(session)
+                : .recording(session, microphone: microphone, callAudio: callAudio)
         case let .saving(session):
             self = .saving(session)
         case .saved:
@@ -97,7 +105,7 @@ enum LiveMoment: Equatable, Sendable {
 
     var startedAt: Date? {
         switch self {
-        case let .recording(session, _), let .callEnded(session): session.startedAt
+        case let .recording(session, _, _), let .callEnded(session): session.startedAt
         default: nil
         }
     }
@@ -110,7 +118,7 @@ enum LiveMoment: Equatable, Sendable {
             "Record this meeting? \(candidate.name). Answer in the Meeting Recorder menu."
         case let .callEnded(session):
             "\(session.name) has ended. Stop recording? Answer in the Meeting Recorder menu."
-        case let .recording(_, microphone) where microphone.hasProblem:
+        case let .recording(_, microphone, _) where microphone.hasProblem:
             "Microphone. \(microphone.note ?? "")"
         case let .cannotRecord(problem):
             "\(problem.title). \(problem.explanation)"
@@ -146,13 +154,14 @@ extension MeetingActivityContent {
             )
         case let .starting(candidate):
             self.init(stage: .starting, title: "Starting", detail: line(candidate.name))
-        case let .recording(session, microphone):
+        case let .recording(session, microphone, callAudio):
             self.init(
                 stage: .recording,
                 title: line(session.name),
-                detail: microphone.note ?? "",
+                detail: Self.whatIsMissing(microphone, callAudio: callAudio),
                 startedAt: session.startedAt,
-                microphone: microphone.hasProblem ? .problem : microphone == .off ? .off : .on
+                microphone: microphone.hasProblem ? .problem : microphone == .off ? .off : .on,
+                callAudio: callAudio
             )
         case let .callEnded(session):
             self.init(stage: .callEnded, title: "Call ended", detail: "Stop recording?", startedAt: session.startedAt)
@@ -167,6 +176,16 @@ extension MeetingActivityContent {
                 detail: line(problem.shortDetail),
                 offersSystemAudio: problem.fix == .allowSystemAudio
             )
+        }
+    }
+
+    // The line under the name says which side of the call isn't recorded.
+    private static func whatIsMissing(_ microphone: MicrophoneState, callAudio: Bool) -> String {
+        if callAudio { return microphone.note ?? "" }
+        return switch microphone {
+        case .on: "Call audio isn’t being recorded"
+        case .off, .disconnected, .missing, .notAllowed: "Nothing is being recorded"
+        case .reconnecting: microphone.note ?? ""
         }
     }
 }

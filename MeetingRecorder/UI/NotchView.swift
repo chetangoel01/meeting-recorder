@@ -254,7 +254,7 @@ struct NotchView: View {
         case let .starting(candidate):
             workingLayout(title: "Starting", detail: candidate.name)
 
-        case let .recording(session, microphone):
+        case let .recording(session, microphone, _):
             wingLayout {
                 // The whole left wing tucks the controls away: the dot and
                 // timer stay visible beside the camera.
@@ -275,8 +275,9 @@ struct NotchView: View {
                     } else {
                         microphoneToggle(microphone)
                     }
-                    // Call audio stays in the menu; the overlay keeps the
-                    // two controls a call actually needs.
+                    // Call audio stays in the menu and in the Live Activity,
+                    // which has the room. Beside the camera are the two
+                    // controls a call actually needs.
                     stopButton
                 }
                 .fixedSize()
@@ -352,7 +353,7 @@ struct NotchView: View {
     // the controls.
     @ViewBuilder
     private var tuckedContent: some View {
-        if case let .recording(session, microphone) = moment {
+        if case let .recording(session, microphone, _) = moment {
             wingLayout {
                 HStack(spacing: 4) {
                     RecordingDot(color: recordingColor)

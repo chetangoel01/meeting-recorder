@@ -39,6 +39,9 @@ final class LiveActivityPresenter {
             // lets work a LiveActivityIntent started begin an activity even
             // when the app isn't in front, but only while that work runs.
             self?.sync()
+            // A switch flips as soon as it's pressed. The action ends when the
+            // activity agrees with it.
+            await self?.waitForActivity()
         }
 #if canImport(ActivityKit)
         if #available(macOS 27.3, *) {
@@ -149,6 +152,14 @@ final class LiveActivityPresenter {
         }
 #endif
     }
+
+    private func waitForActivity() async {
+#if canImport(ActivityKit)
+        if #available(macOS 27.3, *), let driver = driver as? ActivityDriver {
+            await driver.waitForDelivery()
+        }
+#endif
+    }
 }
 
 #if canImport(ActivityKit)
@@ -157,6 +168,9 @@ final class LiveActivityPresenter {
 private final class ActivityDriver {
     private var activity: Activity<MeetingActivityAttributes>?
     private var stateTask: Task<Void, Never>?
+    // The latest change on its way to the activity. Each one waits for the
+    // one before it: after two quick presses the first must not arrive last.
+    private var delivery: Task<Void, Never>?
     private let onDismissedByUser: () -> Void
 
     init(onDismissedByUser: @escaping () -> Void) {
@@ -173,7 +187,7 @@ private final class ActivityDriver {
         let update = ActivityContent(state: content, staleDate: nil, relevanceScore: Self.relevance(content))
         let alert = alert.map { AlertConfiguration(title: "\($0.title)", body: "\($0.body)", sound: .default) }
         if let activity, activity.activityState != .ended, activity.activityState != .dismissed {
-            Task { await activity.update(update, alertConfiguration: alert) }
+            deliver(update, alert: alert, to: activity)
             return true
         }
         do {
@@ -185,7 +199,7 @@ private final class ActivityDriver {
             activity = started
             watch(started)
             // Only an update can alert.
-            if let alert { Task { await started.update(update, alertConfiguration: alert) } }
+            if let alert { deliver(update, alert: alert, to: started) }
             return true
         } catch {
             NSLog("Meeting Recorder: Live Activity not started: \(error.localizedDescription)")
@@ -198,7 +212,25 @@ private final class ActivityDriver {
         self.activity = nil
         stateTask?.cancel()
         stateTask = nil
-        Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        delivery = Task { [delivery] in
+            await delivery?.value
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+
+    func waitForDelivery() async {
+        await delivery?.value
+    }
+
+    private func deliver(
+        _ update: ActivityContent<MeetingActivityContent>,
+        alert: AlertConfiguration?,
+        to activity: Activity<MeetingActivityAttributes>
+    ) {
+        delivery = Task { [delivery] in
+            await delivery?.value
+            await activity.update(update, alertConfiguration: alert)
+        }
     }
 
     private func watch(_ activity: Activity<MeetingActivityAttributes>) {

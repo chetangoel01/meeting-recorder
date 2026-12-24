@@ -128,13 +128,20 @@ final class AppModel: ObservableObject {
 
     // What the overlay or the Live Activity has to show right now.
     var liveMoment: LiveMoment? {
-        LiveMoment(phase: phase, microphone: microphone, callEnded: callHasEnded, next: nextStep)
+        LiveMoment(
+            phase: phase,
+            microphone: microphone,
+            callAudio: systemAudioIncluded,
+            callEnded: callHasEnded,
+            next: nextStep
+        )
     }
 
     // The moment after each change to it. It arrives once the change is
     // complete, so whatever reads the model then agrees with it.
     var liveMoments: AnyPublisher<LiveMoment?, Never> {
         Publishers.CombineLatest4($phase, $captureWarning, $microphoneIncluded, $callHasEnded)
+            .combineLatest($systemAudioIncluded)
             .receive(on: DispatchQueue.main)
             .map { [weak self] _ in self?.liveMoment }
             .removeDuplicates()
@@ -704,6 +711,7 @@ final class AppModel: ObservableObject {
         case .stop: stopRecording()
         case .keepRecording: keepRecording()
         case .toggleMicrophone: toggleMicrophoneIncluded()
+        case .toggleCallAudio: toggleSystemAudioIncluded()
         case .allowSystemAudio: fix(.allowSystemAudio)
         case .dismiss: dismissStatus()
         }

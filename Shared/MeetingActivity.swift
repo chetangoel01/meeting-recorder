@@ -37,6 +37,8 @@ struct MeetingActivityContent: Codable, Hashable, Sendable {
     // instead of the app pushing an update every second.
     var startedAt: Date? = nil
     var microphone = Microphone.on
+    // The other side of the call is part of the recording.
+    var callAudio = true
     // The meeting came from a browser rather than a native call app.
     var fromBrowser = false
     // Allowing system audio puts right what stands in the way.
@@ -60,6 +62,7 @@ enum MeetingActivityAction: String, AppEnum, Sendable {
     case stop
     case keepRecording
     case toggleMicrophone
+    case toggleCallAudio
     case allowSystemAudio
     case dismiss
 
@@ -71,6 +74,7 @@ enum MeetingActivityAction: String, AppEnum, Sendable {
         .stop: "Stop Recording",
         .keepRecording: "Keep Recording",
         .toggleMicrophone: "Microphone",
+        .toggleCallAudio: "Call Audio",
         .allowSystemAudio: "Allow System Audio",
         .dismiss: "Dismiss",
     ]
@@ -106,8 +110,9 @@ struct MeetingActivityButton: View {
 
 @MainActor
 enum MeetingActivityActionRouter {
-    // Installed by the app at launch.
-    static var handler: ((MeetingActivityAction) -> Void)?
+    // Installed by the app at launch. Returns once the activity shows what the
+    // action has changed.
+    static var handler: (@MainActor (MeetingActivityAction) async -> Void)?
 }
 
 @available(macOS 27.3, *)
@@ -126,7 +131,7 @@ struct MeetingActivityActionIntent: LiveActivityIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        MeetingActivityActionRouter.handler?(action)
+        await MeetingActivityActionRouter.handler?(action)
         return .result()
     }
 }

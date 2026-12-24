@@ -20,6 +20,8 @@ These types are plain values without a view, so their words and their order are 
 
 **The Live Activity comes first, the overlay stands in for it.** On macOS 27.3 and later, ActivityKit shows the live moments in the Dynamic Island, or in the menu bar on Macs without one. macOS starts an activity only for the app in front or for something the user pressed, so a question about a call that just began usually appears in the overlay. What needs an answer goes to a running activity as an alert, so macOS opens it and its buttons can be seen. The overlay also serves earlier macOS and anyone who turns the Live Activity off. Both use the same words, and only one of them is on screen.
 
+**In the Live Activity, whatever is on or off is a toggle.** A press there takes about a third of a second to reach the app and come back as a new picture. macOS flips a toggle right away, so the microphone and the call audio answer the press at once. A button looks unchanged until the new picture arrives, which people take for a missed click.
+
 **Notifications stand in for both.** A question, a call that ended, and a missing microphone become a notification when neither shows them where the user is looking: with the overlay off, on another display, or after the activity was closed. An answered question is withdrawn. Results always get a notification, one for each meeting, except for the meeting that is open in front.
 
 **A recording can't count on notifications.** While it runs, macOS treats the Mac as sharing its screen and hides the banners of every app, unless System Settings allows them. So whatever happens during a recording also shows in the menu bar icon, and nothing waits for an answer: a recording whose call ended stops by itself.

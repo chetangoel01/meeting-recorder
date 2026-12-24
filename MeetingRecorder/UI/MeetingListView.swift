@@ -193,7 +193,7 @@ private struct LiveMeetingRow: View {
             }
         case .starting:
             busy("Starting Recording…")
-        case let .recording(session, microphone):
+        case let .recording(session, microphone, _):
             RecordingRow(model: model, session: session, microphone: microphone)
         case let .callEnded(session):
             row("Call ended", detail: "\(session.name). Still recording.") {

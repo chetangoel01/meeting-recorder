@@ -40,6 +40,21 @@ final class LiveActivityContentTests: XCTestCase {
         XCTAssertEqual(lost.detail, "Disconnected, only call audio is recorded")
     }
 
+    func testItSaysWhichSideIsLeftOut() throws {
+        func state(_ microphone: MicrophoneState, callAudio: Bool) throws -> MeetingActivityContent {
+            try XCTUnwrap(MeetingActivityContent(.recording(session, microphone: microphone, callAudio: callAudio)))
+        }
+        XCTAssertTrue(try state(.on, callAudio: true).callAudio)
+        let callOff = try state(.on, callAudio: false)
+        XCTAssertFalse(callOff.callAudio)
+        XCTAssertEqual(callOff.microphone, .on)
+        XCTAssertEqual(callOff.detail, "Call audio isn’t being recorded")
+        // Without the call, a missing microphone leaves nothing at all.
+        XCTAssertEqual(try state(.off, callAudio: false).detail, "Nothing is being recorded")
+        XCTAssertEqual(try state(.disconnected, callAudio: false).detail, "Nothing is being recorded")
+        XCTAssertEqual(try state(.reconnecting, callAudio: false).detail, "Reconnecting…")
+    }
+
     func testTheRecordingKeepsItsTimeAfterTheCall() throws {
         let state = try XCTUnwrap(MeetingActivityContent(.callEnded(session)))
         XCTAssertEqual(state.title, "Call ended")

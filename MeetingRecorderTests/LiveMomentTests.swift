@@ -28,6 +28,11 @@ final class LiveMomentTests: XCTestCase {
             LiveMoment(phase: .recording(session), microphone: .off, callEnded: false, next: "Transcribing…"),
             .recording(session, microphone: .off)
         )
+        // Switching the call audio off is a change that has to be drawn.
+        XCTAssertNotEqual(
+            LiveMoment(phase: .recording(session), microphone: .on, callAudio: false, callEnded: false, next: ""),
+            .recording(session, microphone: .on)
+        )
         XCTAssertEqual(
             LiveMoment(phase: .recording(session), microphone: .off, callEnded: true, next: "Transcribing…"),
             .callEnded(session)
