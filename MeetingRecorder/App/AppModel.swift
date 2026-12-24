@@ -788,7 +788,7 @@ final class AppModel: ObservableObject {
     // An unfinished meeting is its recording, so that is what goes to the
     // Trash.
     func trashUnfinished(_ job: ProcessingJob) {
-        guard let current = processingQueue.job(job.id), !current.state.isRunning else { return }
+        guard processingQueue.canRemove(job.id) else { return }
         do {
             for url in job.audioURLs where FileManager.default.fileExists(atPath: url.path) {
                 try FileManager.default.trashItem(at: url, resultingItemURL: nil)
@@ -800,6 +800,19 @@ final class AppModel: ObservableObject {
             )
             return
         }
+        remove(job)
+    }
+
+    // For a recording that needs no transcript. Nothing in the app leads to it
+    // any more, so Finder shows where it is. Importing it brings it back.
+    func removeKeepingAudio(_ job: ProcessingJob) {
+        guard processingQueue.canRemove(job.id) else { return }
+        remove(job)
+        let audio = job.audioURLs.filter { FileManager.default.fileExists(atPath: $0.path) }
+        if !audio.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(audio) }
+    }
+
+    private func remove(_ job: ProcessingJob) {
         processingQueue.remove(job.id)
         settledNotices.send(.meeting(job.id))
         persistProcessingQueue()

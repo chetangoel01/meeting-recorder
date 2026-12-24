@@ -33,8 +33,9 @@ struct WelcomeView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
-            .disabled(!model.canRecord)
-            .help(model.canRecord ? "" : "Allow the microphone and system audio first")
+            // Someone who refused one of them has decided.
+            .disabled(hasQuestionsLeft)
+            .help(hasQuestionsLeft ? "Allow the microphone and system audio first" : "")
             .padding(.bottom, 24)
         }
         .frame(width: 520)
@@ -49,6 +50,10 @@ struct WelcomeView: View {
             model.refreshAccess()
             account.refresh()
         }
+    }
+
+    private var hasQuestionsLeft: Bool {
+        model.microphoneAccess == .notAsked || model.systemAudioAccess == .notAsked
     }
 
     private var introduction: some View {

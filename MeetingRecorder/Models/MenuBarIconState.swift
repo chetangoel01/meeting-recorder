@@ -1,8 +1,7 @@
 import Foundation
 
-// The menu bar icon and what VoiceOver says for it. One symbol per state: the
-// waveform at rest, filling up while a meeting is worked on, and a red record
-// symbol while one is recorded.
+// The menu bar icon and what VoiceOver says for it: the waveform at rest, in
+// red while a meeting is recorded, and filling up while one is worked on.
 struct MenuBarIconState: Equatable, Sendable {
     enum Part: Equatable, Sendable {
         enum Color: Equatable, Sendable {
@@ -12,7 +11,7 @@ struct MenuBarIconState: Equatable, Sendable {
             case label
         }
 
-        case symbol(String, Color)
+        case symbol(String, Color, value: Double? = nil)
         case time(since: Date)
         case words(String)
     }
@@ -40,7 +39,10 @@ struct MenuBarIconState: Equatable, Sendable {
         // The overlay and the Live Activity already show the time.
         showsTime: Bool = false,
         // Nothing else says that the call has ended where the user can see it.
-        asksInWords: Bool = false
+        asksInWords: Bool = false,
+        // Red is all that sets a recording apart from the icon at rest. Anyone
+        // who can't go by colours gets a shape as well.
+        needsShapes: Bool = false
     ) -> MenuBarIconState {
         func state(_ picture: Picture, _ words: String) -> MenuBarIconState {
             MenuBarIconState(picture: picture, label: "Meeting Recorder, \(words)")
@@ -50,9 +52,10 @@ struct MenuBarIconState: Equatable, Sendable {
         case .prompt:
             return state(.symbol("phone.badge.waveform.fill"), "a meeting is waiting for an answer")
         case .preparing:
-            return state(.drawn([.symbol("record.circle", .red)]), "starting")
+            let starting = needsShapes ? Part.symbol("record.circle", .red) : .symbol("waveform", .red, value: 0.1)
+            return state(.drawn([starting]), "starting")
         case let .recording(session):
-            var parts: [Part] = [.symbol("record.circle.fill", .red)]
+            var parts: [Part] = [.symbol(needsShapes ? "record.circle.fill" : "waveform", .red)]
             var words = "recording"
             if callEnded, asksInWords {
                 parts.append(.words("Call Ended"))

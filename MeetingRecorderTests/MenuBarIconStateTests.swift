@@ -52,21 +52,32 @@ final class MenuBarIconStateTests: XCTestCase {
         )
     }
 
+    func testARecordingHasAShapeOfItsOwnForAnyoneWhoCantGoByColours() {
+        XCTAssertEqual(
+            MenuBarIconState.make(phase: .preparing(zoom), needsShapes: true).picture,
+            .drawn([.symbol("record.circle", .red)])
+        )
+        XCTAssertEqual(
+            MenuBarIconState.make(phase: recording, needsShapes: true).picture,
+            .drawn([.symbol("record.circle.fill", .red)])
+        )
+    }
+
     func testTheTimeIsShownOnlyWhenNothingElseShowsIt() {
         let started = Date(timeIntervalSince1970: 1_800_000_000)
         XCTAssertEqual(
             MenuBarIconState.make(phase: recording).picture,
-            .drawn([.symbol("record.circle.fill", .red)])
+            .drawn([.symbol("waveform", .red)])
         )
         XCTAssertEqual(
             MenuBarIconState.make(phase: recording, showsTime: true).picture,
-            .drawn([.symbol("record.circle.fill", .red), .time(since: started)])
+            .drawn([.symbol("waveform", .red), .time(since: started)])
         )
     }
 
     func testAMissingSideShowsBesideTheRecording() {
         let off = MenuBarIconState.make(phase: recording, sides: CallSides(microphone: .off))
-        XCTAssertEqual(off.picture, .drawn([.symbol("record.circle.fill", .red), .symbol("microphone.slash.fill", .label)]))
+        XCTAssertEqual(off.picture, .drawn([.symbol("waveform", .red), .symbol("microphone.slash.fill", .label)]))
         XCTAssertEqual(off.label, "Meeting Recorder, recording, microphone off")
         let lost = MenuBarIconState.make(phase: recording, sides: CallSides(microphone: .disconnected))
         XCTAssertEqual(lost.label, "Meeting Recorder, recording, microphone disconnected")
@@ -92,11 +103,11 @@ final class MenuBarIconStateTests: XCTestCase {
     func testTheEndOfACallIsInWordsWhenNothingElseSaysIt() {
         XCTAssertEqual(
             MenuBarIconState.make(phase: recording, callEnded: true, showsTime: true, asksInWords: true).picture,
-            .drawn([.symbol("record.circle.fill", .red), .words("Call Ended")])
+            .drawn([.symbol("waveform", .red), .words("Call Ended")])
         )
         XCTAssertEqual(
             MenuBarIconState.make(phase: recording, callEnded: true).picture,
-            .drawn([.symbol("record.circle.fill", .red), .symbol("phone.badge.waveform.fill", .label)])
+            .drawn([.symbol("waveform", .red), .symbol("phone.badge.waveform.fill", .label)])
         )
         XCTAssertEqual(
             MenuBarIconState.make(phase: recording, asksInWords: true),

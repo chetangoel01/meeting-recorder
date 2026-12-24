@@ -10,6 +10,7 @@ struct MenuBarLabel: View {
     @ObservedObject private var settings: AppSettings
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var needsShapes
 
     init(model: AppModel) {
         self.model = model
@@ -55,7 +56,8 @@ struct MenuBarLabel: View {
             running: model.processingQueue.running?.state,
             needsAttention: model.needsAttention,
             showsTime: !model.showsControlsOnScreen,
-            asksInWords: !model.showsLiveMomentInSight
+            asksInWords: !model.showsLiveMomentInSight,
+            needsShapes: needsShapes
         )
     }
 }
@@ -99,8 +101,8 @@ private struct MenuBarPicture: View {
         let gap: CGFloat = 5
         let pictures = parts.map { part in
             switch part {
-            case let .symbol(name, color):
-                symbol(name, color: color)
+            case let .symbol(name, color, value):
+                symbol(name, value: value, color: color)
             case let .time(start):
                 text(ElapsedTime.text(now.timeIntervalSince(start)), font: font)
             case let .words(words):
@@ -125,11 +127,11 @@ private struct MenuBarPicture: View {
         return image
     }
 
-    private static func symbol(_ name: String, color: MenuBarIconState.Part.Color) -> NSImage {
+    private static func symbol(_ name: String, value: Double?, color: MenuBarIconState.Part.Color) -> NSImage {
         let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(configuration)
-        else { return NSImage() }
+        let plain = value.map { NSImage(systemSymbolName: name, variableValue: $0, accessibilityDescription: nil) }
+            ?? NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        guard let symbol = plain?.withSymbolConfiguration(configuration) else { return NSImage() }
         // Coloured while drawing, so the label colour follows a light or dark
         // menu bar.
         return NSImage(size: symbol.size, flipped: false) { rect in

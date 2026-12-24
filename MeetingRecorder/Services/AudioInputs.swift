@@ -42,7 +42,8 @@ final class MacAudioInputs: AudioInputs {
 // No API says whether the app may record other apps, and a tap that may not
 // just delivers zeros. So the app plays something and listens for it.
 enum SystemAudioCheck {
-    // Asks the user, the first time. Nil when it can't be told.
+    // Asks the user, the first time. Nil when it didn't come to a test, for
+    // example because nobody answered.
     static func isAllowed() async -> Bool? {
         // It never begins, so nothing of what it hears is written anywhere.
         let output = SegmentedAudioCapture(workDirectory: .temporaryDirectory) { _ in }
@@ -54,7 +55,8 @@ enum SystemAudioCheck {
         } catch {
             return nil
         }
-        return await output.hears(tone: TestTone.play)
+        // Without a tone, nothing speaks against it.
+        return await output.hears(tone: TestTone.play) ?? true
     }
 }
 

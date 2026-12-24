@@ -71,8 +71,8 @@ struct MeetingListView: View {
 }
 
 extension LibraryState {
-    // The next meeting takes the place of one that goes to the Trash, so the
-    // Delete key can be pressed again.
+    // The next meeting takes the place of one that goes, so the Delete key can
+    // be pressed again.
     func trash(_ record: TranscriptRecord, from model: AppModel) {
         let next = neighbor(of: record.id, in: model)
         model.trashTranscript(record)
@@ -80,9 +80,14 @@ extension LibraryState {
     }
 
     func trash(_ job: ProcessingJob, from model: AppModel) {
-        guard !job.state.isRunning else { return }
         let next = neighbor(of: job.id, in: model)
         model.trashUnfinished(job)
+        if selection == job.id, model.processingQueue.job(job.id) == nil { selection = next }
+    }
+
+    func removeKeepingAudio(_ job: ProcessingJob, from model: AppModel) {
+        let next = neighbor(of: job.id, in: model)
+        model.removeKeepingAudio(job)
         if selection == job.id, model.processingQueue.job(job.id) == nil { selection = next }
     }
 

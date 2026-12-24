@@ -41,7 +41,7 @@ The first time you open it, a welcome window explains what the app needs and ask
 - Shows the live moments beside the camera: the question, the recording with its time, microphone switch and Stop, the end of the call, and that the recording is saved. A running recording tucks itself to a red dot and the time, and opens while the pointer rests on it. Drag upward to tuck it right away, or to dismiss anything else.
 - On macOS 27.3 and later the same moments run as a system Live Activity: in the Dynamic Island on MacBook Pros that have one, and in the menu bar on every other Mac. Opened in the Dynamic Island, it also has a switch for the call audio. The overlay beside the camera stays for earlier macOS, for anyone who turns **Show a Live Activity** off in Settings, and for the times macOS won't start an activity (it normally has to be started while the app is in front).
 - Runs on Macs without a camera housing. The overlay is off there from the start, because the middle of the menu bar belongs to app menus. Notifications ask instead, or the overlay hangs from the top of the screen when **Ask at the Top of the Screen** is on.
-- The menu bar icon has one symbol for each state: a waveform at rest that fills while a meeting is transcribed and its notes are written, a phone while a call waits for an answer, a red record symbol while recording (with the time when nothing else on screen shows it), and a warning when only you can fix something. The menu starts with what is happening now.
+- The menu bar icon shows what the app is doing: a waveform at rest, in red while recording (with the time when nothing else on screen shows it), and filling up while a meeting is transcribed and its notes are written. It becomes a phone while a call waits for an answer, and has a warning when only you can fix something. The menu starts with what is happening now.
 - Starts and stops from Spotlight, Shortcuts, and Siri ("Start recording with Meeting Recorder"), and from a **Record Meeting** control in Control Center on macOS 27.3 and later, which can also be kept in the menu bar.
 
 **Recording**
@@ -65,6 +65,7 @@ The first time you open it, a welcome window explains what the app needs and ask
 - Shows a meeting's notes or its transcript beside the list. Action items can be ticked, and the change is written to the note's file.
 - Shares and copies notes as formatted text, or copies them as Markdown.
 - Renames meetings and folders and moves meetings between folders. Deleting a folder moves its meetings to Unfiled instead of deleting them.
+- Takes a meeting that needs no transcript off the list and leaves its audio alone (**Remove and Keep Audio**). Finder shows where it is, and importing it brings the meeting back.
 - Shows the recorded time, length, source app, folder, attendees, and total OpenRouter cost of a meeting behind its Info button.
 - Imports existing meetings: an audio or video file runs through transcription and notes; a `.txt` or `.md` transcript goes straight to its notes. Import from the menu bar, the button at the bottom of the sidebar, File > Import Meeting (Cmd-O), or by dropping files onto the window.
 - Works from the keyboard: Cmd-N starts a recording, Cmd-F searches, Cmd-1 and Cmd-2 switch between notes and transcript, and Delete moves the selected meeting to the Trash.
@@ -98,7 +99,7 @@ A browser meeting that begins muted, or before anyone else speaks, is only notic
 
 ## Privacy and consent
 
-The app never records automatically. While it records, the menu bar icon is a red record symbol, and the overlay or the Live Activity shows a red light, also when it is tucked away. You are responsible for obtaining any consent required in your location and by the meeting participants.
+The app never records automatically. While it records, the menu bar icon is a red waveform, and the overlay or the Live Activity shows a red light, also when it is tucked away. You are responsible for obtaining any consent required in your location and by the meeting participants.
 
 Recordings and notes stay on this Mac, except for the audio sent to OpenRouter for transcription and the transcript sent there for the notes. The audio is deleted once it is transcribed unless **Keep Audio** is on. The OpenRouter key is kept in the Keychain. Signing in uses OpenRouter's own page in your browser, and the key it returns goes straight into the Keychain.
 

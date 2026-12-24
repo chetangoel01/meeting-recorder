@@ -344,6 +344,9 @@ struct ProcessingQueue: Equatable, Codable, Sendable {
         update(id) { $0.state = state }
     }
 
+    // The user can't take away the meeting that is being worked on.
+    func canRemove(_ id: UUID) -> Bool { job(id).map { !$0.state.isRunning } ?? false }
+
     mutating func remove(_ id: UUID) {
         jobs.removeAll { $0.id == id }
     }

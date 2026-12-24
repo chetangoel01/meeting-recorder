@@ -137,6 +137,22 @@ final class ProcessingQueueTests: XCTestCase {
         XCTAssertEqual(queue.job(running.id)?.state, .analyzing)
     }
 
+    func testOnlyTheMeetingBeingWorkedOnCantBeRemoved() {
+        var queue = ProcessingQueue()
+        let running = job("Zoom", state: .transcribing(progress: 0.2))
+        let waiting = job("Teams")
+        let failed = job("Meet", state: .failed(message: "503"))
+        [running, waiting, failed].forEach { queue.add($0) }
+
+        XCTAssertFalse(queue.canRemove(running.id))
+        XCTAssertTrue(queue.canRemove(waiting.id))
+        XCTAssertTrue(queue.canRemove(failed.id))
+
+        queue.remove(failed.id)
+        XCTAssertEqual(queue.jobs.map(\.id), [running.id, waiting.id])
+        XCTAssertFalse(queue.canRemove(failed.id), "it's gone already")
+    }
+
     func testResumingAfterRelaunch() {
         var queue = ProcessingQueue()
         let interrupted = job("Zoom", state: .transcribing(progress: 0.7), audio: "/tmp/zoom.m4a")

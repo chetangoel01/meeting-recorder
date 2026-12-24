@@ -458,7 +458,14 @@ struct UnfinishedMeetingActions: View {
             Button("Show Recording", systemImage: "magnifyingglass") { model.reveal(recording) }
         }
         Divider()
-        Button("Move to Trash", systemImage: "trash", role: .destructive) { library.trash(job, from: model) }
-            .disabled(job.state.isRunning)
+        Group {
+            if job.audioURL != nil {
+                Button("Remove and Keep Audio", systemImage: "minus.circle") {
+                    library.removeKeepingAudio(job, from: model)
+                }
+            }
+            Button("Move to Trash", systemImage: "trash", role: .destructive) { library.trash(job, from: model) }
+        }
+        .disabled(!model.processingQueue.canRemove(job.id))
     }
 }

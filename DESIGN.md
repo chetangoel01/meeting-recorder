@@ -34,8 +34,8 @@ These types are plain values without a view, so their words and their order are 
 | --- | --- |
 | At rest | `waveform` |
 | A call waits for an answer | `phone.badge.waveform.fill` |
-| Starting | `record.circle`, red |
-| Recording | `record.circle.fill`, red, with the time only while nothing else on screen shows it |
+| Starting | `waveform` in red, with only its first bar filled |
+| Recording | `waveform` in red, with the time only while nothing else on screen shows it |
 | Microphone off | The same with `microphone.slash.fill` |
 | A side that should be recorded and isn't | The same with a yellow `exclamationmark.triangle.fill` |
 | The call ended, or a second one waits | The same with `phone.badge.waveform.fill`. When nothing else in sight asks whether to stop, "Call Ended" in words |
@@ -43,6 +43,8 @@ These types are plain values without a view, so their words and their order are 
 | Only the user can fix something | `waveform.badge.exclamationmark` |
 
 Something only the user can fix outranks progress, which goes on without them.
+
+Red is all that sets a recording apart from the icon at rest. With **Differentiate without color** on in System Settings, starting and recording are `record.circle` and `record.circle.fill` instead.
 
 ### The menu
 
