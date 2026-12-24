@@ -65,7 +65,5 @@
 	<string>Meeting Recorder records your side of the call.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
-	<key>NSScreenCaptureUsageDescription</key>
-	<string>Meeting Recorder records the sound of the call. It doesn’t save any picture of your screen.</string>
 </dict>
 </plist>

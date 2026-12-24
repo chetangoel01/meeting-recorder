@@ -82,7 +82,7 @@ final class MeetingFailureTests: XCTestCase {
     }
 
     func testOnlySystemAudioHasAFixWhenARecordingCannotStart() {
-        let off = CaptureProblem(startError: RecordingError.screenPermissionDenied)
+        let off = CaptureProblem(startError: RecordingError.systemAudioNotAllowed)
         XCTAssertEqual(off, .systemAudioOff)
         XCTAssertEqual(off.fix, .allowSystemAudio)
         XCTAssertNil(CaptureProblem(startError: RecordingError.noAudioCaptured).fix)

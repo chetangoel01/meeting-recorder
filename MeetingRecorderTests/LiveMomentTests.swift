@@ -13,36 +13,27 @@ final class LiveMomentTests: XCTestCase {
         startedAt: Date(timeIntervalSince1970: 1_800_000_000)
     )
 
-    func testAMicrophoneSwitchedOffIsNotAProblem() {
-        XCTAssertEqual(MicrophoneState(included: true, warning: nil), .on)
-        XCTAssertEqual(MicrophoneState(included: false, warning: nil), .off)
-        XCTAssertEqual(MicrophoneState(included: false, warning: .microphoneLost), .off)
-        XCTAssertFalse(MicrophoneState.off.hasProblem)
-        XCTAssertTrue(MicrophoneState(included: true, warning: .microphoneLost).hasProblem)
-        XCTAssertTrue(MicrophoneState(included: true, warning: .microphonePermissionDenied).hasProblem)
-        XCTAssertFalse(MicrophoneState(included: true, warning: .reconnecting).hasProblem)
-    }
-
     func testTheEndOfTheCallReplacesTheRecordingControls() {
+        let muted = CallSides(microphone: .off)
         XCTAssertEqual(
-            LiveMoment(phase: .recording(session), microphone: .off, callEnded: false, next: "Transcribing…"),
-            .recording(session, microphone: .off)
+            LiveMoment(phase: .recording(session), sides: muted, callEnded: false, next: "Transcribing…"),
+            .recording(session, muted)
         )
         // Switching the call audio off is a change that has to be drawn.
         XCTAssertNotEqual(
-            LiveMoment(phase: .recording(session), microphone: .on, callAudio: false, callEnded: false, next: ""),
-            .recording(session, microphone: .on)
+            LiveMoment(phase: .recording(session), sides: CallSides(callAudio: .off), callEnded: false, next: ""),
+            .recording(session)
         )
         XCTAssertEqual(
-            LiveMoment(phase: .recording(session), microphone: .off, callEnded: true, next: "Transcribing…"),
+            LiveMoment(phase: .recording(session), sides: muted, callEnded: true, next: "Transcribing…"),
             .callEnded(session)
         )
-        XCTAssertNil(LiveMoment(phase: .idle, microphone: .on, callEnded: false, next: "Transcribing…"))
+        XCTAssertNil(LiveMoment(phase: .idle, sides: CallSides(), callEnded: false, next: "Transcribing…"))
     }
 
     // A question must not tuck itself away before it's answered.
     func testOnlyARunningRecordingTucks() {
-        XCTAssertTrue(LiveMoment.recording(session, microphone: .on).canTuck)
+        XCTAssertTrue(LiveMoment.recording(session).canTuck)
         XCTAssertFalse(LiveMoment.callEnded(session).canTuck)
         XCTAssertFalse(LiveMoment.question(session.candidate).canTuck)
     }
@@ -54,17 +45,21 @@ final class LiveMomentTests: XCTestCase {
             "Record this meeting? Zoom Call. Answer in the Meeting Recorder menu."
         )
         XCTAssertEqual(
-            LiveMoment.recording(session, microphone: .disconnected).announcement,
+            LiveMoment.recording(session, CallSides(microphone: .disconnected)).announcement,
             "Microphone. Disconnected, only call audio is recorded"
+        )
+        XCTAssertEqual(
+            LiveMoment.recording(session, CallSides(callAudio: .silent)).announcement,
+            "No call audio, only your voice is recorded"
         )
         XCTAssertNotNil(LiveMoment.callEnded(session).announcement)
         XCTAssertNotNil(LiveMoment.cannotRecord(.systemAudioOff).announcement)
-        XCTAssertNil(LiveMoment.recording(session, microphone: .off).announcement)
+        XCTAssertNil(LiveMoment.recording(session, CallSides(microphone: .off, callAudio: .off)).announcement)
         XCTAssertNil(LiveMoment.saved(next: "Transcribing…").announcement)
     }
 
     func testTheTimeNeedsMoreRoomAfterAnHour() {
-        let moment = LiveMoment.recording(session, microphone: .on)
+        let moment = LiveMoment.recording(session)
         XCTAssertFalse(moment.isPastFirstHour(now: session.startedAt.addingTimeInterval(3_599)))
         XCTAssertTrue(moment.isPastFirstHour(now: session.startedAt.addingTimeInterval(3_600)))
         XCTAssertFalse(LiveMoment.saving(session).isPastFirstHour(now: .distantFuture))

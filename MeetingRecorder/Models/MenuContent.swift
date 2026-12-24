@@ -55,11 +55,10 @@ struct MenuContent {
     var phase: RecorderPhase = .idle
     var callEnded = false
     var otherCall: MeetingCandidate?
-    var microphone: MicrophoneState = .on
+    var sides = CallSides()
     var microphoneName: String?
-    var callAudioIncluded = true
-    var canRecordCallAudio = true
-    var canRecordMicrophone = true
+    var systemAudio = AccessState.allowed
+    var microphoneAccess = AccessState.allowed
     var hasAPIKey = true
     var queue = ProcessingQueue()
     var recent: [RecentMeeting] = []
@@ -72,11 +71,11 @@ struct MenuContent {
         return (first + [inProgress, needsAttention, recentMeetings, library, app]).compactMap { $0 }
     }
 
-    // Something that can't wait for the setup. A call that can't be recorded
-    // yet can: allowing it comes first.
+    // Something that can't wait for the setup. A call that would be recorded
+    // without the others can: allowing them comes first.
     private var isLive: Bool {
         switch phase {
-        case .prompt: canRecordCallAudio
+        case .prompt: systemAudio != .denied
         case .preparing, .recording, .saving: true
         case .cannotRecord: problem != nil
         case .idle, .saved: false
@@ -87,7 +86,7 @@ struct MenuContent {
     // for just that.
     private var problem: CaptureProblem? {
         guard case let .cannotRecord(problem) = phase else { return nil }
-        return problem.fix == .allowSystemAudio && !canRecordCallAudio ? nil : problem
+        return problem.fix == .allowSystemAudio && systemAudio != .allowed ? nil : problem
     }
 
     // MARK: - Setup
@@ -95,14 +94,16 @@ struct MenuContent {
     // Each line opens its own fix, and is gone once that's done.
     private var setup: MenuSection? {
         var items: [MenuItem] = []
-        if !canRecordCallAudio {
+        if systemAudio != .allowed {
             items.append(MenuItem(
                 title: "Allow System Audio Recording…",
                 detail: "Needed to record everyone else",
                 command: .fix(.allowSystemAudio)
             ))
         }
-        if !canRecordMicrophone {
+        // Someone who refused the microphone has decided. The menu says so
+        // while recording, but doesn't keep asking.
+        if microphoneAccess == .notAsked {
             items.append(MenuItem(
                 title: "Allow Microphone…",
                 detail: "Needed to record your voice",
@@ -134,12 +135,17 @@ struct MenuContent {
             let controls = [
                 MenuItem(
                     title: "Microphone",
-                    detail: microphone.note ?? microphoneName,
-                    isOn: microphone == .on || microphone == .reconnecting,
+                    detail: sides.microphone.note ?? microphoneName,
+                    isOn: sides.microphone.isRecorded,
                     // Only System Settings can switch on a refused one.
-                    command: microphone == .notAllowed ? .fix(.allowMicrophone) : .toggleMicrophone
+                    command: sides.microphone == .notAllowed ? .fix(.allowMicrophone) : .toggleMicrophone
                 ),
-                MenuItem(title: "Call Audio", isOn: callAudioIncluded, command: .toggleCallAudio),
+                MenuItem(
+                    title: "Call Audio",
+                    detail: sides.callAudio.note,
+                    isOn: sides.callAudio.isRecorded || sides.callAudio == .reconnecting,
+                    command: sides.callAudio.fix.map(MenuCommand.fix) ?? .toggleCallAudio
+                ),
             ]
             if callEnded {
                 return MenuSection(header: "\(Self.shortened(session.name)) Has Ended", items: [
@@ -154,7 +160,8 @@ struct MenuContent {
         case .saving:
             return MenuSection(items: [MenuItem(title: "Saving Recording…", isEnabled: false)])
         case .idle, .saved, .cannotRecord:
-            var items = [MenuItem(title: "Start Recording", command: .start, isEnabled: canRecordCallAudio)]
+            // macOS asks for what's missing when a recording starts.
+            var items = [MenuItem(title: "Start Recording", command: .start)]
             if let problem {
                 if let fix = problem.fix { items.insert(MenuItem(title: fix.title, command: .fix(fix)), at: 0) }
                 items.insert(MenuItem(title: Self.shortened(problem.shortDetail), isEnabled: false), at: 0)

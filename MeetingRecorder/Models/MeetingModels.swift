@@ -380,7 +380,7 @@ struct ProcessingQueue: Equatable, Codable, Sendable {
 }
 
 // Where a privacy permission stands, as far as the app can tell.
-enum AccessState: Equatable, Sendable {
+enum AccessState: String, Equatable, Sendable {
     case allowed
     // macOS hasn't asked yet, so asking shows the system prompt.
     case notAsked

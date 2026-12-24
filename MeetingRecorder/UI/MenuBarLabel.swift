@@ -49,7 +49,7 @@ struct MenuBarLabel: View {
     private var state: MenuBarIconState {
         MenuBarIconState.make(
             phase: model.phase,
-            microphone: model.microphone,
+            sides: model.sides,
             callEnded: model.callHasEnded,
             otherCall: model.otherCall != nil,
             running: model.processingQueue.running?.state,

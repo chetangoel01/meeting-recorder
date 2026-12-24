@@ -1,7 +1,6 @@
 import AppKit
 import AVFoundation
 import Combine
-import CoreGraphics
 import EventKit
 import Foundation
 import ServiceManagement
@@ -58,10 +57,8 @@ final class AppModel: ObservableObject {
     }
     @Published private(set) var transcripts: [TranscriptRecord] = []
     @Published private(set) var folders: [String] = []
-    // What is wrong with the running capture, if anything.
-    @Published private(set) var captureWarning: CaptureWarning?
-    // The microphone in use, as macOS calls it.
-    @Published private(set) var microphoneName: String?
+    // What the running recording hears, and what keeps it from more.
+    @Published private(set) var captureStatus = CaptureStatus()
     // The call being recorded is over, and the recording asks to stop.
     @Published private(set) var callHasEnded = false
     // A call that started while something else was going on. It is offered
@@ -69,7 +66,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var otherCall: MeetingCandidate?
     @Published private(set) var hasAPIKey = false
     @Published private(set) var microphoneAccess = AccessState.notAsked
-    @Published private(set) var systemAudioAccess = AccessState.notAsked
+    // macOS never says whether the app may record what others play. It takes
+    // listening to find out, so what was found last is kept.
+    @Published private(set) var systemAudioAccess = AccessState(
+        rawValue: UserDefaults.standard.string(forKey: AppModel.systemAudioAccessKey) ?? ""
+    ) ?? .notAsked {
+        didSet { UserDefaults.standard.set(systemAudioAccess.rawValue, forKey: Self.systemAudioAccessKey) }
+    }
+    private static let systemAudioAccessKey = "systemAudioAccess"
     @Published private(set) var calendarAccess = AccessState.notAsked
     @Published private(set) var notificationAccess = AccessState.notAsked
     @Published private(set) var microphoneIncluded = true
@@ -122,16 +126,18 @@ final class AppModel: ObservableObject {
 
     var processingJobs: [ProcessingJob] { processingQueue.jobs }
 
-    var microphone: MicrophoneState {
-        MicrophoneState(included: microphoneIncluded, warning: captureWarning)
+    var sides: CallSides {
+        CallSides(
+            microphone: MicrophoneState(included: microphoneIncluded, problem: captureStatus.microphone),
+            callAudio: CallAudioState(included: systemAudioIncluded, problem: captureStatus.callAudio)
+        )
     }
 
     // What the overlay or the Live Activity has to show right now.
     var liveMoment: LiveMoment? {
         LiveMoment(
             phase: phase,
-            microphone: microphone,
-            callAudio: systemAudioIncluded,
+            sides: sides,
             callEnded: callHasEnded,
             next: nextStep
         )
@@ -140,7 +146,7 @@ final class AppModel: ObservableObject {
     // The moment after each change to it. It arrives once the change is
     // complete, so whatever reads the model then agrees with it.
     var liveMoments: AnyPublisher<LiveMoment?, Never> {
-        Publishers.CombineLatest4($phase, $captureWarning, $microphoneIncluded, $callHasEnded)
+        Publishers.CombineLatest4($phase, $captureStatus, $microphoneIncluded, $callHasEnded)
             .combineLatest($systemAudioIncluded)
             .receive(on: DispatchQueue.main)
             .map { [weak self] _ in self?.liveMoment }
@@ -164,7 +170,7 @@ final class AppModel: ObservableObject {
     // who refused the microphone has decided, so that alone isn't missing.
     var isSetUp: Bool { canRecord && hasAPIKey }
 
-    // Without system audio there is nothing to record.
+    // Everyone else can be recorded, and the user was asked about themselves.
     var canRecord: Bool { systemAudioAccess == .allowed && microphoneAccess != .notAsked }
 
     // Something only the user can fix.
@@ -179,7 +185,7 @@ final class AppModel: ObservableObject {
     let account: OpenRouterAccount
 
     let store: TranscriptStore
-    private let recorder: ScreenAudioRecorder
+    private let recorder: MeetingAudioRecorder
     private let transcriptionClient: TranscriptionClient
     private let analysisClient: AnalysisClient
     // Calls going on right now, the newest last, and what the call apps are
@@ -195,7 +201,9 @@ final class AppModel: ObservableObject {
     private var processingWorker: Task<Void, Never>?
     // Takes a passing state (saved, couldn't start) off the screen again.
     private var expiry: Task<Void, Never>?
-    private var appSwitches: AnyCancellable?
+    private var systemAudioCheck: Task<Void, Never>?
+    private var cancellables: Set<AnyCancellable> = []
+    private var appInFront: String?
 
     private lazy var activityMonitor = MeetingActivityMonitor(
         handler: { [weak self] candidate in
@@ -240,7 +248,7 @@ final class AppModel: ObservableObject {
         self.analysisClient = analysisClient
         self.settings = settings
         self.account = account
-        recorder = ScreenAudioRecorder(store: self.store)
+        recorder = MeetingAudioRecorder(store: self.store)
     }
 
     func start() {
@@ -255,12 +263,18 @@ final class AppModel: ObservableObject {
         // The sound is lost for good. Stopping keeps what there is until then
         // and says that it's only a part.
         recorder.failureHandler = { [weak self] _ in self?.stopRecording() }
-        recorder.warningHandler = { [weak self] warning in
+        recorder.statusHandler = { [weak self] status in
             guard let self else { return }
-            captureWarning = warning
-            // A microphone that went missing has to be seen once.
-            if microphone.hasProblem { notchCollapsed = false }
+            let before = sides
+            captureStatus = status
+            // What went missing has to be seen once.
+            if sides.hasNewProblem(since: before) { notchCollapsed = false }
+            if let hearsCall = status.hearsCall { systemAudioAccess = hearsCall ? .allowed : .denied }
         }
+        settings.$microphoneID
+            .dropFirst()
+            .sink { [weak self] id in self?.recorder.selectMicrophone(id) }
+            .store(in: &cancellables)
         processingQueue = store.loadProcessingQueue().resumed { id in transcripts.contains { $0.id == id } }
         persistProcessingQueue()
         recoverOrphanedRecordings()
@@ -271,12 +285,17 @@ final class AppModel: ObservableObject {
         if isSetUp { settings.hasSeenWelcome = true }
         // Access is given and taken away in System Settings, which doesn't
         // tell. The user is about to come back from there.
-        appSwitches = NSWorkspace.shared.notificationCenter
+        NSWorkspace.shared.notificationCenter
             .publisher(for: NSWorkspace.didActivateApplicationNotification)
-            .sink { [weak self] _ in
-                guard let self, !self.isSetUp else { return }
-                self.refreshAccess()
+            .map { ($0.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier }
+            .sink { [weak self] app in
+                guard let self else { return }
+                let leftSettings = appInFront == "com.apple.systempreferences"
+                appInFront = app
+                if !isSetUp { refreshAccess() }
+                if leftSettings, systemAudioAccess == .denied { checkSystemAudio() }
             }
+            .store(in: &cancellables)
         runCaptureHarnessIfRequested()
 
 #if DEBUG
@@ -409,8 +428,7 @@ final class AppModel: ObservableObject {
         expiry?.cancel()
         microphoneIncluded = true
         systemAudioIncluded = true
-        captureWarning = nil
-        microphoneName = ScreenAudioRecorder.microphoneName(preferredID: settings.microphoneID)
+        captureStatus = CaptureStatus()
         if otherCall?.id == candidate.id { otherCall = nil }
         phase = .preparing(candidate)
         activityMonitor.setRecording(true)
@@ -419,8 +437,8 @@ final class AppModel: ObservableObject {
             // hasn't been yet.
             if microphoneAccess == .notAsked { await requestMicrophoneAccess() }
             do {
-                try await recorder.start(candidate: candidate, microphoneID: settings.microphoneID)
-                phase = .recording(RecordingSession(candidate: candidate, startedAt: .now))
+                let start = try await recorder.start(candidate: candidate, microphoneID: settings.microphoneID)
+                phase = .recording(RecordingSession(candidate: candidate, startedAt: start))
                 watchCall()
             } catch {
                 activityMonitor.setRecording(false)
@@ -564,6 +582,9 @@ final class AppModel: ObservableObject {
     func finishBeforeQuitting() async {
         otherCall = nil
         while isCapturing {
+            // Nothing has been recorded yet, and macOS may be asking whether
+            // it may be.
+            if case .preparing = phase { return }
             stopRecording()
             try? await Task.sleep(for: .milliseconds(100))
         }
@@ -572,7 +593,7 @@ final class AppModel: ObservableObject {
     // Headless capture harness for debug builds:
     //   --start-recording                 start a manual recording after launch
     //   --stop-after <seconds>            stop it (runs the normal pipeline)
-    //   --simulate-interruption-at <sec>  force the stream-restart path mid-recording
+    //   --simulate-interruption-at <sec>  make both sides reconnect mid-recording
     private func runCaptureHarnessIfRequested() {
 #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
@@ -587,7 +608,7 @@ final class AppModel: ObservableObject {
             if let at = seconds(after: "--simulate-interruption-at") {
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(at))
-                    await recorder.simulateInterruption()
+                    recorder.simulateInterruption()
                 }
             }
             if let after = seconds(after: "--stop-after") {
@@ -793,8 +814,6 @@ final class AppModel: ObservableObject {
 
     // MARK: - Access
 
-    private static let askedForScreenKey = "askedForScreenCapture"
-
     // Reads what macOS allows at the moment. None of this asks the user.
     func refreshAccess() {
         hasAPIKey = account.hasKey
@@ -803,13 +822,6 @@ final class AppModel: ObservableObject {
         case .authorized: .allowed
         case .notDetermined: .notAsked
         default: .denied
-        }
-        // macOS only says whether screen and system audio recording is allowed.
-        // Once the app has asked, its question won't show again.
-        systemAudioAccess = if CGPreflightScreenCaptureAccess() {
-            .allowed
-        } else {
-            UserDefaults.standard.bool(forKey: Self.askedForScreenKey) ? .denied : .notAsked
         }
         calendarAccess = switch EKEventStore.authorizationStatus(for: .event) {
         case .fullAccess: .allowed
@@ -830,15 +842,29 @@ final class AppModel: ObservableObject {
         refreshAccess()
     }
 
+    // macOS asks the first time the app listens. After a refusal, only System
+    // Settings can allow it.
     func requestSystemAudioAccess() {
-        let askedBefore = UserDefaults.standard.bool(forKey: Self.askedForScreenKey)
-        UserDefaults.standard.set(true, forKey: Self.askedForScreenKey)
-        // The system prompt only appears the first time; after that, only
-        // System Settings can grant it.
-        if !CGRequestScreenCaptureAccess(), askedBefore {
-            openPrivacySettings(for: .screen)
+        if systemAudioAccess == .denied {
+            openPrivacySettings(for: .systemAudio)
+        } else {
+            checkSystemAudio()
         }
-        refreshAccess()
+    }
+
+    // A recording finds out by itself, and only has to do it now.
+    private func checkSystemAudio() {
+        guard !isCapturing else {
+            recorder.testCall()
+            return
+        }
+        guard systemAudioCheck == nil else { return }
+        systemAudioCheck = Task {
+            if let isAllowed = await SystemAudioCheck.isAllowed() {
+                systemAudioAccess = isAllowed ? .allowed : .denied
+            }
+            systemAudioCheck = nil
+        }
     }
 
     // On, but macOS doesn't let the app see any events. Someone who was never
@@ -860,7 +886,8 @@ final class AppModel: ObservableObject {
 
     enum PrivacyPane: String {
         case microphone = "Privacy_Microphone"
-        case screen = "Privacy_ScreenCapture"
+        // Its lower list, System Audio Recording Only.
+        case systemAudio = "Privacy_ScreenCapture"
         case calendars = "Privacy_Calendars"
     }
 

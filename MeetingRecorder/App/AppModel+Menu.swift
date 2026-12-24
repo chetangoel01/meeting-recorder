@@ -8,13 +8,10 @@ extension AppModel {
             phase: phase,
             callEnded: callHasEnded,
             otherCall: otherCall,
-            microphone: microphone,
-            microphoneName: microphoneName,
-            callAudioIncluded: systemAudioIncluded,
-            canRecordCallAudio: systemAudioAccess == .allowed,
-            // Someone who refused the microphone has decided. The menu says
-            // so while recording, but doesn't keep asking.
-            canRecordMicrophone: microphoneAccess != .notAsked,
+            sides: sides,
+            microphoneName: captureStatus.microphoneName,
+            systemAudio: systemAudioAccess,
+            microphoneAccess: microphoneAccess,
             hasAPIKey: hasAPIKey,
             queue: processingQueue,
             recent: MeetingList.finished(transcripts, queue: processingQueue).prefix(3).map { record in

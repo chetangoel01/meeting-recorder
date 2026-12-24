@@ -36,7 +36,7 @@ final class MeetingOfferPolicyTests: XCTestCase {
     // What happened to an earlier meeting never holds back the next one.
     func testTheNextMeetingIsAskedAboutWheneverNothingIsRecorded() {
         let free: [RecorderPhase] = [
-            .idle, .saved(RecordingSession(candidate: arc, startedAt: start)), .cannotRecord(.noDisplay),
+            .idle, .saved(RecordingSession(candidate: arc, startedAt: start)), .cannotRecord(.noCallAudio),
         ]
         for phase in free {
             XCTAssertEqual(phase.offerAction(for: arc), .present)

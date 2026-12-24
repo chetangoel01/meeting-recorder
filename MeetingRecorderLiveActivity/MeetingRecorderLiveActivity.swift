@@ -142,18 +142,25 @@ private extension MeetingActivityContent {
     // A recording whose call has ended goes on until it is stopped.
     var isRecording: Bool { stage == .recording || stage == .callEnded }
 
+    var hasProblem: Bool { microphone == .problem || callAudio == .problem }
+
     // The side of the call that isn't recorded, which the small forms show in
-    // place of the waveform.
+    // place of the waveform. What should be recorded comes before what was
+    // switched off.
     var missingSide: String? {
-        if microphone != .on { return "microphone.slash.fill" }
-        return callAudio ? nil : "speaker.slash.fill"
+        if microphone == .problem { return "microphone.slash.fill" }
+        if callAudio == .problem { return "speaker.slash.fill" }
+        if microphone == .off { return "microphone.slash.fill" }
+        return callAudio == .off ? "speaker.slash.fill" : nil
     }
 
-    // A switch that is off says so itself. A microphone that doesn't work, a
+    // A switch that is off says so itself. A side that doesn't work, a
     // recording of nothing at all and a reconnect need words.
     var needsWords: Bool {
-        if microphone == .problem || (microphone == .off && !callAudio) { return true }
-        return microphone == .on && callAudio && !detail.isEmpty
+        switch (microphone, callAudio) {
+        case (.off, .on), (.on, .off): false
+        default: !detail.isEmpty
+        }
     }
 }
 
@@ -170,7 +177,7 @@ private struct StageSymbol: View {
                 .foregroundStyle(.red)
         case .recording, .callEnded:
             Image(systemName: state.missingSide ?? "waveform")
-                .foregroundStyle(state.microphone == .problem ? .yellow : .red)
+                .foregroundStyle(state.hasProblem ? .yellow : .red)
                 .accessibilityLabel(state.missingSide == nil ? "Recording" : "Recording. \(state.detail)")
         case .saving:
             Image(systemName: "progress.indicator")
@@ -236,9 +243,7 @@ private struct RecordingControls: View {
         HStack(spacing: spacing) {
             if state.microphone == .problem {
                 // It can't be switched on from here.
-                Image(systemName: "microphone.slash.fill")
-                    .modifier(RoundFace(symbol: .yellow, diameter: diameter))
-                    .accessibilityLabel(state.detail)
+                problem("microphone.slash.fill")
             } else {
                 toggle(
                     "Microphone",
@@ -247,10 +252,20 @@ private struct RecordingControls: View {
                     .toggleMicrophone
                 )
             }
-            if hasCallAudio {
+            if state.callAudio == .problem {
+                if state.offersSystemAudio {
+                    Button(intent: MeetingActivityActionIntent(.allowSystemAudio)) {
+                        problem("speaker.slash.fill")
+                    }
+                    .buttonStyle(.plain)
+                    .help("Allow System Audio…")
+                } else {
+                    problem("speaker.slash.fill")
+                }
+            } else if hasCallAudio {
                 toggle(
                     "Call Audio",
-                    isOn: state.callAudio,
+                    isOn: state.callAudio == .on,
                     symbols: ("speaker.wave.2.fill", "speaker.slash.fill"),
                     .toggleCallAudio
                 )
@@ -263,6 +278,12 @@ private struct RecordingControls: View {
             .buttonStyle(.plain)
             .help("Stop")
         }
+    }
+
+    private func problem(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .modifier(RoundFace(symbol: .yellow, diameter: diameter))
+            .accessibilityLabel(state.detail)
     }
 
     // Whatever is on or off is a toggle, because macOS flips one the moment

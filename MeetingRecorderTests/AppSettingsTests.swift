@@ -17,11 +17,6 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(AppSettings(defaults: defaults).microphoneID, "AppleUSBAudioEngine:C270")
     }
 
-    func testUnattachedMicrophoneFallsBackToDefault() {
-        XCTAssertNil(ScreenAudioRecorder.resolveMicrophone(preferredID: ""))
-        XCTAssertNil(ScreenAudioRecorder.resolveMicrophone(preferredID: "no-such-device"))
-    }
-
     func testOverlayDefaultsOnOnlyWithACameraHousing() {
         XCTAssertTrue(AppSettings(defaults: defaults, hasCameraHousing: true).showsNotchOverlay)
         XCTAssertFalse(AppSettings(defaults: defaults, hasCameraHousing: false).showsNotchOverlay)

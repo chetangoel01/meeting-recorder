@@ -17,7 +17,7 @@ struct NotchView: View {
     @State private var hasTuckedOnce = false
     // The time has hours in it, so the shape gives it more room.
     @State private var isPastFirstHour = false
-    // The pointer has been on the overlay since the microphone went missing.
+    // The pointer has been on the overlay since something went missing.
     @State private var hasSeenProblem = false
 
     // Pure black, so the panel and the camera housing read as one surface
@@ -82,7 +82,9 @@ struct NotchView: View {
             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
             if isRecording { hasTuckedOnce = false }
         }
-        .onChange(of: model.microphone) { hasSeenProblem = false }
+        .onChange(of: model.sides) { before, sides in
+            if sides.hasNewProblem(since: before) { hasSeenProblem = false }
+        }
         .onChange(of: hover.isHovering) { _, isHovering in
             if isHovering { hasSeenProblem = true }
         }
@@ -113,7 +115,7 @@ struct NotchView: View {
     }
 
     private var hasUnseenProblem: Bool {
-        model.microphone.hasProblem && !hasSeenProblem
+        model.sides.hasProblem && !hasSeenProblem
     }
 
     private var targetSize: CGSize {
@@ -254,7 +256,7 @@ struct NotchView: View {
         case let .starting(candidate):
             workingLayout(title: "Starting", detail: candidate.name)
 
-        case let .recording(session, microphone, _):
+        case let .recording(session, sides):
             wingLayout {
                 // The whole left wing tucks the controls away: the dot and
                 // timer stay visible beside the camera.
@@ -270,14 +272,17 @@ struct NotchView: View {
                 .accessibilityLabel("Recording, \(session.name). Hide controls")
             } right: {
                 HStack(spacing: 5) {
-                    if microphone.hasProblem {
-                        microphoneProblem(microphone)
-                    } else {
-                        microphoneToggle(microphone)
+                    // Switching off call audio stays in the menu and in the
+                    // Live Activity, which has the room. Beside the camera are
+                    // the two controls a call actually needs, and what's wrong.
+                    if sides.callAudio.hasProblem {
+                        callAudioProblem(sides.callAudio)
                     }
-                    // Call audio stays in the menu and in the Live Activity,
-                    // which has the room. Beside the camera are the two
-                    // controls a call actually needs.
+                    if sides.microphone.hasProblem {
+                        problem("Microphone", "microphone.slash.fill", sides.microphone.note)
+                    } else {
+                        microphoneToggle(sides.microphone)
+                    }
                     stopButton
                 }
                 .fixedSize()
@@ -348,19 +353,19 @@ struct NotchView: View {
     }
 
     // The tucked recording keeps only proof of capture beside the camera: a
-    // live dot on one side and the elapsed time on the other, plus the
-    // microphone when it isn't part of it. Hovering or clicking brings back
-    // the controls.
+    // live dot on one side and the elapsed time on the other, plus the side
+    // of the call that isn't part of it. Hovering or clicking brings back the
+    // controls.
     @ViewBuilder
     private var tuckedContent: some View {
-        if case let .recording(session, microphone, _) = moment {
+        if case let .recording(session, sides) = moment {
             wingLayout {
                 HStack(spacing: 4) {
                     RecordingDot(color: recordingColor)
-                    if microphone == .off || microphone.hasProblem {
-                        Image(systemName: "microphone.slash.fill")
+                    if let symbol = sides.missingSymbol {
+                        Image(systemName: symbol)
                             .font(.caption)
-                            .foregroundStyle(microphone.hasProblem ? AnyShapeStyle(warningColor) : AnyShapeStyle(primaryText))
+                            .foregroundStyle(sides.hasProblem ? AnyShapeStyle(warningColor) : AnyShapeStyle(primaryText))
                     }
                 }
             } right: {
@@ -370,7 +375,7 @@ struct NotchView: View {
             .onTapGesture(perform: model.expandNotch)
             .help("Show Controls")
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(["Recording", microphone.note, "Show controls"].compactMap(\.self).joined(separator: ". "))
+            .accessibilityLabel(["Recording", sides.missing, "Show controls"].compactMap(\.self).joined(separator: ". "))
             .accessibilityAddTraits(.isButton)
         }
     }
@@ -390,7 +395,7 @@ struct NotchView: View {
             guard !Task.isCancelled, hover.isHovering else { return }
             model.expandNotch()
         } else {
-            // A missing microphone stays in view until someone has looked.
+            // What's missing stays in view until someone has looked.
             guard !hover.isHovering, !hasUnseenProblem else { return }
             try? await Task.sleep(for: hasTuckedOnce ? Self.peekTuckDelay : Self.autoTuckDelay)
             guard !Task.isCancelled, moment?.canTuck == true, !model.notchCollapsed else { return }
@@ -570,15 +575,29 @@ struct NotchView: View {
 
     // The problem shows where the microphone is, in place of a button that
     // would still claim to be on.
-    private func microphoneProblem(_ microphone: MicrophoneState) -> some View {
-        Image(systemName: "microphone.slash.fill")
+    private func problem(_ name: String, _ symbol: String, _ note: String?) -> some View {
+        Image(systemName: symbol)
             .font(.caption.weight(.bold))
             .foregroundStyle(.black)
             .frame(width: control, height: control)
             .background(warningColor, in: Circle())
-            .help(microphone.note ?? "")
-            .accessibilityLabel("Microphone")
-            .accessibilityValue(microphone.note ?? "")
+            .contentShape(Circle())
+            .help(note ?? "")
+            .accessibilityLabel(name)
+            .accessibilityValue(note ?? "")
+    }
+
+    // It leads to where macOS can be told to let the call through.
+    @ViewBuilder
+    private func callAudioProblem(_ callAudio: CallAudioState) -> some View {
+        let symbol = problem("Call Audio", "speaker.slash.fill", callAudio.note)
+        if let fix = callAudio.fix {
+            Button { model.fix(fix) } label: { symbol }
+                .buttonStyle(.plain)
+                .accessibilityHint(fix.title)
+        } else {
+            symbol
+        }
     }
 
     private var stopButton: some View {

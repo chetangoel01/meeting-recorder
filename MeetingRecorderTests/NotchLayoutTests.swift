@@ -18,10 +18,11 @@ final class NotchLayoutTests: XCTestCase {
     )
     private static let session = RecordingSession(candidate: candidate, startedAt: .now)
     private let question = LiveMoment.question(candidate)
-    private let recording = LiveMoment.recording(session, microphone: .on)
+    private let recording = LiveMoment.recording(session)
+    private let silentCall = LiveMoment.recording(session, CallSides(callAudio: .silent))
     private let everyMoment: [LiveMoment?] = [
-        nil, .question(candidate), .starting(candidate), .recording(session, microphone: .on),
-        .callEnded(session), .saving(session), .saved(next: "Writing notes…"), .cannotRecord(.systemAudioOff),
+        nil, .question(candidate), .starting(candidate), .recording(session),
+        .recording(session, CallSides(callAudio: .silent)), .callEnded(session), .saving(session), .saved(next: "Writing notes…"), .cannotRecord(.systemAudioOff),
     ]
 
     func testWingsHugTheMeasuredHousingInsteadOfAFixedGap() {
@@ -66,7 +67,7 @@ final class NotchLayoutTests: XCTestCase {
 
     // Everything else is short or waits for an answer, so it stays open.
     func testOnlyARunningRecordingTucks() {
-        for moment in everyMoment where moment != recording {
+        for moment in everyMoment where moment?.canTuck != true {
             XCTAssertEqual(
                 NotchLayout.size(for: moment, tucked: true, geometry: narrowNotch),
                 NotchLayout.size(for: moment, tucked: false, geometry: narrowNotch)
@@ -82,6 +83,18 @@ final class NotchLayoutTests: XCTestCase {
                 NotchLayout.wingWidth(for: recording, tucked: tucked)
             )
         }
+    }
+
+    // The warning about the call comes on top of the two controls.
+    func testASilentCallGetsRoomForItsWarning() {
+        XCTAssertGreaterThan(
+            NotchLayout.wingWidth(for: silentCall, tucked: false),
+            NotchLayout.wingWidth(for: recording, tucked: false)
+        )
+        XCTAssertEqual(
+            NotchLayout.wingWidth(for: silentCall, tucked: true),
+            NotchLayout.wingWidth(for: recording, tucked: true)
+        )
     }
 
     func testWithoutHousingTheWingsMeetInTheMiddle() {

@@ -222,7 +222,6 @@ extension MeetingFailure {
 // Why a recording couldn't start, or ended with nothing to show.
 enum CaptureProblem: Equatable, Sendable {
     case systemAudioOff
-    case noDisplay
     case noCallAudio
     case nothingRecorded
     // The pieces are on disk; the next launch puts them together.
@@ -233,7 +232,7 @@ enum CaptureProblem: Equatable, Sendable {
     var title: String {
         switch self {
         case .systemAudioOff: "Can’t Record Yet"
-        case .noDisplay, .noCallAudio, .other: "Recording Didn’t Start"
+        case .noCallAudio, .other: "Recording Didn’t Start"
         case .nothingRecorded: "Nothing Was Recorded"
         case .notFinished: "Recording Not Finished"
         }
@@ -243,7 +242,7 @@ enum CaptureProblem: Equatable, Sendable {
     var shortTitle: String {
         switch self {
         case .systemAudioOff: "Can’t record yet"
-        case .noDisplay, .noCallAudio, .other: "Didn’t start"
+        case .noCallAudio, .other: "Didn’t start"
         case .nothingRecorded: "Nothing recorded"
         case .notFinished: "Not finished"
         }
@@ -252,7 +251,6 @@ enum CaptureProblem: Equatable, Sendable {
     var shortDetail: String {
         switch self {
         case .systemAudioOff: "System audio is off"
-        case .noDisplay: "No display connected"
         case .noCallAudio, .nothingRecorded: "No call audio arrived"
         case .notFinished: "The audio is safe"
         case let .other(text): text
@@ -263,8 +261,6 @@ enum CaptureProblem: Equatable, Sendable {
         switch self {
         case .systemAudioOff:
             "Allow system audio recording in System Settings, then start again."
-        case .noDisplay:
-            "Call audio is recorded through a display, and none is connected."
         case .noCallAudio, .nothingRecorded:
             "No call audio arrived from macOS. Try starting again."
         case .notFinished:
@@ -282,8 +278,7 @@ enum CaptureProblem: Equatable, Sendable {
 extension CaptureProblem {
     init(startError error: any Error) {
         switch error {
-        case RecordingError.screenPermissionDenied: self = .systemAudioOff
-        case RecordingError.noDisplay: self = .noDisplay
+        case RecordingError.systemAudioNotAllowed: self = .systemAudioOff
         case RecordingError.noAudioCaptured: self = .noCallAudio
         default: self = .other(error.localizedDescription)
         }

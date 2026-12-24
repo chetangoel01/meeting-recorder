@@ -100,16 +100,30 @@ final class SystemNoticeTests: XCTestCase {
     func testTheMicrophoneIsOnlyMentionedWhenSomethingIsWrong() throws {
         XCTAssertNil(SystemNotice.microphone(.on))
         XCTAssertNil(SystemNotice.microphone(.off), "switched off on purpose")
-        XCTAssertNil(SystemNotice.microphone(.reconnecting))
+        XCTAssertNil(SystemNotice.microphone(.fallback), "still records")
         XCTAssertEqual(try XCTUnwrap(SystemNotice.microphone(.disconnected)).title, "Microphone Disconnected")
         XCTAssertEqual(try XCTUnwrap(SystemNotice.microphone(.notAllowed)).actions, [.fix(.allowMicrophone)])
+    }
+
+    // A recording without the others is what nobody wants to find afterwards.
+    func testASilentCallIsSaidWhileItCanStillBeFixed() throws {
+        for fine: CallAudioState in [.on, .reconnecting, .off] {
+            XCTAssertNil(SystemNotice.callAudio(CallSides(callAudio: fine)))
+        }
+        let silent = try XCTUnwrap(SystemNotice.callAudio(CallSides(callAudio: .silent)))
+        XCTAssertEqual(silent.actions, [.fix(.allowSystemAudio)])
+        XCTAssertTrue(silent.body.hasSuffix("Only your voice is being recorded."))
+        let nothing = try XCTUnwrap(SystemNotice.callAudio(CallSides(microphone: .off, callAudio: .silent)))
+        XCTAssertTrue(nothing.body.hasSuffix("Nothing is being recorded."))
+        let lost = try XCTUnwrap(SystemNotice.callAudio(CallSides(callAudio: .lost)))
+        XCTAssertEqual(lost.actions, [], "it comes back by itself or not at all")
     }
 
     func testARecordingThatCannotStartOffersTheFix() {
         let notice = SystemNotice.cannotRecord(.systemAudioOff)
         XCTAssertEqual(notice.title, "Can’t Record Yet")
         XCTAssertEqual(notice.actions, [.fix(.allowSystemAudio)])
-        XCTAssertEqual(SystemNotice.cannotRecord(.noDisplay).actions, [])
+        XCTAssertEqual(SystemNotice.cannotRecord(.noCallAudio).actions, [])
     }
 
     // macOS shows no buttons for a category it hasn't been told about.
@@ -118,11 +132,12 @@ final class SystemNoticeTests: XCTestCase {
         var notices = [
             SystemNotice.question(call()),
             .callEnded(RecordingSession(candidate: call(), startedAt: .now)),
-            .cannotRecord(.systemAudioOff), .cannotRecord(.noDisplay),
+            .cannotRecord(.systemAudioOff), .cannotRecord(.noCallAudio),
             .finished(record()), .finished(record(analysis: nil)),
             .notImported("board.txt", reason: "It couldn’t be read."),
         ]
         notices += [MicrophoneState.disconnected, .missing, .notAllowed].compactMap(SystemNotice.microphone)
+        notices += [CallAudioState.silent, .lost].compactMap { SystemNotice.callAudio(CallSides(callAudio: $0)) }
         for kind in MeetingFailure.Kind.known {
             let failure = MeetingFailure(kind)
             notices.append(.unfinished(job(kind), failure: failure))
@@ -147,9 +162,13 @@ final class SystemNoticeTests: XCTestCase {
         XCTAssertEqual(SystemNotice.live(.question(call()))?.topic, .question)
         XCTAssertEqual(SystemNotice.live(.callEnded(session))?.topic, .callEnded)
         XCTAssertEqual(SystemNotice.live(.cannotRecord(.systemAudioOff))?.topic, .capture)
-        XCTAssertEqual(SystemNotice.live(.recording(session, microphone: .disconnected))?.topic, .microphone)
+        XCTAssertEqual(SystemNotice.live(.recording(session, CallSides(microphone: .disconnected)))?.topic, .microphone)
+        XCTAssertEqual(
+            SystemNotice.live(.recording(session, CallSides(microphone: .disconnected, callAudio: .silent)))?.topic,
+            .callAudio
+        )
         for quiet: LiveMoment? in [
-            nil, .starting(call()), .recording(session, microphone: .on), .recording(session, microphone: .off),
+            nil, .starting(call()), .recording(session), .recording(session, CallSides(microphone: .off, callAudio: .off)),
             .saving(session), .saved(next: "Writing notes…"),
         ] {
             XCTAssertNil(SystemNotice.live(quiet))

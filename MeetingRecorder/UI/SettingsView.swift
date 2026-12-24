@@ -119,7 +119,7 @@ private struct GeneralSettingsPane: View {
 private struct RecordingSettingsPane: View {
     @ObservedObject var model: AppModel
     @ObservedObject var settings: AppSettings
-    @State private var microphones: [ScreenAudioRecorder.MicrophoneDevice] = []
+    @State private var microphones: [MeetingAudioRecorder.MicrophoneDevice] = []
 
     var body: some View {
         Form {
@@ -133,10 +133,10 @@ private struct RecordingSettingsPane: View {
                 )
                 PermissionRow(
                     title: "System Audio",
-                    purpose: "Records everyone else. No picture of your screen is saved.",
+                    purpose: "Records everyone else. It never sees your screen.",
                     access: model.systemAudioAccess,
                     ask: model.requestSystemAudioAccess,
-                    openSystemSettings: { model.openPrivacySettings(for: .screen) }
+                    openSystemSettings: model.requestSystemAudioAccess
                 )
             }
 
@@ -164,7 +164,7 @@ private struct RecordingSettingsPane: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { microphones = ScreenAudioRecorder.availableMicrophones() }
+        .onAppear { microphones = MeetingAudioRecorder.availableMicrophones() }
     }
 }
 

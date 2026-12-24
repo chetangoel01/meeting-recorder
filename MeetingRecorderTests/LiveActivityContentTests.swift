@@ -25,34 +25,47 @@ final class LiveActivityContentTests: XCTestCase {
     }
 
     func testRecordingCarriesItsStartSoTheSystemRunsTheTimer() throws {
-        let state = try XCTUnwrap(MeetingActivityContent(.recording(session, microphone: .on)))
+        let state = try recording()
         XCTAssertEqual(state.startedAt, session.startedAt)
         XCTAssertEqual(state.microphone, .on)
+        XCTAssertEqual(state.callAudio, .on)
         XCTAssertEqual(state.detail, "")
     }
 
-    func testTheMicrophoneSaysWhetherItIsOffOrMissing() throws {
-        let off = try XCTUnwrap(MeetingActivityContent(.recording(session, microphone: .off)))
-        XCTAssertEqual(off.microphone, .off)
-        XCTAssertEqual(off.detail, "Your voice isn’t being recorded")
-        let lost = try XCTUnwrap(MeetingActivityContent(.recording(session, microphone: .disconnected)))
-        XCTAssertEqual(lost.microphone, .problem)
-        XCTAssertEqual(lost.detail, "Disconnected, only call audio is recorded")
+    private func recording(
+        _ microphone: MicrophoneState = .on,
+        _ callAudio: CallAudioState = .on
+    ) throws -> MeetingActivityContent {
+        let sides = CallSides(microphone: microphone, callAudio: callAudio)
+        return try XCTUnwrap(MeetingActivityContent(.recording(session, sides)))
     }
 
-    func testItSaysWhichSideIsLeftOut() throws {
-        func state(_ microphone: MicrophoneState, callAudio: Bool) throws -> MeetingActivityContent {
-            try XCTUnwrap(MeetingActivityContent(.recording(session, microphone: microphone, callAudio: callAudio)))
-        }
-        XCTAssertTrue(try state(.on, callAudio: true).callAudio)
-        let callOff = try state(.on, callAudio: false)
-        XCTAssertFalse(callOff.callAudio)
-        XCTAssertEqual(callOff.microphone, .on)
-        XCTAssertEqual(callOff.detail, "Call audio isn’t being recorded")
+    func testTheMicrophoneSaysWhetherItIsOffOrMissing() throws {
+        let off = try recording(.off)
+        XCTAssertEqual(off.microphone, .off)
+        XCTAssertEqual(off.detail, "Your voice isn’t being recorded")
+        let lost = try recording(.disconnected)
+        XCTAssertEqual(lost.microphone, .problem)
+        XCTAssertEqual(lost.detail, "Disconnected, only call audio is recorded")
+        XCTAssertEqual(try recording(.fallback).microphone, .on)
+    }
+
+    func testTheCallSaysWhetherItIsOffOrSilent() throws {
+        let off = try recording(.on, .off)
+        XCTAssertEqual(off.callAudio, .off)
+        XCTAssertEqual(off.microphone, .on)
+        XCTAssertEqual(off.detail, "Call audio isn’t being recorded")
+        XCTAssertFalse(off.offersSystemAudio)
+        let silent = try recording(.on, .silent)
+        XCTAssertEqual(silent.callAudio, .problem)
+        XCTAssertTrue(silent.offersSystemAudio)
+        let lost = try recording(.on, .lost)
+        XCTAssertEqual(lost.callAudio, .problem)
+        XCTAssertFalse(lost.offersSystemAudio, "nothing in System Settings would help")
+        XCTAssertEqual(try recording(.on, .reconnecting).callAudio, .on)
         // Without the call, a missing microphone leaves nothing at all.
-        XCTAssertEqual(try state(.off, callAudio: false).detail, "Nothing is being recorded")
-        XCTAssertEqual(try state(.disconnected, callAudio: false).detail, "Nothing is being recorded")
-        XCTAssertEqual(try state(.reconnecting, callAudio: false).detail, "Reconnecting…")
+        XCTAssertEqual(try recording(.off, .off).detail, "Nothing is being recorded")
+        XCTAssertEqual(try recording(.disconnected, .silent).detail, "Nothing is being recorded")
     }
 
     func testTheRecordingKeepsItsTimeAfterTheCall() throws {
@@ -63,7 +76,7 @@ final class LiveActivityContentTests: XCTestCase {
 
     func testOnlyMissingSystemAudioCanBeAllowedFromHere() throws {
         XCTAssertTrue(try XCTUnwrap(MeetingActivityContent(.cannotRecord(.systemAudioOff))).offersSystemAudio)
-        XCTAssertFalse(try XCTUnwrap(MeetingActivityContent(.cannotRecord(.noDisplay))).offersSystemAudio)
+        XCTAssertFalse(try XCTUnwrap(MeetingActivityContent(.cannotRecord(.noCallAudio))).offersSystemAudio)
     }
 
     // ActivityKit refuses more than 4 KB, and a calendar title or an error

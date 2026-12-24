@@ -85,6 +85,7 @@ struct SystemNotice: Equatable, Sendable {
         case question
         case callEnded
         case microphone
+        case callAudio
         case capture
         // One per meeting, so a result never replaces another meeting's.
         case meeting(UUID)
@@ -96,6 +97,7 @@ struct SystemNotice: Equatable, Sendable {
             case .question: "question"
             case .callEnded: "call-ended"
             case .microphone: "microphone"
+            case .callAudio: "call-audio"
             case .capture: "capture"
             case let .meeting(id): "meeting-\(id.uuidString)"
             case .importing: "import"
@@ -123,7 +125,7 @@ struct SystemNotice: Equatable, Sendable {
     // Only worth saying while it lasts, unlike a result.
     var isLiveMoment: Bool {
         switch topic {
-        case .question, .callEnded, .microphone, .capture: true
+        case .question, .callEnded, .microphone, .callAudio, .capture: true
         case .meeting, .importing, .recovery: false
         }
     }
@@ -155,7 +157,7 @@ extension SystemNotice {
     static func live(_ moment: LiveMoment?) -> SystemNotice? {
         switch moment {
         case let .question(candidate): question(candidate)
-        case let .recording(_, microphone, _): self.microphone(microphone)
+        case let .recording(_, sides): callAudio(sides) ?? microphone(sides.microphone)
         case let .callEnded(session): callEnded(session)
         case let .cannotRecord(problem): cannotRecord(problem)
         case nil, .starting, .saving, .saved: nil
@@ -183,7 +185,7 @@ extension SystemNotice {
     // Nil while the microphone works or was switched off on purpose.
     static func microphone(_ state: MicrophoneState) -> SystemNotice? {
         switch state {
-        case .on, .off, .reconnecting:
+        case .on, .fallback, .off:
             return nil
         case .disconnected:
             return SystemNotice(topic: .microphone, title: "Microphone Disconnected", body: "Only call audio is being recorded.")
@@ -198,6 +200,24 @@ extension SystemNotice {
                 actions: [.fix(.allowMicrophone)],
                 playsSound: false
             )
+        }
+    }
+
+    // Nil while the others are recorded, or were switched off on purpose.
+    static func callAudio(_ sides: CallSides) -> SystemNotice? {
+        let rest = sides.microphone.isRecorded ? "Only your voice is being recorded." : "Nothing is being recorded."
+        switch sides.callAudio {
+        case .on, .reconnecting, .off:
+            return nil
+        case .silent:
+            return SystemNotice(
+                topic: .callAudio,
+                title: "The Others Can’t Be Heard",
+                body: "macOS isn’t letting Meeting Recorder record system audio. \(rest)",
+                actions: [.fix(.allowSystemAudio)]
+            )
+        case .lost:
+            return SystemNotice(topic: .callAudio, title: "Call Audio Disconnected", body: rest)
         }
     }
 

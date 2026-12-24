@@ -38,7 +38,7 @@ final class RecordingAnswerTests: XCTestCase {
         XCTAssertTrue(RecorderPhase.preparing(call).isBusy)
         XCTAssertTrue(RecorderPhase.saving(session(call)).isBusy)
         for phase: RecorderPhase in [
-            .idle, .prompt(call), .recording(session(call)), .saved(session(call)), .cannotRecord(.noDisplay),
+            .idle, .prompt(call), .recording(session(call)), .saved(session(call)), .cannotRecord(.noCallAudio),
         ] {
             XCTAssertFalse(phase.isBusy)
         }

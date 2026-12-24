@@ -193,8 +193,8 @@ private struct LiveMeetingRow: View {
             }
         case .starting:
             busy("Starting Recording…")
-        case let .recording(session, microphone, _):
-            RecordingRow(model: model, session: session, microphone: microphone)
+        case let .recording(session, sides):
+            RecordingRow(model: model, session: session, sides: sides)
         case let .callEnded(session):
             row("Call ended", detail: "\(session.name). Still recording.") {
                 Button("Keep Recording", action: model.keepRecording)
@@ -250,7 +250,7 @@ private struct LiveMeetingRow: View {
 private struct RecordingRow: View {
     @ObservedObject var model: AppModel
     let session: RecordingSession
-    let microphone: MicrophoneState
+    let sides: CallSides
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -274,11 +274,11 @@ private struct RecordingRow: View {
                     .help("Stop recording")
             }
             HStack(spacing: 8) {
-                if microphone.hasProblem, let note = microphone.note {
-                    Label(note, systemImage: "exclamationmark.triangle.fill")
+                if sides.hasProblem, let missing = sides.missing {
+                    Label(missing, systemImage: "exclamationmark.triangle.fill")
                         .labelStyle(.titleAndIcon)
                         .foregroundStyle(.orange)
-                        .help(note)
+                        .help(missing)
                 } else if session.candidate.isIdentified {
                     Text(session.name)
                         .foregroundStyle(.secondary)

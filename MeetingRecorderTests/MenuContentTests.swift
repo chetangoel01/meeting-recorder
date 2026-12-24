@@ -74,7 +74,7 @@ final class MenuContentTests: XCTestCase {
         let session = RecordingSession(candidate: candidate("Zoom"), startedAt: now)
         func microphone(_ state: MicrophoneState) -> MenuItem? {
             menu(.recording(session)) {
-                $0.microphone = state
+                $0.sides.microphone = state
                 $0.microphoneName = "MacBook Pro Microphone"
             }.sections.first?.items[1]
         }
@@ -82,10 +82,25 @@ final class MenuContentTests: XCTestCase {
         XCTAssertEqual(microphone(.on)?.isOn, true)
         XCTAssertEqual(microphone(.off)?.detail, "Your voice isn’t being recorded")
         XCTAssertEqual(microphone(.off)?.isOn, false)
+        XCTAssertEqual(microphone(.fallback)?.isOn, true, "it records, only not with the chosen one")
         XCTAssertEqual(microphone(.disconnected)?.detail, "Disconnected, only call audio is recorded")
         XCTAssertEqual(microphone(.disconnected)?.command, .toggleMicrophone)
         // The switch can't turn on what macOS doesn't allow.
         XCTAssertEqual(microphone(.notAllowed)?.command, .fix(.allowMicrophone))
+    }
+
+    func testTheCallsSideSaysWhatItRecords() {
+        let session = RecordingSession(candidate: candidate("Zoom"), startedAt: now)
+        func callAudio(_ state: CallAudioState) -> MenuItem? {
+            menu(.recording(session)) { $0.sides.callAudio = state }.sections.first?.items[2]
+        }
+        XCTAssertNil(callAudio(.on)?.detail)
+        XCTAssertEqual(callAudio(.on)?.command, .toggleCallAudio)
+        XCTAssertEqual(callAudio(.off)?.isOn, false)
+        XCTAssertEqual(callAudio(.reconnecting)?.isOn, true, "that's over in a moment")
+        XCTAssertEqual(callAudio(.silent)?.detail, "Not allowed, only your voice is recorded")
+        XCTAssertEqual(callAudio(.silent)?.command, .fix(.allowSystemAudio))
+        XCTAssertEqual(callAudio(.lost)?.isOn, false)
     }
 
     func testASecondCallIsOfferedWhileRecording() {
@@ -99,23 +114,23 @@ final class MenuContentTests: XCTestCase {
 
     func testMissingSetupComesFirstAndOpensItsOwnFix() {
         let content = menu {
-            $0.canRecordCallAudio = false
-            $0.canRecordMicrophone = false
+            $0.systemAudio = .denied
+            $0.microphoneAccess = .notAsked
             $0.hasAPIKey = false
         }
         XCTAssertEqual(content.sections[0].header, "Finish Setting Up")
         XCTAssertEqual(content.sections[0].items.map(\.command), [
             .fix(.allowSystemAudio), .fix(.allowMicrophone), .fix(.signIn),
         ])
-        XCTAssertEqual(content.sections[1].items, [
-            MenuItem(title: "Start Recording", command: .start, isEnabled: false),
-        ])
+        XCTAssertEqual(content.sections[1].items, [MenuItem(title: "Start Recording", command: .start)])
+        // Someone who refused the microphone has decided.
+        XCTAssertEqual(menu { $0.microphoneAccess = .denied }.sections.first?.items.first?.command, .start)
     }
 
     func testARecordingDoesNotWaitForTheSetup() {
-        func first(_ phase: RecorderPhase, canRecord: Bool = true) -> String? {
+        func first(_ phase: RecorderPhase, systemAudio: AccessState = .allowed) -> String? {
             menu(phase) {
-                $0.canRecordCallAudio = canRecord
+                $0.systemAudio = systemAudio
                 $0.hasAPIKey = false
             }.sections[0].items.first?.title
         }
@@ -123,31 +138,34 @@ final class MenuContentTests: XCTestCase {
 
         XCTAssertEqual(first(.recording(session)), "Stop Recording")
         XCTAssertEqual(first(.prompt(candidate("Zoom"))), "Record This Meeting")
-        XCTAssertEqual(first(.prompt(candidate("Zoom")), canRecord: false), "Allow System Audio Recording…")
+        // macOS asks as soon as the recording starts. After a refusal, only
+        // System Settings can put it right.
+        XCTAssertEqual(first(.prompt(candidate("Zoom")), systemAudio: .notAsked), "Record This Meeting")
+        XCTAssertEqual(first(.prompt(candidate("Zoom")), systemAudio: .denied), "Allow System Audio Recording…")
         XCTAssertEqual(first(.idle), "Sign In to OpenRouter…")
     }
 
     // The icon warns, so the menu has to say about what.
     func testAProblemSaysWhatHappened() {
-        let content = menu(.cannotRecord(.noDisplay)) { $0.hasAPIKey = false }
+        let content = menu(.cannotRecord(.noCallAudio)) { $0.hasAPIKey = false }
         XCTAssertEqual(content.sections[0].header, "Recording Didn’t Start")
         XCTAssertEqual(content.sections[0].items, [
-            MenuItem(title: "No display connected", isEnabled: false),
+            MenuItem(title: "No call audio arrived", isEnabled: false),
             MenuItem(title: "Start Recording", command: .start),
         ])
         XCTAssertEqual(content.sections[1].header, "Finish Setting Up")
     }
 
     func testAllowingSystemAudioIsAskedForOnce() {
-        func menuAfterRefusal(canRecord: Bool) -> [MenuSection] {
-            menu(.cannotRecord(.systemAudioOff)) { $0.canRecordCallAudio = canRecord }.sections
+        func menuAfterRefusal(_ systemAudio: AccessState) -> [MenuSection] {
+            menu(.cannotRecord(.systemAudioOff)) { $0.systemAudio = systemAudio }.sections
         }
-        let setup = menuAfterRefusal(canRecord: false)
+        let setup = menuAfterRefusal(.denied)
         XCTAssertEqual(setup[0].header, "Finish Setting Up")
         XCTAssertEqual(titles(setup[1]), ["Start Recording"])
-        // macOS can say it's allowed and still refuse, for example after an
-        // update of the app.
-        let refused = menuAfterRefusal(canRecord: true)
+        // It was allowed the last time, and macOS asks again, for example
+        // after an update of the app.
+        let refused = menuAfterRefusal(.allowed)
         XCTAssertEqual(titles(refused[0]), ["System audio is off", "Open System Settings…", "Start Recording"])
     }
 

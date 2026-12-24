@@ -98,9 +98,11 @@ enum NotchLayout {
         case nil: return 0
         case .question, .cannotRecord: return 140
         case .starting, .saving: return 100
-        // "1:02:05" needs more room than "9:41".
-        case .recording:
-            return tucked ? (pastFirstHour ? 68 : 54) : (pastFirstHour ? 86 : 72)
+        // "1:02:05" needs more room than "9:41", and a third symbol more
+        // than two.
+        case let .recording(_, sides):
+            if tucked { return pastFirstHour ? 68 : 54 }
+            return (pastFirstHour ? 86 : 72) + (sides.callAudio.hasProblem ? 31 : 0)
         case .callEnded: return 112
         case .saved: return 104
         }

@@ -1,51 +1,5 @@
 import Foundation
 
-// What the recording hears of the user's own side.
-enum MicrophoneState: Equatable, Sendable {
-    case on
-    case off
-    case disconnected
-    case missing
-    case notAllowed
-    case reconnecting
-
-    // Someone who switched their microphone off doesn't need to hear that it
-    // is also unplugged.
-    init(included: Bool, warning: CaptureWarning?) {
-        guard included else {
-            self = .off
-            return
-        }
-        switch warning {
-        case .microphoneLost: self = .disconnected
-        case .microphoneUnavailable: self = .missing
-        case .microphonePermissionDenied: self = .notAllowed
-        case .reconnecting: self = .reconnecting
-        case nil: self = .on
-        }
-    }
-
-    // It should be recording and isn't, which the user has to know about.
-    var hasProblem: Bool {
-        switch self {
-        case .disconnected, .missing, .notAllowed: true
-        case .on, .off, .reconnecting: false
-        }
-    }
-
-    // The line under the microphone in the menu; nil when it's simply on.
-    var note: String? {
-        switch self {
-        case .on: nil
-        case .off: "Your voice isn’t being recorded"
-        case .disconnected: "Disconnected, only call audio is recorded"
-        case .missing: "None connected, only call audio is recorded"
-        case .notAllowed: "Not allowed, only call audio is recorded"
-        case .reconnecting: "Reconnecting…"
-        }
-    }
-}
-
 // The moments that belong on screen while a meeting is asked about or
 // recorded. The overlay beside the camera and the system's Live Activity both
 // draw these; everything else (progress, results, failures) lives in the menu
@@ -53,7 +7,7 @@ enum MicrophoneState: Equatable, Sendable {
 enum LiveMoment: Equatable, Sendable {
     case question(MeetingCandidate)
     case starting(MeetingCandidate)
-    case recording(RecordingSession, microphone: MicrophoneState, callAudio: Bool = true)
+    case recording(RecordingSession, CallSides = CallSides())
     case callEnded(RecordingSession)
     case saving(RecordingSession)
     // With what happens to the recording next, or why nothing does.
@@ -62,8 +16,7 @@ enum LiveMoment: Equatable, Sendable {
 
     init?(
         phase: RecorderPhase,
-        microphone: MicrophoneState,
-        callAudio: Bool = true,
+        sides: CallSides,
         callEnded: Bool,
         next: String
     ) {
@@ -75,9 +28,7 @@ enum LiveMoment: Equatable, Sendable {
         case let .preparing(candidate):
             self = .starting(candidate)
         case let .recording(session):
-            self = callEnded
-                ? .callEnded(session)
-                : .recording(session, microphone: microphone, callAudio: callAudio)
+            self = callEnded ? .callEnded(session) : .recording(session, sides)
         case let .saving(session):
             self = .saving(session)
         case .saved:
@@ -105,7 +56,7 @@ enum LiveMoment: Equatable, Sendable {
 
     var startedAt: Date? {
         switch self {
-        case let .recording(session, _, _), let .callEnded(session): session.startedAt
+        case let .recording(session, _), let .callEnded(session): session.startedAt
         default: nil
         }
     }
@@ -118,8 +69,8 @@ enum LiveMoment: Equatable, Sendable {
             "Record this meeting? \(candidate.name). Answer in the Meeting Recorder menu."
         case let .callEnded(session):
             "\(session.name) has ended. Stop recording? Answer in the Meeting Recorder menu."
-        case let .recording(_, microphone, _) where microphone.hasProblem:
-            "Microphone. \(microphone.note ?? "")"
+        case let .recording(_, sides) where sides.hasProblem:
+            sides.callAudio.hasProblem ? sides.missing : "Microphone. \(sides.microphone.note ?? "")"
         case let .cannotRecord(problem):
             "\(problem.title). \(problem.explanation)"
         case .starting, .recording, .saving, .saved:
@@ -154,14 +105,15 @@ extension MeetingActivityContent {
             )
         case let .starting(candidate):
             self.init(stage: .starting, title: "Starting", detail: line(candidate.name))
-        case let .recording(session, microphone, callAudio):
+        case let .recording(session, sides):
             self.init(
                 stage: .recording,
                 title: line(session.name),
-                detail: Self.whatIsMissing(microphone, callAudio: callAudio),
+                detail: sides.missing ?? "",
                 startedAt: session.startedAt,
-                microphone: microphone.hasProblem ? .problem : microphone == .off ? .off : .on,
-                callAudio: callAudio
+                microphone: sides.microphone.hasProblem ? .problem : sides.microphone == .off ? .off : .on,
+                callAudio: sides.callAudio.hasProblem ? .problem : sides.callAudio == .off ? .off : .on,
+                offersSystemAudio: sides.callAudio.fix == .allowSystemAudio
             )
         case let .callEnded(session):
             self.init(stage: .callEnded, title: "Call ended", detail: "Stop recording?", startedAt: session.startedAt)
@@ -176,16 +128,6 @@ extension MeetingActivityContent {
                 detail: line(problem.shortDetail),
                 offersSystemAudio: problem.fix == .allowSystemAudio
             )
-        }
-    }
-
-    // The line under the name says which side of the call isn't recorded.
-    private static func whatIsMissing(_ microphone: MicrophoneState, callAudio: Bool) -> String {
-        if callAudio { return microphone.note ?? "" }
-        return switch microphone {
-        case .on: "Call audio isn’t being recorded"
-        case .off, .disconnected, .missing, .notAllowed: "Nothing is being recorded"
-        case .reconnecting: microphone.note ?? ""
         }
     }
 }

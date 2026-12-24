@@ -21,10 +21,11 @@ struct MeetingActivityContent: Codable, Hashable, Sendable {
         case cannotRecord
     }
 
-    enum Microphone: String, Codable, Hashable, Sendable {
+    // One side of the call.
+    enum Side: String, Codable, Hashable, Sendable {
         case on
         case off
-        // It should be recording and isn't.
+        // It should be recorded and isn't.
         case problem
     }
 
@@ -36,9 +37,8 @@ struct MeetingActivityContent: Codable, Hashable, Sendable {
     // Set while recording, so the extension can run the timer itself
     // instead of the app pushing an update every second.
     var startedAt: Date? = nil
-    var microphone = Microphone.on
-    // The other side of the call is part of the recording.
-    var callAudio = true
+    var microphone = Side.on
+    var callAudio = Side.on
     // The meeting came from a browser rather than a native call app.
     var fromBrowser = false
     // Allowing system audio puts right what stands in the way.

@@ -81,12 +81,12 @@ struct WelcomeView: View {
         PermissionRow(
             title: "System Audio",
             purpose: model.systemAudioAccess == .denied
-                ? "Switch on Meeting Recorder in the list. macOS may ask to reopen it."
-                : "Records everyone else. No picture of your screen is saved.",
+                ? "Switch on Meeting Recorder under System Audio Recording Only."
+                : "Records everyone else. It never sees your screen.",
             symbol: "speaker.wave.2.fill",
             access: model.systemAudioAccess,
             ask: model.requestSystemAudioAccess,
-            openSystemSettings: { model.openPrivacySettings(for: .screen) }
+            openSystemSettings: model.requestSystemAudioAccess
         )
         SetupRow(title: "OpenRouter", detail: accountDetail, symbol: "waveform") {
             switch account.status {

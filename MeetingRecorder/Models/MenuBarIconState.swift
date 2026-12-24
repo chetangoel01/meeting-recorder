@@ -32,7 +32,7 @@ struct MenuBarIconState: Equatable, Sendable {
 
     static func make(
         phase: RecorderPhase,
-        microphone: MicrophoneState = .on,
+        sides: CallSides = CallSides(),
         callEnded: Bool = false,
         otherCall: Bool = false,
         running: ProcessingJob.State? = nil,
@@ -59,12 +59,17 @@ struct MenuBarIconState: Equatable, Sendable {
             } else if showsTime {
                 parts.append(.time(since: session.startedAt))
             }
-            if microphone.hasProblem {
+            if sides.hasProblem {
                 parts.append(.symbol("exclamationmark.triangle.fill", .yellow))
-                words += microphone == .disconnected ? ", microphone disconnected" : ", no microphone"
-            } else if microphone == .off {
+            } else if sides.microphone == .off {
                 parts.append(.symbol("microphone.slash.fill", .label))
-                words += ", microphone off"
+            }
+            if sides.callAudio.hasProblem { words += ", no call audio" }
+            switch sides.microphone {
+            case .on, .fallback: break
+            case .off: words += ", microphone off"
+            case .disconnected: words += ", microphone disconnected"
+            case .missing, .notAllowed: words += ", no microphone"
             }
             if callEnded {
                 if !asksInWords { parts.append(.symbol("phone.badge.waveform.fill", .label)) }

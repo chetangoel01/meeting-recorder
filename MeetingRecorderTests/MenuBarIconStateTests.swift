@@ -64,13 +64,16 @@ final class MenuBarIconStateTests: XCTestCase {
         )
     }
 
-    func testAMutedMicrophoneShowsBesideTheRecording() {
-        let off = MenuBarIconState.make(phase: recording, microphone: .off)
+    func testAMissingSideShowsBesideTheRecording() {
+        let off = MenuBarIconState.make(phase: recording, sides: CallSides(microphone: .off))
         XCTAssertEqual(off.picture, .drawn([.symbol("record.circle.fill", .red), .symbol("microphone.slash.fill", .label)]))
         XCTAssertEqual(off.label, "Meeting Recorder, recording, microphone off")
-        let lost = MenuBarIconState.make(phase: recording, microphone: .disconnected)
+        let lost = MenuBarIconState.make(phase: recording, sides: CallSides(microphone: .disconnected))
         XCTAssertEqual(lost.label, "Meeting Recorder, recording, microphone disconnected")
         XCTAssertNotEqual(lost.picture, off.picture)
+        let silent = MenuBarIconState.make(phase: recording, sides: CallSides(microphone: .off, callAudio: .silent))
+        XCTAssertEqual(silent.label, "Meeting Recorder, recording, no call audio, microphone off")
+        XCTAssertEqual(silent.picture, lost.picture, "one warning is enough")
     }
 
     func testAQuestionDuringARecordingShowsToo() {
@@ -84,8 +87,8 @@ final class MenuBarIconStateTests: XCTestCase {
         )
     }
 
-    // While a meeting is recorded, macOS holds back the banners of
-    // notifications, so without the overlay only the menu bar can ask.
+    // macOS holds back the banners of notifications while someone shares
+    // their screen, so without the overlay only the menu bar can ask.
     func testTheEndOfACallIsInWordsWhenNothingElseSaysIt() {
         XCTAssertEqual(
             MenuBarIconState.make(phase: recording, callEnded: true, showsTime: true, asksInWords: true).picture,
