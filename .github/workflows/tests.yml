@@ -41,6 +41,12 @@ jobs:
             -project MeetingRecorder.xcodeproj \
             -scheme MeetingRecorder \
             -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/build" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGN_IDENTITY="" \
             | xcbeautify --renderer github-actions
+
+      # The unit tests use made-up sound. This records what another program
+      # plays and measures it in the files.
+      - name: Record real sound
+        run: scripts/test-sound.py "$RUNNER_TEMP/build/Build/Products/Debug/MeetingRecorder.app"
