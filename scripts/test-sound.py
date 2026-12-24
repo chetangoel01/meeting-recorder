@@ -61,6 +61,14 @@ def allow(answer):
     time.sleep(3)
 
 
+def decisions():
+    """What macOS decided about recording the call, for when it's not what was asked for."""
+    said = run("sudo", "log", "show", "--last", "1m", "--style", "compact", "--predicate",
+               'process == "tccd" AND eventMessage CONTAINS "AudioCapture"').stdout.splitlines()
+    for line in said[-20:]:
+        print("  tccd: " + line[:700])
+
+
 class Recording:
     """The app, started to record by itself for a while."""
 
@@ -93,12 +101,18 @@ class Recording:
         except subprocess.TimeoutExpired:
             self.app.kill()
         with open(self.log, errors="replace") as log:
-            lines = log.read().splitlines()
+            lines = self.lines = log.read().splitlines()
         logged = [f"{line[11:21]}  {line.split('] [Capture] ', 1)[1]}" for line in lines if "] [Capture] " in line]
         found = [glob.glob(f"{folder}/*-meeting-{side}.m4a") for side in ("them", "me")]
         for line in logged if all(found) else lines[-40:]:
             print("  | " + line[:200])
         return [Track(files[0]) if files else None for files in found]
+
+    def everything(self):
+        """All that the app and the frameworks in it logged."""
+        for line in self.lines[-150:]:
+            if not any(noise in line for noise in ("[Connection]", "[Application]", "AddInstanceForFactory")):
+                print("  : " + line[11:260])
 
     def until(self, access, seconds):
         """Waits until the app thinks so."""
@@ -190,13 +204,17 @@ def main():
         expect(heard[-10:].count("#") >= 8, "it's there until the end")
         expect(abs(them.seconds - me.seconds) < 1, f"both sides are as long ({them.seconds:.1f} s and {me.seconds:.1f} s)")
         expect(them.seconds > 28, "and as long as the recording")
+        if abs(them.seconds - me.seconds) >= 1:
+            recording.everything()
     else:
         expect(False, "both sides have a file")
 
     allow(False)
     recording = Recording(app, work, "macOS keeps the call silent", 48)
     player = subprocess.Popen(["afplay", call])
-    expect(recording.until("denied", 20), f"the app notices ({recording.access})")
+    if not recording.until("denied", 12):
+        decisions()
+    expect(recording.access == "denied", f"the app notices ({recording.access})")
     player.terminate()
     # The Mac's whole sound starts anew here, and the recording has to cope.
     allow(True)
