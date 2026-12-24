@@ -43,15 +43,44 @@ def run(*command):
 
 def allow(answer):
     """Whoever may use the microphone here gets the same answer for system audio."""
-    for folder in (os.path.expanduser("~/Library"), "/Library"):
-        result = run("sudo", "sqlite3", f"{folder}/Application Support/com.apple.TCC/TCC.db", f"""
-            DELETE FROM access WHERE service = 'kTCCServiceAudioCapture';
-            CREATE TEMP TABLE answers AS SELECT * FROM access WHERE service = 'kTCCServiceMicrophone';
+    mac = "/Library/Application Support/com.apple.TCC/TCC.db"
+    # Since macOS 27, what a user has answered is in a container of its own.
+    own = run("sudo", "find", "/private/var/containers/Data/ProtectedSystem", "-name", "TCC.db").stdout.splitlines()
+    for database in [mac, *own]:
+        result = run("sudo", "sqlite3", database, f"""
+            ATTACH '{mac}' AS mac;
+            CREATE TEMP TABLE answers AS SELECT * FROM mac.access WHERE service = 'kTCCServiceMicrophone';
             UPDATE answers SET service = 'kTCCServiceAudioCapture', auth_value = {2 if answer else 0};
-            INSERT INTO access SELECT * FROM answers;
-            SELECT count(*) || ' programs' FROM access WHERE service = 'kTCCServiceAudioCapture';
+            DELETE FROM main.access WHERE service = 'kTCCServiceAudioCapture';
+            INSERT INTO main.access SELECT * FROM answers;
+            SELECT count(*) || ' programs' FROM main.access WHERE service = 'kTCCServiceAudioCapture';
         """)
-        print(f"  {'allowed' if answer else 'refused'} in {folder}: {result.stdout.strip()} {result.stderr.strip()}")
+        print(f"  {'allowed' if answer else 'refused'} in {database}: {result.stdout.strip()} {result.stderr.strip()}")
+    # It starts again by itself and reads them.
+    run("sudo", "killall", "tccd")
+
+
+def answer(button):
+    """Answers macOS's question, should it ask one."""
+    question = 'tell application "System Events" to tell process "UserNotificationCenter" to '
+    deadline = time.time() + 6
+    while time.time() < deadline:
+        texts = run("osascript", "-e", question + "get {value of static texts, name of buttons} of window 1")
+        if texts.returncode == 0:
+            pressed = run("osascript", "-e", question + f'click button "{button}" of window 1')
+            print(f"  macOS asked: {texts.stdout.strip()}")
+            print(f"  answered: {(pressed.stdout + pressed.stderr).strip()}")
+            return
+        time.sleep(0.5)
+    print(f"  no question ({texts.stderr.strip()})")
+
+
+def explain():
+    """What macOS thought about it."""
+    said = run("sudo", "log", "show", "--last", "2m", "--style", "compact", "--predicate",
+               'process == "tccd" AND eventMessage CONTAINS "AudioCapture"').stdout.splitlines()
+    for line in said[-14:]:
+        print("  tccd: " + line[:600])
 
 
 class Recording:
@@ -71,6 +100,7 @@ class Recording:
             # Prints what the app logs.
             env={**os.environ, "OS_ACTIVITY_DT_MODE": "YES"},
         )
+        answer("Allow")
 
     def files(self):
         """The call's and the microphone's side, once both are written."""
@@ -89,6 +119,8 @@ class Recording:
             lines = log.read().splitlines()
         logged = [line.split("] ", 1)[-1] for line in lines if f"[{DOMAIN}:Capture]" in line]
         found = [glob.glob(f"{folder}/*-meeting-{side}.m4a") for side in ("them", "me")]
+        if not found[0]:
+            explain()
         for line in logged if all(found) else lines[-40:]:
             print("  | " + line.strip()[:200])
         return [Track(files[0]) if files else None for files in found]
