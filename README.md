@@ -131,6 +131,8 @@ Run the focused test suite with:
 xcodebuild test -project MeetingRecorder.xcodeproj -scheme MeetingRecorder -destination 'platform=macOS'
 ```
 
+Its recordings use made-up sound. The check on GitHub also runs `scripts/test-sound.py`, which records what another program plays with the built app and measures the files. It changes who may record sound on the Mac it runs on, so it refuses to run anywhere else.
+
 ## Releasing
 
 Bump `CFBundleShortVersionString` in `MeetingRecorder/Resources/Info.plist` and `MeetingRecorderLiveActivity/Info.plist`, commit, then run `./scripts/release.sh`. The script archives with Developer ID signing, notarizes and staples, builds the styled DMG, tags the version, publishes a GitHub release with the DMG attached, and bumps the cask in [chetangoel01/homebrew-tap](https://github.com/chetangoel01/homebrew-tap). Pass `--no-publish` to stop after the DMG. Requires the `meeting-recorder` notarytool keychain profile, `create-dmg`, and an authenticated `gh` CLI.

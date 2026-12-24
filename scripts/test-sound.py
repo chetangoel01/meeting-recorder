@@ -94,10 +94,10 @@ class Recording:
             self.app.kill()
         with open(self.log, errors="replace") as log:
             lines = log.read().splitlines()
-        logged = [line.split("] ", 1)[-1] for line in lines if f"[{DOMAIN}:Capture]" in line]
+        logged = [f"{line[11:21]}  {line.split('] [Capture] ', 1)[1]}" for line in lines if "] [Capture] " in line]
         found = [glob.glob(f"{folder}/*-meeting-{side}.m4a") for side in ("them", "me")]
         for line in logged if all(found) else lines[-40:]:
-            print("  | " + line.strip()[:200])
+            print("  | " + line[:200])
         return [Track(files[0]) if files else None for files in found]
 
     def until(self, access, seconds):
@@ -164,8 +164,8 @@ def main():
     with wave.open(call, "wb") as file:
         file.setparams((2, 2, RATE, 0, "NONE", ""))
         file.writeframes((period * (200 * 90)).tobytes())
-    headphones = os.path.join(work, "headphones")
-    subprocess.run(["swiftc", "-o", headphones, os.path.join(HERE, "headphones.swift")], check=True)
+    headset = os.path.join(work, "headset")
+    subprocess.run(["swiftc", "-o", headset, os.path.join(HERE, "headset.swift")], check=True)
 
     # The app finds out by itself that it's allowed, from the tone it plays.
     allow(True)
@@ -178,7 +178,7 @@ def main():
     player = subprocess.Popen(["afplay", call])
     time.sleep(17)
     run("osascript", "-e", "set volume output volume 0")
-    print("  " + subprocess.run([headphones, "7"], capture_output=True, text=True).stdout.strip().replace("\n", "\n  "))
+    print("  " + subprocess.run([headset, "7"], capture_output=True, text=True).stdout.strip().replace("\n", "\n  "))
     them, me = recording.files()
     player.terminate()
     if them and me:
