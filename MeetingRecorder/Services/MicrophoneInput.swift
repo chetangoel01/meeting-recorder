@@ -89,6 +89,15 @@ final class MicrophoneInput: @unchecked Sendable {
     private func open(_ device: AVCaptureDevice, output: SegmentedAudioCapture, generation: Int) throws {
         let session = AVCaptureSession()
         let sound = AVCaptureAudioDataOutput()
+        // Otherwise a microphone can change how it lays out its channels right
+        // after the start. Its rate and their number stay its own.
+        sound.audioSettings = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ]
         let receiver = MicrophoneReceiver(session: session, output: output, generation: generation)
         sound.setSampleBufferDelegate(receiver, queue: output.sampleQueue)
 

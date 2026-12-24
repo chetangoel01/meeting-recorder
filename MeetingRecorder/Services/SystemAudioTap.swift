@@ -107,8 +107,7 @@ final class SystemAudioTap: @unchecked Sendable {
         // A headset brings its microphone along, and the tap comes after it.
         let microphones = clock.streams(kAudioObjectPropertyScopeInput).count
         let streams = tapStreams(after: microphones)
-        let format = streams.last?.value(kAudioStreamPropertyVirtualFormat, initial: AudioStreamBasicDescription())
-        let rate = [format?.mSampleRate, device.nominalRate].compactMap(\.self).first { $0 > 0 } ?? 48_000
+        let rate = device.nominalRate > 0 ? device.nominalRate : 48_000
         let first = max(0, min(microphones, streams.count - 1))
         guard let input = PCMInput(
             rate: rate, source: .system, output: output, generation: generation, skippingBuffers: first
@@ -116,7 +115,7 @@ final class SystemAudioTap: @unchecked Sendable {
 
         var callback: AudioDeviceIOProcID?
         try Self.check(AudioDeviceCreateIOProcIDWithBlock(&callback, device, nil) { _, sound, time, _, _ in
-            input.push(sound, hostTime: time.pointee.mHostTime)
+            input.push(sound, at: time.pointee)
         }, "The callback")
         self.callback = callback
         if first > 0, let callback { leaveMicrophonesAlone(first, of: streams.count, callback) }
@@ -225,6 +224,9 @@ final class PCMInput: @unchecked Sendable {
     // Only the callback uses these.
     private var next = 0
     private var lost = 0
+    private var rate: SoundRate
+    // This one belongs to the recording's queue.
+    private var format: AVAudioFormat
 
     init?(
         rate: Double,
@@ -233,8 +235,9 @@ final class PCMInput: @unchecked Sendable {
         generation: Int,
         skippingBuffers skipped: Int = 0
     ) {
-        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 2, interleaved: true)
-        else { return nil }
+        guard let format = Self.format(rate: rate) else { return nil }
+        self.format = format
+        self.rate = SoundRate(said: rate)
         slots = (0..<Self.slotCount).compactMap { _ in AVAudioPCMBuffer(pcmFormat: format, frameCapacity: Self.slotFrames) }
         free = DispatchSemaphore(value: slots.count)
         self.source = source
@@ -243,10 +246,15 @@ final class PCMInput: @unchecked Sendable {
         self.generation = generation
     }
 
-    func push(_ list: UnsafePointer<AudioBufferList>, hostTime: UInt64) {
+    private static func format(rate: Double) -> AVAudioFormat? {
+        AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 2, interleaved: true)
+    }
+
+    func push(_ list: UnsafePointer<AudioBufferList>, at stamp: AudioTimeStamp) {
         let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list)).dropFirst(skippedBuffers)
-        var time = CMClockMakeHostTimeFromSystemUnits(hostTime == 0 ? mach_absolute_time() : hostTime)
         guard let frames = Self.frameCount(buffers) else { return }
+        var time = CMClockMakeHostTimeFromSystemUnits(stamp.mHostTime == 0 ? mach_absolute_time() : stamp.mHostTime)
+        rate.count(frames, from: stamp.mSampleTime, at: time.seconds)
         // One slot is enough for nearly every device. A longer piece takes
         // several.
         var start = 0
@@ -257,9 +265,9 @@ final class PCMInput: @unchecked Sendable {
                 return
             }
             Self.copy(buffers, from: start, count: count, to: slots[next])
-            handOn(next, at: time)
+            handOn(next, at: time, rate: rate.value)
             start += count
-            time = time + CMTime(value: CMTimeValue(count), timescale: CMTimeScale(slots[next].format.sampleRate))
+            time = time + CMTime(value: CMTimeValue(count), timescale: CMTimeScale(rate.value))
             next = (next + 1) % slots.count
         }
     }
@@ -298,7 +306,7 @@ final class PCMInput: @unchecked Sendable {
         }
     }
 
-    private func handOn(_ slot: Int, at time: CMTime) {
+    private func handOn(_ slot: Int, at time: CMTime, rate: Double) {
         let lost = lost
         self.lost = 0
         output.sampleQueue.async { [self] in
@@ -307,7 +315,11 @@ final class PCMInput: @unchecked Sendable {
                 Self.logger.error("\(self.source.rawValue, privacy: .public): \(lost, privacy: .public) frames came too fast and are lost")
             }
             guard output.isCurrent(source, generation: generation) else { return }
-            guard let sample = Self.sampleBuffer(slots[slot], at: time) else {
+            if rate != format.sampleRate, let real = Self.format(rate: rate) {
+                Self.logger.info("\(self.source.rawValue, privacy: .public): \(rate, privacy: .public) Hz arrive instead of \(self.format.sampleRate, privacy: .public)")
+                format = real
+            }
+            guard let sample = Self.sampleBuffer(slots[slot], format, at: time) else {
                 output.conversionFailed(source)
                 return
             }
@@ -315,9 +327,9 @@ final class PCMInput: @unchecked Sendable {
         }
     }
 
-    private static func sampleBuffer(_ sound: AVAudioPCMBuffer, at time: CMTime) -> CMSampleBuffer? {
+    private static func sampleBuffer(_ sound: AVAudioPCMBuffer, _ format: AVAudioFormat, at time: CMTime) -> CMSampleBuffer? {
         var timing = CMSampleTimingInfo(
-            duration: CMTime(value: 1, timescale: CMTimeScale(sound.format.sampleRate)),
+            duration: CMTime(value: 1, timescale: CMTimeScale(format.sampleRate)),
             presentationTimeStamp: time,
             decodeTimeStamp: .invalid
         )
@@ -328,7 +340,7 @@ final class PCMInput: @unchecked Sendable {
             dataReady: true,
             makeDataReadyCallback: nil,
             refcon: nil,
-            formatDescription: sound.format.formatDescription,
+            formatDescription: format.formatDescription,
             sampleCount: CMItemCount(sound.frameLength),
             sampleTimingEntryCount: 1,
             sampleTimingArray: &timing,
@@ -345,6 +357,44 @@ final class PCMInput: @unchecked Sendable {
         ) == noErr
         else { return nil }
         return sample
+    }
+}
+
+// How fast sound really arrives. A device doesn't always say it right, above
+// all while headphones change to another rate, and at the wrong one everybody
+// would talk too slowly or too fast.
+struct SoundRate {
+    private static let usual: [Double] = [
+        8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000, 176_400, 192_000,
+    ]
+    // Seconds, long enough to tell 44.1 from 48 kHz with certainty.
+    private static let stretch = 0.5
+    // Every clock is a little off.
+    private static let tolerance = 0.04
+
+    private(set) var value: Double
+    private var beginning: (number: Double, seconds: Double)?
+    private var next = 0.0
+
+    init(said: Double) {
+        value = said
+    }
+
+    // Core Audio numbers the frames. When some are missing, or it starts to
+    // count anew, so does this.
+    mutating func count(_ frames: Int, from number: Double, at seconds: Double) {
+        let goesOn = abs(number - next) < 1
+        next = number + Double(frames)
+        guard goesOn, let beginning else {
+            self.beginning = (number, seconds)
+            return
+        }
+        let time = seconds - beginning.seconds
+        guard time >= Self.stretch else { return }
+        self.beginning = (number, seconds)
+        let measured = (number - beginning.number) / time
+        guard abs(measured / value - 1) > Self.tolerance else { return }
+        value = Self.usual.first { abs(measured / $0 - 1) <= Self.tolerance } ?? measured.rounded()
     }
 }
 

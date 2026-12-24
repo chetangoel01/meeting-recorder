@@ -244,8 +244,9 @@ final class MeetingAudioRecorder {
             captureDidFail(failure)
             return
         }
-        checkCall(output, routeChanged: callMoved)
+        // The microphone first, as at the start.
         checkMicrophone(output, routeChanged: microphoneMoved)
+        checkCall(output, routeChanged: callMoved)
         updateStatus(output)
     }
 
@@ -306,6 +307,7 @@ final class MeetingAudioRecorder {
                 }
                 guard let self, !Task.isCancelled else { return }
                 do {
+                    _ = try await self.microphoneArrives(in: output, within: .milliseconds(1500))
                     try await self.openCall(output)
                     guard !Task.isCancelled, self.isLive(output) else { return }
                     self.callRecovery = nil
@@ -447,8 +449,8 @@ final class MeetingAudioRecorder {
 #if DEBUG
     func simulateInterruption() {
         guard let captureOutput else { return }
-        reconnectCall(captureOutput, reason: "simulated interruption")
         openMicrophone(captureOutput)
+        reconnectCall(captureOutput, reason: "simulated interruption")
     }
 #endif
 
@@ -931,7 +933,13 @@ final class SegmentedAudioCapture: @unchecked Sendable {
         writers[.microphone]?.cancel()
         writers[.microphone] = nil
         statusLock.withLock { writerFailures[.microphone] = error }
-        Self.logger.error("Microphone segment failed; dropping the microphone until it's opened again: \(error.localizedDescription, privacy: .public)")
+        // The description alone mostly says that the operation couldn't be
+        // completed.
+        let details = error as NSError
+        let cause = details.userInfo[NSUnderlyingErrorKey] as? NSError
+        Self.logger.error(
+            "Microphone segment failed; dropping the microphone until it's opened again: \(details.localizedDescription, privacy: .public) (\(details.domain, privacy: .public) \(details.code, privacy: .public), \(cause?.code ?? 0, privacy: .public))"
+        )
     }
 
     func writerFailure(for source: AudioSource) -> (any Error)? {
@@ -1121,7 +1129,7 @@ private final class AudioSegmentWriter: @unchecked Sendable {
             channelCount: channelCount
         )
         Self.logger.info(
-            "\(source.rawValue, privacy: .public) segment \(index, privacy: .public): source \(streamDescription.mSampleRate, privacy: .public) Hz x\(streamDescription.mChannelsPerFrame, privacy: .public) -> \(String(describing: outputSettings[AVSampleRateKey] ?? 0), privacy: .public) Hz x\(channelCount, privacy: .public) @ \(String(describing: outputSettings[AVEncoderBitRateKey] ?? 0), privacy: .public) bps"
+            "\(source.rawValue, privacy: .public) segment \(index, privacy: .public): source \(streamDescription.mSampleRate, privacy: .public) Hz x\(streamDescription.mChannelsPerFrame, privacy: .public) (flags \(streamDescription.mFormatFlags, privacy: .public)) -> \(String(describing: outputSettings[AVSampleRateKey] ?? 0), privacy: .public) Hz x\(channelCount, privacy: .public) @ \(String(describing: outputSettings[AVEncoderBitRateKey] ?? 0), privacy: .public) bps"
         )
         var (writer, input) = try Self.makeWriter(url: url, outputSettings: outputSettings, sourceFormat: formatDescription)
         if !writer.startWriting() {
@@ -1169,10 +1177,10 @@ private final class AudioSegmentWriter: @unchecked Sendable {
         return (writer, input)
     }
 
-    // A writer is bound to the format of its first sample. Sample-rate
-    // changes are resampled, but a channel-count change (mono built-in mic
-    // swapped for a stereo interface mid-call) makes append fail and takes
-    // the whole recording down, so callers rotate to a new segment instead.
+    // A writer is bound to the format of its first sample. Nearly every change
+    // (a mono built-in mic swapped for a stereo interface mid-call) makes
+    // append fail and takes the whole recording down, so callers rotate to a
+    // new segment instead.
     func accepts(_ sampleBuffer: CMSampleBuffer) -> Bool {
         guard let format = CMSampleBufferGetFormatDescription(sampleBuffer) else { return true }
         return AudioFormatCompatibility.isCompatible(sourceFormat, format)
@@ -1410,12 +1418,19 @@ private extension AudioBuffer {
 // MARK: - Format compatibility
 
 enum AudioFormatCompatibility {
-    // Measured against AVAssetWriterInput: a different sample rate is
-    // converted transparently; a different channel count fails the write.
+    // Measured against AVAssetWriterInput: another number of channels fails
+    // the write, and so does another layout of the same ones, which some
+    // microphones change to right after they were opened. A different sample
+    // rate would be converted, but what came before it may have been written
+    // at the wrong speed. A new segment is in its place either way.
     static func isCompatible(_ current: CMFormatDescription, _ incoming: CMFormatDescription) -> Bool {
         guard let a = CMAudioFormatDescriptionGetStreamBasicDescription(current)?.pointee,
               let b = CMAudioFormatDescriptionGetStreamBasicDescription(incoming)?.pointee
         else { return true }
-        return a.mChannelsPerFrame == b.mChannelsPerFrame
+        return a.mSampleRate == b.mSampleRate
+            && a.mChannelsPerFrame == b.mChannelsPerFrame
+            && a.mFormatID == b.mFormatID
+            && a.mFormatFlags == b.mFormatFlags
+            && a.mBitsPerChannel == b.mBitsPerChannel
     }
 }

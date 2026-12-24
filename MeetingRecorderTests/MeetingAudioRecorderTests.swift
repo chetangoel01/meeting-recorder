@@ -97,7 +97,10 @@ final class MeetingAudioRecorderTests: XCTestCase {
             for frame in 0..<Int(sound.frameLength) {
                 sound.floatChannelData![0][frame] = isSilent ? 0 : 0.1 * sin(Float(frame) * 0.08)
             }
-            input.push(sound.audioBufferList, hostTime: start + AVAudioTime.hostTime(forSeconds: Double(blocks) / 10))
+            var stamp = AudioTimeStamp()
+            stamp.mHostTime = start + AVAudioTime.hostTime(forSeconds: Double(blocks) / 10)
+            stamp.mSampleTime = Double(blocks) * rate / 10
+            input.push(sound.audioBufferList, at: stamp)
             output?.sampleQueue.sync {}
         }
     }
