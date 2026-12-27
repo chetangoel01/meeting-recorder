@@ -62,10 +62,10 @@ jobs:
       - name: Start a simulator
         run: |
           UDID=$(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
+          import json, re, sys
           runtimes = json.load(sys.stdin)["devices"]
-          newest = max((r for r in runtimes if ".iOS-" in r and runtimes[r]),
-                       key=lambda r: [int(n) for n in r.split(".iOS-")[1].split("-")])
+          version = lambda r: [int(n) for n in re.findall(r"[.]iOS-([0-9]+)-([0-9]+)$", r)[0]]
+          newest = max((r for r in runtimes if re.search(r"[.]iOS-[0-9]+-[0-9]+$", r) and runtimes[r]), key=version)
           phones = [d for d in runtimes[newest] if d["name"].startswith("iPhone")]
           phone = next((d for d in phones if "Pro" in d["name"]), phones[0])
           print(newest, phone["name"], file=sys.stderr)
