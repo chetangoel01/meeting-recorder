@@ -35,6 +35,7 @@ struct MeetingView: View {
                 ContentUnavailableView("This Meeting Is Gone", systemImage: "text.document")
             }
         }
+        .recordingPanel(of: model)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let record {

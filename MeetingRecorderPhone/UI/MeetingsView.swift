@@ -27,18 +27,12 @@ struct MeetingsView: View {
             }
             .listStyle(.plain)
             .overlay { if list.isEmpty { nothing } }
+            .recordingPanel(of: model)
             .navigationTitle(scope == .all ? "Meetings" : scope.title)
             .navigationDestination(for: UUID.self) { MeetingView(model: model, id: $0, naming: $naming) }
             .searchable(text: $search, prompt: "Search")
             .toolbar { toolbar }
         }
-        .safeAreaInset(edge: .bottom) {
-            if model.recorderState != .idle {
-                RecordingPanel(model: model)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.snappy, value: model.recorderState == .idle)
         .sheet(isPresented: $model.showsSettings) { PhoneSettingsView(model: model) }
         .signInPage(of: model, isActive: !model.showsSettings)
         .fileImporter(

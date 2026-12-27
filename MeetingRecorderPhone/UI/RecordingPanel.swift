@@ -1,7 +1,21 @@
 import SwiftUI
 
-// The running recording, at the bottom of whatever is on screen.
-struct RecordingPanel: View {
+extension View {
+    // The running recording, at the bottom of a screen and above its search
+    // field. Every screen of the stack adds it itself: around the whole stack
+    // it would cover the search field.
+    func recordingPanel(of model: PhoneModel) -> some View {
+        safeAreaInset(edge: .bottom) {
+            if model.recorderState != .idle {
+                RecordingPanel(model: model)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy, value: model.recorderState == .idle)
+    }
+}
+
+private struct RecordingPanel: View {
     let model: PhoneModel
 
     var body: some View {
@@ -63,6 +77,7 @@ private struct RecordingControls: View {
             Task { recording.pause == nil ? await model.pauseRecording() : await model.resumeRecording() }
         }
         .buttonStyle(.bordered)
+        .tint(.primary)
         .contentTransition(.symbolEffect(.replace))
         .modifier(RoundButton())
         Button("Stop", systemImage: "stop.fill") { Task { await model.stopRecording() } }
