@@ -1,4 +1,7 @@
+#if os(macOS)
 import AppKit
+#endif
+import Foundation
 
 @MainActor
 final class AppSettings: ObservableObject {
@@ -17,6 +20,8 @@ final class AppSettings: ObservableObject {
         static let showsNotchOverlay = "showsNotchOverlay"
         static let usesSystemLiveActivity = "usesSystemLiveActivity"
         static let newMeetings = "newMeetings"
+        static let syncsNotes = "syncsNotes"
+        static let cloudNotesPath = "cloudNotesPath"
     }
 
     // On from the start, but macOS asks for access first, and that waits
@@ -79,6 +84,20 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(usesSystemLiveActivity, forKey: Key.usesSystemLiveActivity) }
     }
 
+    // Whether the notes are kept in iCloud Drive, for the Mac and the iPhone.
+    // On the iPhone that is most of the point; on the Mac, notes that have
+    // always been there only move when asked to.
+    @Published var syncsNotes: Bool {
+        didSet { defaults.set(syncsNotes, forKey: Key.syncsNotes) }
+    }
+
+    // Where the notes were in iCloud Drive the last time, so they can be
+    // listed at once while the system still looks it up.
+    var cloudNotesURL: URL? {
+        get { defaults.string(forKey: Key.cloudNotesPath).map { URL(filePath: $0, directoryHint: .isDirectory) } }
+        set { defaults.set(newValue?.path, forKey: Key.cloudNotesPath) }
+    }
+
     // The welcome window has done its work and isn't shown again.
     var hasSeenWelcome: Bool {
         get { defaults.bool(forKey: Key.hasSeenWelcome) }
@@ -100,20 +119,33 @@ final class AppSettings: ObservableObject {
         ("ja", "Japanese"), ("ko", "Korean"), ("tr", "Turkish"), ("pl", "Polish"),
     ]
 
+#if os(macOS)
     static let defaultObsidianVaultPath = NSString(
         string: "~/Library/Mobile Documents/iCloud~md~obsidian/Documents/Vault"
     ).expandingTildeInPath
+#endif
 
     private let defaults: UserDefaults
 
     static func builtInDisplayHasCameraHousing() -> Bool {
+#if os(macOS)
         guard let screen = NSScreen.builtIn else { return false }
         return screen.auxiliaryTopLeftArea != nil && screen.auxiliaryTopRightArea != nil
+#else
+        return false
+#endif
     }
 
     init(defaults: UserDefaults = .standard, hasCameraHousing: Bool? = nil) {
         self.defaults = defaults
-        usesCalendar = defaults.object(forKey: Key.usesCalendar) as? Bool ?? true
+#if os(macOS)
+        let isMac = true
+#else
+        let isMac = false
+#endif
+        // The iPhone has no welcome window that asks for the calendar.
+        usesCalendar = defaults.object(forKey: Key.usesCalendar) as? Bool ?? isMac
+        syncsNotes = defaults.object(forKey: Key.syncsNotes) as? Bool ?? !isMac
         keepRecordings = defaults.object(forKey: Key.keepRecordings) as? Bool ?? false
         microphoneID = defaults.string(forKey: Key.microphoneID) ?? ""
         transcriptionModel = defaults.string(forKey: Key.transcriptionModel) ?? "openai/whisper-large-v3"

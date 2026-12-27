@@ -22,6 +22,29 @@ struct NotesDocument: Equatable, Sendable {
 
     let blocks: [Block]
 
+    private init(blocks: [Block]) {
+        self.blocks = blocks
+    }
+
+    // The notes to read, without the list of things to do: neither the section
+    // that has them nor a box anywhere else. The iPhone shows notes this way.
+    var withoutActionItems: NotesDocument {
+        var kept: [Block] = []
+        var isInActionItems = false
+        for block in blocks {
+            if case let .heading(text) = block { isInActionItems = Self.isAboutActionItems(text) }
+            if case .task = block { continue }
+            if !isInActionItems { kept.append(block) }
+        }
+        return NotesDocument(blocks: kept)
+    }
+
+    private static func isAboutActionItems(_ heading: String) -> Bool {
+        let words = InlineMarkdown.plain(heading).lowercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        return ["action items", "action item", "actions", "to-dos", "to-do", "todos", "to do", "tasks"].contains(words)
+    }
+
     init(markdown: String) {
         var blocks: [Block] = []
         var paragraph: [String] = []
@@ -211,9 +234,10 @@ extension NotesDocument {
 extension TranscriptRecord {
     // What Share sends. A message has no subject, so the text itself says
     // which meeting it is about.
-    func sharedText(notes: Bool) -> String {
+    func sharedText(notes: Bool, actionItems: Bool = true) -> String {
+        let document = NotesDocument(markdown: analysis ?? "")
         let words = notes && notesState == .written
-            ? NotesDocument(markdown: analysis ?? "").plainText
+            ? (actionItems ? document : document.withoutActionItems).plainText
             : TranscriptDocument(markdown: text).plainText
         return "\(title)\n\(startedAt.formatted(date: .long, time: .shortened))\n\n\(words)"
     }

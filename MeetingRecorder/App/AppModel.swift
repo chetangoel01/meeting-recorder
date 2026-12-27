@@ -6,23 +6,6 @@ import Foundation
 import ServiceManagement
 import UserNotifications
 
-enum ProcessingError: LocalizedError {
-    case missingAPIKey
-    case unreadableTranscript
-    case unsupportedFile
-
-    var errorDescription: String? {
-        switch self {
-        case .missingAPIKey:
-            return "You aren’t signed in to OpenRouter."
-        case .unreadableTranscript:
-            return "The file is empty or isn’t plain text."
-        case .unsupportedFile:
-            return "Only audio, video and text files can be imported."
-        }
-    }
-}
-
 // The windows the app can open by itself. The menu bar has no window.
 enum AppWindow: String, Sendable {
     case library = "transcripts"
@@ -120,7 +103,7 @@ final class AppModel: ObservableObject {
     // Persisted, so a relaunch resumes them and failures keep their Retry.
     @Published private(set) var processingQueue = ProcessingQueue()
     // Finished meetings whose notes are being written once more.
-    @Published private var rewritingNotes: Set<UUID> = []
+    @Published private(set) var rewritingNotes: Set<UUID> = []
     // OpenRouter's model list and prices, for the Settings pickers.
     let modelCatalog = ModelCatalog()
 
@@ -184,7 +167,12 @@ final class AppModel: ObservableObject {
     let settings: AppSettings
     let account: OpenRouterAccount
 
-    let store: TranscriptStore
+    // Its notes can move to iCloud Drive and back.
+    var store: TranscriptStore
+    let cloud = CloudLibrary()
+    // Nothing writes notes while they move.
+    @Published var isMovingNotes = false
+    @Published var cloudProblem: String?
     private let recorder: MeetingAudioRecorder
     private let transcriptionClient: TranscriptionClient
     private let analysisClient: AnalysisClient
@@ -255,10 +243,14 @@ final class AppModel: ObservableObject {
         guard !started else { return }
         started = true
 
+        openCloudLibrary()
         try? store.prepareDirectories()
         reloadTranscripts()
-        // Meetings deleted in Finder since then aren't news either.
-        newMeetings = settings.newMeetings.intersection(transcripts.map(\.id))
+        // Meetings deleted in Finder since then aren't news either. One that
+        // is still on its way from iCloud isn't gone.
+        newMeetings = settings.syncsNotes
+            ? settings.newMeetings
+            : settings.newMeetings.intersection(transcripts.map(\.id))
         refreshAccess()
         // The sound is lost for good. Stopping keeps what there is until then
         // and says that it's only a part.
@@ -275,7 +267,9 @@ final class AppModel: ObservableObject {
             .dropFirst()
             .sink { [weak self] id in self?.recorder.selectMicrophone(id) }
             .store(in: &cancellables)
-        processingQueue = store.loadProcessingQueue().resumed { id in transcripts.contains { $0.id == id } }
+        processingQueue = store.loadProcessingQueue().resumed { id in
+            settings.syncsNotes || transcripts.contains { $0.id == id }
+        }
         persistProcessingQueue()
         recoverOrphanedRecordings()
         runProcessingQueue()
@@ -1042,8 +1036,8 @@ final class AppModel: ObservableObject {
     // One job at a time: each one already sends several chunk requests in
     // parallel, and running meetings concurrently would only compete for
     // the same rate limit.
-    private func runProcessingQueue() {
-        guard processingWorker == nil else { return }
+    func runProcessingQueue() {
+        guard processingWorker == nil, !isMovingNotes else { return }
         processingWorker = Task { [weak self] in
             while let self, let job = self.processingQueue.nextQueued {
                 await self.process(job)
@@ -1179,7 +1173,7 @@ final class AppModel: ObservableObject {
     // model as they are now. Its name and folder stay: the user may have
     // changed them.
     func rewriteNotes(for record: TranscriptRecord) {
-        guard !isWritingNotes(for: record.id) else { return }
+        guard !isMovingNotes, !isWritingNotes(for: record.id) else { return }
         rewritingNotes.insert(record.id)
         settledNotices.send(.meeting(record.id))
         Task {

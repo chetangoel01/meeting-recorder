@@ -1,5 +1,16 @@
 import Foundation
 
+// What the words call the device the app runs on.
+enum Device {
+#if os(macOS)
+    static let name = "This Mac"
+    static let settingsTitle = "Open System Settings…"
+#else
+    static let name = "This iPhone"
+    static let settingsTitle = "Open Settings…"
+#endif
+}
+
 // Why a meeting isn't finished, in words for the person who recorded it, and
 // the one step that fixes it. The queue stores failures as text, so this
 // reads that text back, including the raw messages version 0.7 saved.
@@ -22,7 +33,7 @@ struct MeetingFailure: Equatable, Sendable {
             case .addCredits: "Add Credits…"
             case .changeKeyLimit: "Change Key Limit…"
             case .chooseModel: "Choose a Model…"
-            case .allowSystemAudio, .allowMicrophone: "Open System Settings…"
+            case .allowSystemAudio, .allowMicrophone: Device.settingsTitle
             }
         }
     }
@@ -66,7 +77,7 @@ struct MeetingFailure: Equatable, Sendable {
         case .timedOut: "OpenRouter took too long to answer"
         case .busy: "OpenRouter has too many requests right now"
         case .serviceDown: "OpenRouter isn’t working right now"
-        case .offline: "This Mac is offline"
+        case .offline: "\(Device.name) is offline"
         case .unreachable: "OpenRouter couldn’t be reached"
         case .modelUnavailable: "OpenRouter doesn’t offer the chosen model"
         case .noSpeech: "No speech was found in the recording"
@@ -120,6 +131,11 @@ extension MeetingFailure {
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
         if let known = Kind.known.first(where: { MeetingFailure($0).reason == text }) {
             self.init(known)
+            return
+        }
+        // Notes that failed on the Mac can be read on the iPhone.
+        if ["This Mac is offline", "This iPhone is offline"].contains(text) {
+            self.init(.offline)
             return
         }
         if let status = Self.statusCode(in: text) {

@@ -73,7 +73,12 @@ enum ModelPricing: Equatable, Sendable {
 enum CostEstimate {
     // Both sides of a call are transcribed as separate tracks, so an hour of
     // meeting is about two hours of audio.
+#if os(macOS)
     static let tracksPerMeeting: Double = 2
+#else
+    // The iPhone hears the whole room with one microphone.
+    static let tracksPerMeeting: Double = 1
+#endif
     // Token-based speech models: about 40 audio tokens a second in (OpenAI's
     // rate for gpt-4o-transcribe) and about 200 words a minute out.
     static let audioTokensPerSecond: Double = 40

@@ -306,19 +306,3 @@ extension SystemNotice {
         body: "It was cut off when Meeting Recorder quit. The app tries again the next time it opens."
     )
 }
-
-// What there is to read in a finished meeting.
-enum NotesState: Equatable, Sendable {
-    case written
-    // Notes are switched off, or this meeting never had any.
-    case none
-    case failed(MeetingFailure)
-}
-
-extension TranscriptRecord {
-    var notesState: NotesState {
-        if let message = analysisFailureMessage { return .failed(AnalysisPlaceholder.failure(from: message)) }
-        guard let analysis, !analysis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .none }
-        return .written
-    }
-}

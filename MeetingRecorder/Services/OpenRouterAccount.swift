@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import Foundation
 
 // Where the key is kept. The tests keep it in memory.
@@ -33,6 +35,19 @@ final class OpenRouterAccount: ObservableObject {
     // There is a new key, or none any more. True when OpenRouter has just
     // accepted the new one.
     var keyChanged: (_ isAccepted: Bool) -> Void = { _ in }
+
+    // Shows OpenRouter's page. Nil once it has answered.
+#if os(macOS)
+    var showPage: (URL?) -> Void = { page in
+        if let page {
+            NSWorkspace.shared.open(page)
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+#else
+    var showPage: (URL?) -> Void = { _ in }
+#endif
 
     private let client: OpenRouterClient
     private let storage: KeyStorage
@@ -70,7 +85,7 @@ final class OpenRouterAccount: ObservableObject {
             // The keychain can refuse to hand it out, or ask for the login
             // password first.
             guard let key = await storage.load(), !key.isEmpty else {
-                return .unchecked(MeetingFailure(.other("macOS didn’t hand it out")))
+                return .unchecked(MeetingFailure(.other("the keychain didn’t hand it out")))
             }
             return await self.verdict(on: key)
         }
@@ -108,10 +123,10 @@ final class OpenRouterAccount: ObservableObject {
             let attempt = SignInAttempt()
             do {
                 let code = try await SignInServer.code(for: attempt) { port in
-                    NSWorkspace.shared.open(attempt.page(answeringOn: port))
+                    self.showPage(attempt.page(answeringOn: port))
                 }
                 self.status = .checking
-                NSApp.activate(ignoringOtherApps: true)
+                self.showPage(nil)
                 let key = try await client.key(for: code, from: attempt)
                 try self.adopt(key, await self.verdict(on: key))
                 return self.status

@@ -50,3 +50,53 @@ jobs:
       # plays and measures it in the files.
       - name: Record real sound
         run: scripts/test-sound.py "$RUNNER_TEMP/build/Build/Products/Debug/MeetingRecorder.app"
+
+  iphone:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start a simulator
+        run: |
+          UDID=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          newest = max((r for r in runtimes if ".iOS-" in r and runtimes[r]),
+                       key=lambda r: [int(n) for n in r.split(".iOS-")[1].split("-")])
+          phones = [d for d in runtimes[newest] if d["name"].startswith("iPhone")]
+          phone = next((d for d in phones if "Pro" in d["name"]), phones[0])
+          print(newest, phone["name"], file=sys.stderr)
+          print(phone["udid"])')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project MeetingRecorder.xcodeproj \
+            -scheme MeetingRecorderPhone \
+            -destination "id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            | xcbeautify --renderer github-actions
+
+      # The interface tests make a real recording, so the microphone has to be
+      # allowed before them. What the simulator hears is silence.
+      - name: Test
+        run: |
+          set -o pipefail
+          xcrun simctl bootstatus "$UDID"
+          xcrun simctl install "$UDID" "$RUNNER_TEMP/build/Build/Products/Debug-iphonesimulator/MeetingRecorderPhone.app"
+          xcrun simctl privacy "$UDID" grant microphone com.chetangoel.MeetingRecorder.iOS
+          xcodebuild test-without-building \
+            -project MeetingRecorder.xcodeproj \
+            -scheme MeetingRecorderPhone \
+            -destination "id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/build" \
+            -parallel-testing-enabled NO \
+            | xcbeautify --renderer github-actions

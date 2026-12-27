@@ -1,0 +1,115 @@
+import SwiftUI
+
+// The running recording, at the bottom of whatever is on screen.
+struct RecordingPanel: View {
+    let model: PhoneModel
+
+    var body: some View {
+        GlassEffectContainer {
+            HStack(spacing: 14) {
+                switch model.recorderState {
+                case .idle:
+                    EmptyView()
+                case .starting:
+                    ProgressView()
+                    Text("Starting…")
+                case .saving:
+                    ProgressView()
+                    Text("Saving…")
+                case let .recording(recording):
+                    RecordingControls(model: model, recording: recording)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .glassEffect(.regular, in: .rect(cornerRadius: 28))
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Recording")
+    }
+}
+
+private struct RecordingControls: View {
+    let model: PhoneModel
+    let recording: ActiveRecording
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 10) {
+                TimelineView(.periodic(from: recording.clock.timerStart ?? .now, by: 1)) { context in
+                    Text(ElapsedTime.text(recording.clock.elapsed(at: context.date)))
+                        .font(.title2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(recording.pause == nil ? .primary : .secondary)
+                        .accessibilityIdentifier("elapsed")
+                }
+                if recording.pause == nil {
+                    LevelMeter(level: model.recorder.level)
+                }
+            }
+            Text(detail)
+                .font(.footnote)
+                .foregroundStyle(recording.pause == .interrupted ? Color.orange : .secondary)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        Button(
+            recording.pause == nil ? "Pause" : "Resume",
+            systemImage: recording.pause == nil ? "pause.fill" : "record.circle"
+        ) {
+            Task { recording.pause == nil ? await model.pauseRecording() : await model.resumeRecording() }
+        }
+        .buttonStyle(.bordered)
+        .contentTransition(.symbolEffect(.replace))
+        .modifier(RoundButton())
+        Button("Stop", systemImage: "stop.fill") { Task { await model.stopRecording() } }
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+            .modifier(RoundButton())
+    }
+
+    private var detail: String {
+        switch recording.pause {
+        case nil: recording.session.name
+        case .byUser: "Paused"
+        case .interrupted: "The microphone is in use elsewhere"
+        }
+    }
+}
+
+private struct RoundButton: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .labelStyle(.iconOnly)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+    }
+}
+
+// The last moments of sound, so it shows that the microphone hears something.
+private struct LevelMeter: View {
+    let level: () -> Float
+    @State private var levels = [Float](repeating: 0, count: 14)
+
+    var body: some View {
+        HStack(spacing: 2.5) {
+            ForEach(levels.indices, id: \.self) { index in
+                Capsule()
+                    .fill(.red)
+                    .frame(width: 3, height: 3 + CGFloat(levels[index]) * 21)
+            }
+        }
+        .frame(height: 24)
+        .animation(.linear(duration: 0.1), value: levels)
+        .accessibilityHidden(true)
+        .task {
+            while !Task.isCancelled {
+                levels = Array(levels.dropFirst()) + [level()]
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+}

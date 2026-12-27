@@ -62,6 +62,8 @@ private struct GeneralSettingsPane: View {
                 ))
             }
 
+            CloudSection(model: model, settings: settings, cloud: model.cloud)
+
             Section("When a Meeting Starts") {
                 Toggle(isOn: $settings.showsNotchOverlay) {
                     Text(hasCameraHousing ? "Ask Beside the Camera" : "Ask at the Top of the Screen")
@@ -111,6 +113,29 @@ private struct GeneralSettingsPane: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct CloudSection: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var cloud: CloudLibrary
+
+    var body: some View {
+        Section {
+            Toggle(isOn: Binding(get: { settings.syncsNotes }, set: model.setSyncsNotes)) {
+                Text("Keep Notes in iCloud Drive")
+                Text("Your notes and transcripts are also on your iPhone. Recordings stay on this Mac.")
+            }
+            .disabled(!model.canMoveNotes)
+            if let problem = model.cloudProblem {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+            } else if cloud.downloading > 0 {
+                Text(cloud.downloading == 1 ? "1 file is still in iCloud." : "\(cloud.downloading) files are still in iCloud.")
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
