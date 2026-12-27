@@ -75,6 +75,10 @@ extension PhoneNotifier: UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse
     ) async {
         guard let id = UUID(uuidString: response.notification.request.identifier) else { return }
-        await open(id)
+        await opened(id)
+    }
+
+    private func opened(_ id: UUID) {
+        open(id)
     }
 }
