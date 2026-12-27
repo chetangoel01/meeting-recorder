@@ -59,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Start a simulator
+      - name: Choose a simulator
         run: |
           UDID=$(xcrun simctl list devices available --json | python3 -c '
           import json, re, sys
@@ -71,7 +71,6 @@ jobs:
           print(newest, phone["name"], file=sys.stderr)
           print(phone["udid"])')
           echo "UDID=$UDID" >> "$GITHUB_ENV"
-          xcrun simctl boot "$UDID"
 
       - name: Build
         run: |
@@ -90,7 +89,7 @@ jobs:
       - name: Test
         run: |
           set -o pipefail
-          xcrun simctl bootstatus "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$RUNNER_TEMP/build/Build/Products/Debug-iphonesimulator/MeetingRecorderPhone.app"
           xcrun simctl privacy "$UDID" grant microphone com.chetangoel.MeetingRecorder.iOS
           xcodebuild test-without-building \

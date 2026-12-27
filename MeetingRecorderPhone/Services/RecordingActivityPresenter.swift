@@ -1,4 +1,4 @@
-import ActivityKit
+@preconcurrency import ActivityKit
 
 // Shows the recording as a Live Activity, on the Lock Screen and in the
 // Dynamic Island.
