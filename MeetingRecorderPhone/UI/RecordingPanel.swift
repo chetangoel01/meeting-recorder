@@ -107,6 +107,7 @@ private struct RoundButton: ViewModifier {
 // The last moments of sound, so it shows that the microphone hears something.
 private struct LevelMeter: View {
     let level: () -> Float
+    @Environment(\.scenePhase) private var scenePhase
     @State private var levels = [Float](repeating: 0, count: 14)
 
     var body: some View {
@@ -120,8 +121,9 @@ private struct LevelMeter: View {
         .frame(height: 24)
         .animation(.linear(duration: 0.1), value: levels)
         .accessibilityHidden(true)
-        .task {
-            while !Task.isCancelled {
+        .task(id: scenePhase) {
+            // A long recording mostly runs with the screen off.
+            while scenePhase == .active, !Task.isCancelled {
                 levels = Array(levels.dropFirst()) + [level()]
                 try? await Task.sleep(for: .milliseconds(100))
             }
