@@ -1,11 +1,12 @@
 #if DEBUG
 import Foundation
+import Synchronization
 
 // `--demo` runs the app with made-up meetings, a folder and settings of its
 // own, and an OpenRouter that answers from here. The interface tests use it,
 // so a recording goes all the way to its notes without a key or a network.
 // `--demo-empty` starts without meetings, and `--demo-keep` leaves what the
-// last run left behind.
+// last run left behind. `--demo-signedout` has no key until one is entered.
 //
 // An app whose identifier ends in ".samples" is the same thing to keep: it
 // can lie on an iPhone beside the real app and never sees its meetings. The
@@ -15,13 +16,14 @@ struct Demo {
     static let current: Demo? = {
         if Bundle.main.bundleIdentifier?.hasSuffix(".samples") == true {
             let root = URL.applicationSupportDirectory.appending(path: "Samples", directoryHint: .isDirectory)
-            return Demo(root: root, isEmpty: false, keeps: FileManager.default.fileExists(atPath: root.path))
+            return Demo(root: root, isEmpty: false, isSignedOut: false, keeps: FileManager.default.fileExists(atPath: root.path))
         }
         let arguments = ProcessInfo.processInfo.arguments
         guard arguments.contains("--demo") else { return nil }
         return Demo(
             root: URL.temporaryDirectory.appending(path: "Demo", directoryHint: .isDirectory),
             isEmpty: arguments.contains("--demo-empty"),
+            isSignedOut: arguments.contains("--demo-signedout"),
             keeps: arguments.contains("--demo-keep")
         )
     }()
@@ -29,10 +31,17 @@ struct Demo {
     let root: URL
     let settings: AppSettings
     let session: URLSession
-    let keys = KeyStorage(hasKey: { true }, load: { "demo" }, save: { _ in }, delete: {})
+    let keys: KeyStorage
 
-    private init(root: URL, isEmpty: Bool, keeps: Bool) {
+    private init(root: URL, isEmpty: Bool, isSignedOut: Bool, keeps: Bool) {
         self.root = root
+        let key = Mutex(isSignedOut ? nil : "demo")
+        keys = KeyStorage(
+            hasKey: { key.withLock { $0 != nil } },
+            load: { key.withLock { $0 } },
+            save: { new in key.withLock { $0 = new } },
+            delete: { key.withLock { $0 = nil } }
+        )
         let suite = "Demo"
         if !keeps {
             try? FileManager.default.removeItem(at: root)

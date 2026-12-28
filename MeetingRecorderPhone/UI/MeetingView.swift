@@ -6,7 +6,9 @@ struct MeetingView: View {
     let id: UUID
     @Binding var naming: Naming?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab = Tab.notes
+    @State private var hasOpenedTranscript = false
     @State private var showsDetails = false
     @State private var editsNotes = false
 
@@ -17,22 +19,29 @@ struct MeetingView: View {
 
     var body: some View {
         let record = model.transcripts.first { $0.id == id }
+        let job = model.queue.job(id)
+        let tabInFront = record.map(shown) ?? .notes
 
-        ScrollView {
-            Group {
-                if let record {
-                    page(record)
-                } else if let job = model.queue.job(id) {
-                    unfinished(job)
+        // Side by side, so each stays where it was scrolled to.
+        ZStack {
+            if record == nil || record.map(hasNotes) == true {
+                page(record, job, isShown: tabInFront == .notes) {
+                    if let record {
+                        notes(record)
+                        if let text = record.ownNotes { OwnNotes(text: text) }
+                    } else if let job {
+                        unfinished(job)
+                    }
                 }
             }
-            .frame(maxWidth: 640, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity)
+            if let record, tabInFront == .transcript || hasOpenedTranscript {
+                page(record, job, isShown: tabInFront == .transcript) { PhoneTranscriptView(text: record.text) }
+            }
         }
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .smooth(duration: 0.3), value: Stage(record, job, isWriting: model.isWritingNotes(for: id)))
+        .onChange(of: tab) { if tab == .transcript { hasOpenedTranscript = true } }
         .overlay {
-            if record == nil, model.queue.job(id) == nil {
+            if record == nil, job == nil {
                 ContentUnavailableView("This Meeting Is Gone", systemImage: "text.document")
             }
         }
@@ -51,12 +60,15 @@ struct MeetingView: View {
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     ShareLink(
-                        item: record.sharedText(notes: shown(record) == .notes, actionItems: false),
+                        item: record.sharedText(notes: tabInFront == .notes, actionItems: false),
                         subject: Text(record.title)
                     )
-                    Menu("More", systemImage: "ellipsis") {
+                    let isCopied = model.copied == id
+                    Menu(isCopied ? "Copied" : "More", systemImage: isCopied ? "checkmark" : "ellipsis") {
                         MeetingActions(model: model, record: record, naming: $naming, showsDetails: $showsDetails, editsNotes: $editsNotes) { dismiss() }
                     }
+                    .contentTransition(.symbolEffect(.replace))
+                    .animation(.smooth(duration: 0.25), value: isCopied)
                 }
             }
         }
@@ -82,26 +94,41 @@ struct MeetingView: View {
         hasNotes(record) ? tab : .transcript
     }
 
-    // MARK: - Finished
-
-    private func page(_ record: TranscriptRecord) -> some View {
-        VStack(alignment: .leading, spacing: 20) {
-            heading(
-                record.title,
-                [
-                    record.startedAt.formatted(date: .abbreviated, time: .shortened),
-                    MeetingLength.text(record.duration),
-                    record.folder,
-                ].compactMap { $0 }.joined(separator: " · ")
-            )
-            switch shown(record) {
-            case .notes:
-                notes(record)
-                if let text = record.ownNotes { OwnNotes(text: text) }
-            case .transcript: PhoneTranscriptView(text: record.text)
+    private func page(
+        _ record: TranscriptRecord?,
+        _ job: ProcessingJob?,
+        isShown: Bool,
+        @ViewBuilder content: () -> some View
+    ) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if record != nil || job != nil {
+                    // The transcript is saved before the meeting has a name.
+                    // Until then it keeps the one it had.
+                    heading(
+                        job?.title ?? record?.title ?? "",
+                        [
+                            (record?.startedAt ?? job?.session.startedAt)?.formatted(date: .abbreviated, time: .shortened),
+                            record.flatMap { MeetingLength.text($0.duration) },
+                            record?.folder,
+                        ].compactMap { $0 }.joined(separator: " · ")
+                    )
+                }
+                content()
+                    .transition(.opacity)
             }
+            .frame(maxWidth: 640, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
         }
+        .opacity(isShown ? 1 : 0)
+        .animation(nil, value: isShown)
+        .allowsHitTesting(isShown)
+        .accessibilityHidden(!isShown)
     }
+
+    // MARK: - Finished
 
     @ViewBuilder
     private func notes(_ record: TranscriptRecord) -> some View {
@@ -119,7 +146,7 @@ struct MeetingView: View {
                     .font(.headline)
                 Text("\(failure.reason). The transcript is ready.")
                     .foregroundStyle(.secondary)
-                HStack {
+                ButtonRow {
                     if let fix = failure.fix {
                         Button(fix.title) { model.fix(fix) }
                             .buttonStyle(.borderedProminent)
@@ -138,7 +165,6 @@ struct MeetingView: View {
     private func unfinished(_ job: ProcessingJob) -> some View {
         let status = UnfinishedMeeting(job, hasAPIKey: model.hasAPIKey)
         return VStack(alignment: .leading, spacing: 20) {
-            heading(job.title, job.session.startedAt.formatted(date: .abbreviated, time: .shortened))
             StatusCard {
                 Text(status.headline)
                     .font(.headline)
@@ -148,7 +174,7 @@ struct MeetingView: View {
                 }
                 Text(status.explanation)
                     .foregroundStyle(.secondary)
-                HStack {
+                ButtonRow {
                     if let fix = status.fix {
                         Button(fix.title) { model.fix(fix) }
                             .buttonStyle(.borderedProminent)
@@ -169,12 +195,42 @@ struct MeetingView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.title.bold())
+                .contentTransition(.opacity)
                 .textSelection(.enabled)
                 .accessibilityAddTraits(.isHeader)
             Text(detail)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .contentTransition(.opacity)
         }
+    }
+
+    // How far the meeting is. A step to the next one cross-fades.
+    private struct Stage: Equatable {
+        let title: String?
+        let notes: NotesState?
+        let headline: String?
+        let isWriting: Bool
+
+        init(_ record: TranscriptRecord?, _ job: ProcessingJob?, isWriting: Bool) {
+            title = job?.title ?? record?.title
+            notes = record?.notesState
+            headline = job.map { UnfinishedMeeting($0).headline }
+            self.isWriting = isWriting
+        }
+    }
+}
+
+// Large text needs a line for each button.
+private struct ButtonRow<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout())
+        layout { content }
     }
 }
 
@@ -219,10 +275,46 @@ private struct PhoneNotesView: View {
             item(text, mark: "•", level: level)
         case let .numbered(text, number, level):
             item(text, mark: "\(number).", level: level)
+        case let .quote(text):
+            line(text)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 14)
+                .overlay(alignment: .leading) {
+                    Capsule()
+                        .fill(.quaternary)
+                        .frame(width: 3)
+                }
+        case let .table(table):
+            rows(of: table)
         // Things to do are for the Mac.
         case .task:
             EmptyView()
         }
+    }
+
+    // An iPhone is too narrow for columns, so every row is a short block that
+    // starts with its first cell.
+    private func rows(of table: NotesDocument.Table) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(table.rows.enumerated()), id: \.offset) { index, row in
+                if index > 0 { Divider() }
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(table.fields(of: row).enumerated()), id: \.offset) { index, field in
+                        if index == 0 {
+                            line(field.value)
+                                .fontWeight(.semibold)
+                        } else {
+                            let name = Text(inline(field.name + ": ")).foregroundStyle(.secondary)
+                            Text("\(field.name.isEmpty ? Text(verbatim: "") : name)\(Text(inline(field.value)))")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(16)
+        .background(.fill.tertiary, in: .rect(cornerRadius: 20))
     }
 
     private func item(_ text: String, mark: String, level: Int) -> some View {
@@ -384,7 +476,7 @@ private struct MeetingDetails: View {
                 if let length = MeetingLength.text(record.duration) { LabeledContent("Length", value: length) }
                 LabeledContent("Source", value: record.sourceApplication)
                 LabeledContent("Folder", value: record.folder ?? "Unfiled")
-                if let cost = record.cost { LabeledContent("Cost", value: String(format: "$%.4f", cost)) }
+                if let cost = record.cost { LabeledContent("Cost", value: CostEstimate.paid(cost)) }
                 if !record.attendees.isEmpty {
                     Section("Attendees") { ForEach(record.attendees, id: \.self) { Text($0) } }
                 }

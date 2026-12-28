@@ -58,7 +58,8 @@ enum RecorderState: Equatable, Sendable {
     case idle
     case starting
     case recording(ActiveRecording)
-    case saving
+    // What it was when it ended.
+    case saving(ActiveRecording)
 }
 
 // Why a recording couldn't start, or left nothing behind.

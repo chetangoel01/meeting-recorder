@@ -1,142 +1,261 @@
 import SwiftUI
 
 extension View {
-    // The running recording, at the bottom of a screen and above its search
-    // field. Every screen of the stack adds it itself: around the whole stack
-    // it would cover the search field.
-    func recordingPanel(of model: PhoneModel, opensNotes: Bool = true) -> some View {
-        safeAreaInset(edge: .bottom) {
-            if model.recorderState != .idle {
-                RecordingPanel(model: model, opensNotes: opensNotes)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+    // The running recording, at the bottom of a screen. Where there is a red
+    // button, it takes the place of the whole bar. Every screen of the stack
+    // adds it itself: around the whole stack it would cover those bars.
+    func recordingPanel(of model: PhoneModel, opensNotes: Bool = true, replacesButton: Bool = false) -> some View {
+        modifier(RecordingPanelBar(model: model, opensNotes: opensNotes, replacesButton: replacesButton))
+    }
+}
+
+extension Animation {
+    // For what a recording moves. No bounce, because nothing was thrown.
+    static func recording(reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeOut(duration: 0.2) : .smooth(duration: 0.35)
+    }
+}
+
+// The panel is there a little longer than the recording, until it has gone
+// back into the red button. The bar with the real button waits for that.
+private struct RecordingPanelBar: ViewModifier {
+    let model: PhoneModel
+    let opensNotes: Bool
+    let replacesButton: Bool
+    @State private var shown: RecorderState
+    @State private var isOpen: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(model: PhoneModel, opensNotes: Bool, replacesButton: Bool) {
+        self.model = model
+        self.opensNotes = opensNotes
+        self.replacesButton = replacesButton
+        _shown = State(initialValue: model.recorderState)
+        _isOpen = State(initialValue: model.recorderState != .idle)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaBar(edge: .bottom) {
+                if shown != .idle {
+                    RecordingPanel(
+                        model: model,
+                        state: shown,
+                        opensNotes: opensNotes,
+                        isRedButton: !isOpen && replacesButton && !reduceMotion
+                    )
+                    .opacity(isOpen || (replacesButton && !reduceMotion) ? 1 : 0)
+                    .onAppear { withAnimation(.recording(reduceMotion: reduceMotion)) { isOpen = true } }
+                }
             }
-        }
-        .animation(.snappy, value: model.recorderState == .idle)
+            .toolbar(shown == .idle ? .automatic : .hidden, for: .bottomBar)
+            .onChange(of: model.recorderState) { _, state in
+                guard state == .idle else {
+                    // A new panel opens when it appears. This one is still closing.
+                    if shown != .idle, !isOpen {
+                        withAnimation(.recording(reduceMotion: reduceMotion)) { isOpen = true }
+                    }
+                    shown = state
+                    return
+                }
+                // Not when the spring rests, which takes another second.
+                withAnimation(.recording(reduceMotion: reduceMotion), completionCriteria: .logicallyComplete) {
+                    isOpen = false
+                } completion: {
+                    // Not animated: the list would lose its last rows for a
+                    // moment, and the button looks the same.
+                    if model.recorderState == .idle { shown = .idle }
+                }
+            }
     }
 }
 
 private struct RecordingPanel: View {
     let model: PhoneModel
+    let state: RecorderState
     let opensNotes: Bool
+    // Its glass has the size, place and looks of the red button.
+    let isRedButton: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        GlassEffectContainer {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 14) {
-                switch model.recorderState {
-                case .idle:
-                    EmptyView()
-                case .starting:
-                    ProgressView()
-                    Text("Starting…")
-                case .saving:
-                    ProgressView()
-                    Text("Saving…")
-                case let .recording(recording):
-                    RecordingControls(model: model, recording: recording, opensNotes: opensNotes)
+                TimelineView(.periodic(from: recording?.clock.timerStart ?? .now, by: 1)) { context in
+                    let elapsed = ElapsedTime.text(recording?.clock.elapsed(at: context.date) ?? 0)
+                    Button { model.sheet = .recording } label: { status(elapsed) }
+                        .buttonStyle(.plain)
+                        .allowsHitTesting(opensNotes)
+                        .accessibilityLabel(isRunning && pause == nil ? "Recording" : detail)
+                        .accessibilityValue(elapsed)
+                        .accessibilityHint(opensNotes ? "Opens your notes" : "")
+                        .accessibilityIdentifier("elapsed")
                 }
+                RoundButton(title: pause == nil ? "Pause" : "Resume", symbol: pause == nil ? "pause.fill" : "record.circle") {
+                    pause == nil ? await model.pauseRecording() : await model.resumeRecording()
+                }
+                .buttonStyle(.bordered)
+                .tint(.primary)
+                RoundButton(title: "Stop", symbol: "stop.fill", action: model.stopRecording)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
             }
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .glassEffect(.regular, in: .rect(cornerRadius: 28))
+            // Beside the buttons, large text would be cut off.
+            if typeSize.isAccessibilitySize, !isSaidByTitle {
+                detailLine
+                    .accessibilityHidden(true)
+                    .onTapGesture { if opensNotes { model.sheet = .recording } }
+            }
+        }
+        // Starting and saving take a moment. Greyed out, the buttons would
+        // only flicker.
+        .allowsHitTesting(isRunning)
+        .animation(.smooth(duration: 0.25), value: pause)
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .opacity(isRedButton ? 0 : 1)
+        .background(alignment: .bottomTrailing) {
+            Color.clear
+                .glassEffect(isRedButton ? .regular.tint(.red) : .regular, in: .rect(cornerRadius: 28))
+                .overlay {
+                    Image(systemName: "record.circle")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(.white)
+                        .opacity(isRedButton ? 1 : 0)
+                        .accessibilityHidden(true)
+                }
+                .frame(maxWidth: isRedButton ? 48 : .infinity, maxHeight: isRedButton ? 48 : .infinity)
+                // The bar keeps more distance from the sides, and less from
+                // the bottom.
+                .offset(x: isRedButton ? -16 : 0, y: isRedButton ? 10 : 0)
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 4)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Recording")
     }
-}
 
-private struct RecordingControls: View {
-    let model: PhoneModel
-    let recording: ActiveRecording
-    let opensNotes: Bool
-
-    var body: some View {
-        TimelineView(.periodic(from: recording.clock.timerStart ?? .now, by: 1)) { context in
-            let elapsed = ElapsedTime.text(recording.clock.elapsed(at: context.date))
-            Button { model.sheet = .recording } label: {
-                status(elapsed)
-            }
-            .buttonStyle(.plain)
-            .allowsHitTesting(opensNotes)
-            .accessibilityLabel(recording.pause == nil ? "Recording" : detail)
-            .accessibilityValue(elapsed)
-            .accessibilityHint(opensNotes ? "Opens your notes" : "")
-            .accessibilityIdentifier("elapsed")
+    // Also when it is over and being saved.
+    private var recording: ActiveRecording? {
+        switch state {
+        case let .recording(recording), let .saving(recording): recording
+        case .idle, .starting: nil
         }
+    }
 
-        Button(
-            recording.pause == nil ? "Pause" : "Resume",
-            systemImage: recording.pause == nil ? "pause.fill" : "record.circle"
-        ) {
-            Task { recording.pause == nil ? await model.pauseRecording() : await model.resumeRecording() }
-        }
-        .buttonStyle(.bordered)
-        .tint(.primary)
-        .contentTransition(.symbolEffect(.replace))
-        .modifier(RoundButton())
-        Button("Stop", systemImage: "stop.fill") { Task { await model.stopRecording() } }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
-            .modifier(RoundButton())
+    private var pause: ActiveRecording.Pause? { recording?.pause }
+
+    private var isRunning: Bool {
+        if case .recording = state { true } else { false }
     }
 
     private func status(_ elapsed: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 10) {
-                Text(elapsed)
-                    .font(.title2.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(recording.pause == nil ? .primary : .secondary)
-                if recording.pause == nil {
-                    LevelMeter(level: model.recorder.level)
+            // After an hour, large digits need all the room.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    digits(elapsed)
+                    LevelMeter(level: model.recorder.level, isOn: isRunning && pause == nil)
                 }
+                digits(elapsed)
+                    .minimumScaleFactor(0.6)
             }
-            Text(detail)
-                .font(.footnote)
-                .foregroundStyle(recording.pause == .interrupted ? Color.orange : .secondary)
-                .lineLimit(2)
+            if !typeSize.isAccessibilitySize { detailLine }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
     }
 
+    private func digits(_ elapsed: String) -> some View {
+        Text(elapsed)
+            .font(.title2.weight(.semibold).monospacedDigit())
+            .foregroundStyle(isRunning && pause == nil ? .primary : .secondary)
+            .lineLimit(1)
+    }
+
+    private var detailLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            if pause == .interrupted {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+            }
+            Text(detail)
+                .foregroundStyle(pause == .interrupted ? .primary : .secondary)
+                .lineLimit(2)
+                .contentTransition(.opacity)
+        }
+        .font(.footnote)
+    }
+
+    // The page with the notes has the name above it.
+    private var isSaidByTitle: Bool { !opensNotes && isRunning && pause == nil }
+
     private var detail: String {
-        switch recording.pause {
-        case nil: opensNotes && model.ownNotes.isEmpty ? "Tap to add notes" : recording.name ?? "Recording"
-        case .byUser: "Paused"
-        case .interrupted: "The microphone is in use elsewhere"
+        switch state {
+        case .idle: ""
+        case .starting: "Starting…"
+        case .saving: "Saving…"
+        case let .recording(recording):
+            switch recording.pause {
+            case .byUser: "Paused"
+            case .interrupted: "The microphone is in use elsewhere"
+            case nil where opensNotes: model.ownNotes.isEmpty ? "Tap to add notes" : "Edit notes"
+            case nil: recording.name ?? "Recording"
+            }
         }
     }
 }
 
-private struct RoundButton: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .labelStyle(.iconOnly)
-            .buttonBorderShape(.circle)
-            .controlSize(.large)
+// Every symbol gets the same room, so the button keeps its size when its
+// symbol changes.
+private struct RoundButton: View {
+    let title: String
+    let symbol: String
+    let action: () async -> Void
+    @ScaledMetric(relativeTo: .title3) private var side = 18
+
+    var body: some View {
+        Button { Task { await action() } } label: {
+            Image(systemName: symbol)
+                .contentTransition(.symbolEffect(.replace))
+                // Larger ones would leave no room for the time.
+                .frame(width: min(side, 32), height: min(side, 32))
+        }
+        .accessibilityLabel(title)
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
     }
 }
 
 // The last moments of sound, so it shows that the microphone hears something.
+// When nothing is recorded it is a flat, grey line.
 private struct LevelMeter: View {
     let level: () -> Float
+    let isOn: Bool
     @Environment(\.scenePhase) private var scenePhase
-    @State private var levels = [Float](repeating: 0, count: 14)
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .title2) private var unit = 1
+    @State private var levels = Self.silence
+
+    private static let silence = [Float](repeating: 0, count: 14)
 
     var body: some View {
-        HStack(spacing: 2.5) {
-            ForEach(levels.indices, id: \.self) { index in
+        // Beside large digits there is only room for the latest half.
+        let shown = levels.suffix(typeSize.isAccessibilitySize ? 7 : 14)
+        HStack(spacing: 2.5 * unit) {
+            ForEach(shown.indices, id: \.self) { index in
                 Capsule()
-                    .fill(.red)
-                    .frame(width: 3, height: 3 + CGFloat(levels[index]) * 21)
+                    .fill(isOn ? AnyShapeStyle(.red) : AnyShapeStyle(.tertiary))
+                    .frame(width: 3 * unit, height: (3 + CGFloat(shown[index]) * 21) * unit)
             }
         }
-        .frame(height: 24)
-        .animation(.linear(duration: 0.1), value: levels)
+        .frame(height: 24 * unit)
+        .animation(isOn ? .linear(duration: 0.1) : .smooth(duration: 0.3), value: levels)
         .accessibilityHidden(true)
-        .task(id: scenePhase) {
+        .task(id: isOn && scenePhase == .active) {
+            guard isOn else { return levels = Self.silence }
             // A long recording mostly runs with the screen off.
             while scenePhase == .active, !Task.isCancelled {
                 levels = Array(levels.dropFirst()) + [level()]

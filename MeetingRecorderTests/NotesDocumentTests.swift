@@ -113,6 +113,58 @@ final class NotesDocumentTests: XCTestCase {
         )
     }
 
+    func testReadsTablesAndQuotes() {
+        let document = NotesDocument(markdown: """
+        Who does what:
+        | Task | Owner | Due |
+        |:-----|-------|----:|
+        | Write the **copy** | Priya | Monday |
+        | Pick a \\| or a / | Tom |
+
+        > We ship when it works,
+        > not before.
+        After the quote
+
+        Either | or, without a table
+        """)
+        let table = NotesDocument.Table(header: ["Task", "Owner", "Due"], rows: [
+            ["Write the **copy**", "Priya", "Monday"],
+            ["Pick a | or a /", "Tom", ""],
+        ])
+        XCTAssertEqual(document.blocks, [
+            .paragraph("Who does what:"),
+            .table(table),
+            .quote("We ship when it works,\nnot before."),
+            .paragraph("After the quote"),
+            .paragraph("Either | or, without a table"),
+        ])
+        XCTAssertEqual(document.plainText, """
+        Who does what:
+
+        Task: Write the copy · Owner: Priya · Due: Monday
+        Task: Pick a | or a / · Owner: Tom
+
+        “We ship when it works,
+        not before.”
+
+        After the quote
+
+        Either | or, without a table
+        """)
+        XCTAssertEqual(
+            NotesDocument(markdown: "A | B\n--|--\n1 | <2>\n> Yes").html,
+            "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>&lt;2&gt;</td></tr></table><blockquote>Yes</blockquote>"
+        )
+    }
+
+    // A list that mentions a bar stays a list, and dashes stay a rule.
+    func testNotEverythingWithABarIsATable() {
+        XCTAssertEqual(NotesDocument(markdown: "- Yes | No\n--|--\nText\n---\nMore").blocks, [
+            .bullet("Yes | No", level: 0),
+            .paragraph("--|--\nText\nMore"),
+        ])
+    }
+
     func testInlineMarkdown() {
         XCTAssertEqual(InlineMarkdown.plain("Use `swift test`, *then* __ship__ it"), "Use swift test, then ship it")
         XCTAssertEqual(InlineMarkdown.plain("See [the plan](https://example.com/plan)"), "See the plan (https://example.com/plan)")

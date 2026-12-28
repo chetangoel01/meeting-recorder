@@ -49,6 +49,29 @@ struct NotesView: View {
             }
             .toggleStyle(.checkbox)
             .padding(.leading, indent(level))
+        case let .quote(text):
+            line(text)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) {
+                    Capsule()
+                        .fill(.quaternary)
+                        .frame(width: 3)
+                }
+        case let .table(table):
+            Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 8) {
+                GridRow {
+                    ForEach(Array(table.header.enumerated()), id: \.offset) { _, name in
+                        line(name).fontWeight(.semibold)
+                    }
+                }
+                ForEach(Array(table.rows.enumerated()), id: \.offset) { _, row in
+                    Divider()
+                    GridRow {
+                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in line(cell) }
+                    }
+                }
+            }
         }
     }
 

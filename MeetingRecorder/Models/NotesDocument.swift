@@ -18,6 +18,20 @@ struct NotesDocument: Equatable, Sendable {
         case bullet(String, level: Int)
         case numbered(String, number: Int, level: Int)
         case task(Task, level: Int)
+        case quote(String)
+        case table(Table)
+    }
+
+    struct Table: Equatable, Sendable {
+        let header: [String]
+        // Each as long as the header.
+        let rows: [[String]]
+
+        // What a row says where there is no room for columns: each cell with
+        // the name of its column. Empty cells say nothing.
+        func fields(of row: [String]) -> [(name: String, value: String)] {
+            zip(header, row).filter { !$1.isEmpty }.map { (name: $0, value: $1) }
+        }
     }
 
     let blocks: [Block]
@@ -48,16 +62,32 @@ struct NotesDocument: Equatable, Sendable {
     init(markdown: String) {
         var blocks: [Block] = []
         var paragraph: [String] = []
+        var quote: [String] = []
         var indents: [Int] = []
         var occurrences: [String: Int] = [:]
 
+        // A paragraph or a quote. Both go on until something else starts.
         func endParagraph() {
             if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: "\n"))) }
+            if !quote.isEmpty { blocks.append(.quote(quote.joined(separator: "\n"))) }
             paragraph = []
+            quote = []
         }
 
-        for line in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
+        let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false)
+        var next = lines.startIndex
+        while next < lines.endIndex {
+            let line = lines[next]
+            next += 1
             let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.hasPrefix(">") {
+                if quote.isEmpty { endParagraph() }
+                indents = []
+                let quoted = text.drop { $0 == ">" || $0.isWhitespace }
+                if !quoted.isEmpty { quote.append(String(quoted)) }
+                continue
+            }
+            if !quote.isEmpty { endParagraph() }
             if text.isEmpty {
                 endParagraph()
             } else if let heading = Self.heading(text) {
@@ -79,6 +109,16 @@ struct NotesDocument: Equatable, Sendable {
                 } else {
                     blocks.append(.bullet(item.text, level: level))
                 }
+            } else if let header = Self.cells(text), next < lines.endIndex, Self.isTableRule(lines[next], columns: header.count) {
+                endParagraph()
+                indents = []
+                next += 1
+                var rows: [[String]] = []
+                while next < lines.endIndex, let row = Self.cells(lines[next].trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    rows.append(header.indices.map { $0 < row.count ? row[$0] : "" })
+                    next += 1
+                }
+                blocks.append(.table(Table(header: header, rows: rows)))
             } else if !Self.isRule(text) {
                 indents = []
                 paragraph.append(text)
@@ -114,6 +154,32 @@ struct NotesDocument: Equatable, Sendable {
     // A line of dashes between sections. The headings already separate them.
     private static func isRule(_ text: String) -> Bool {
         text.count >= 3 && ["-", "*", "_"].contains { mark in text.allSatisfy { $0 == mark } }
+    }
+
+    // "| Task | Owner |", also without the outer bars. Nil without any bar.
+    private static func cells(_ text: String) -> [String]? {
+        var cells = [""]
+        var isEscaped = false
+        for character in text {
+            if character == "|", !isEscaped {
+                cells.append("")
+            } else {
+                if character == "|" { cells[cells.count - 1].removeLast() }
+                cells[cells.count - 1].append(character)
+            }
+            isEscaped = character == "\\" && !isEscaped
+        }
+        guard cells.count > 1 else { return nil }
+        cells = cells.map { $0.trimmingCharacters(in: .whitespaces) }
+        if text.hasPrefix("|") { cells.removeFirst() }
+        if cells.count > 1, cells.last == "" { cells.removeLast() }
+        return cells
+    }
+
+    // "|---|:---:|", which makes the line above it a header.
+    private static func isTableRule(_ line: Substring, columns: Int) -> Bool {
+        guard let cells = cells(line.trimmingCharacters(in: .whitespacesAndNewlines)), cells.count == columns else { return false }
+        return cells.allSatisfy { $0.contains("-") && $0.allSatisfy { "-:".contains($0) } }
     }
 
     // "- text", "1. text" or "- [ ] text".
@@ -175,6 +241,16 @@ extension NotesDocument {
                 lines.append(Self.indent(level) + "\(number). " + InlineMarkdown.plain(text))
             case let .task(task, level):
                 lines.append(Self.indent(level) + (task.isDone ? "☑ " : "☐ ") + InlineMarkdown.plain(task.text))
+            case let .quote(text):
+                lines.append("“\(InlineMarkdown.plain(text))”")
+            case let .table(table):
+                // Columns don't line up in a message.
+                for row in table.rows {
+                    lines.append(table.fields(of: row).map { field in
+                        let value = InlineMarkdown.plain(field.value)
+                        return field.name.isEmpty ? value : "\(InlineMarkdown.plain(field.name)): \(value)"
+                    }.joined(separator: " · "))
+                }
             }
             previous = block
         }
@@ -224,6 +300,15 @@ extension NotesDocument {
                 close(to: 0)
                 let space = String(repeating: "&emsp;", count: level * 2)
                 html += "<div>\(space)\(task.isDone ? "☑" : "☐") \(InlineMarkdown.html(task.text))</div>"
+            case let .quote(text):
+                close(to: 0)
+                html += "<blockquote>\(InlineMarkdown.html(text))</blockquote>"
+            case let .table(table):
+                close(to: 0)
+                func row(_ cells: [String], _ tag: String) -> String {
+                    "<tr>" + cells.map { "<\(tag)>\(InlineMarkdown.html($0))</\(tag)>" }.joined() + "</tr>"
+                }
+                html += "<table>" + row(table.header, "th") + table.rows.map { row($0, "td") }.joined() + "</table>"
             }
         }
         close(to: 0)
@@ -247,7 +332,7 @@ private extension NotesDocument.Block {
     var isListItem: Bool {
         switch self {
         case .bullet, .numbered, .task: true
-        case .heading, .paragraph: false
+        case .heading, .paragraph, .quote, .table: false
         }
     }
 }

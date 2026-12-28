@@ -58,6 +58,7 @@ struct OwnNotesSheet: View {
 private struct OwnNotesEditor: View {
     @Binding var text: String
     @FocusState private var isTyping: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         TextEditor(text: $text)
@@ -66,8 +67,11 @@ private struct OwnNotesEditor: View {
             .accessibilityLabel("My notes")
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
-                    Text("Write down what matters to you. The summary takes it into account.")
+                    Text("Write down what matters to you."
+                        // Above the keyboard there is no room for more.
+                        + (typeSize.isAccessibilitySize ? "" : " The summary takes it into account."))
                         .foregroundStyle(.placeholder)
+                        .fixedSize(horizontal: false, vertical: true)
                         // Where the editor puts its first line.
                         .padding(.top, 8)
                         .padding(.leading, 5)

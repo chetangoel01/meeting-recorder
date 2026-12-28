@@ -186,8 +186,16 @@ struct MeetingList {
     }
 }
 
+// "32 min", "3 h 14 min".
 enum MeetingLength {
     static func text(_ duration: TimeInterval) -> String? {
-        duration > 0 ? "\(max(1, Int(duration / 60))) min" : nil
+        guard duration > 0 else { return nil }
+        let minutes = Int(duration / 60)
+        switch (minutes / 60, minutes % 60) {
+        case (0, 0): return "under 1 min"
+        case let (0, minutes): return "\(minutes) min"
+        case let (hours, 0): return "\(hours) h"
+        case let (hours, minutes): return "\(hours) h \(minutes) min"
+        }
     }
 }

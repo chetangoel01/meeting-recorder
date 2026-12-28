@@ -31,6 +31,9 @@ final class RecordingUITests: XCTestCase {
         let pause = app.buttons["Pause"]
         XCTAssertTrue(pause.waitForExistence(timeout: 20))
         sleep(4)
+        // The panel has taken the place of the search field and the button.
+        XCTAssertFalse(app.searchFields.firstMatch.isHittable)
+        XCTAssertFalse(app.buttons["Start Recording"].isHittable)
         pause.tap()
         XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["elapsed"].label, "Paused")
@@ -51,6 +54,8 @@ final class RecordingUITests: XCTestCase {
 
         let meeting = app.staticTexts["Onboarding Test Results"]
         XCTAssertTrue(meeting.waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["Start Recording"].isHittable)
+        XCTAssertTrue(app.searchFields.firstMatch.isHittable)
         meeting.tap()
         XCTAssertTrue(app.staticTexts["Summary"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Open questions"].exists)
@@ -68,6 +73,23 @@ final class RecordingUITests: XCTestCase {
         app.terminate()
         launch("--demo-keep")
         XCTAssertTrue(app.staticTexts["Onboarding Test Results"].waitForExistence(timeout: 60))
+    }
+
+    // The page once closed itself together with Settings.
+    func testEnteringAKey() {
+        launch("--demo-empty", "--demo-signedout")
+        app.buttons["More"].tap()
+        app.buttons["Settings"].tap()
+        app.buttons["Use an API Key Instead…"].tap()
+        let field = app.secureTextFields["API Key"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        sleep(2)
+        XCTAssertTrue(field.isHittable)
+        field.tap()
+        field.typeText("demo-key")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Signed In"].waitForExistence(timeout: 10))
+        XCTAssertFalse(field.exists)
     }
 
     func testSettingsAndFolders() {

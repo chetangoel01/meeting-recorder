@@ -154,8 +154,9 @@ extension PhoneModel {
     // MARK: - Finishing
 
     func stopRecording() async {
-        guard let recording = activeRecording else { return }
-        recorderState = .saving
+        guard var recording = activeRecording else { return }
+        recording.clock.pause()
+        recorderState = .saving(recording)
         await activity.update(.init(name: recording.name, phase: .saving))
         let expected = recording.clock.elapsed()
         recorder.stop()

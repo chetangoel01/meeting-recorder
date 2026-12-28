@@ -220,7 +220,7 @@ final class MenuContentTests: XCTestCase {
         }
         let section = try XCTUnwrap(content.sections.first { $0.header == "Recent Meetings" })
         XCTAssertEqual(section.items.map { $0.detail?.replacingOccurrences(of: "\u{202F}", with: " ") }, [
-            "2:12 PM · 31 min", "Yesterday · 1 min", "Dec 20",
+            "2:12 PM · 31 min", "Yesterday · under 1 min", "Dec 20",
         ])
         XCTAssertEqual(section.items.map(\.badge), ["New", nil, nil])
     }

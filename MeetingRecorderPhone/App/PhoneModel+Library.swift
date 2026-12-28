@@ -112,19 +112,26 @@ extension PhoneModel {
     // Formatted text for documents and mail, plain text for everything else.
     func copyNotes(_ record: TranscriptRecord) {
         let notes = NotesDocument(markdown: record.readableNotes).withoutActionItems
-        copy(notes.plainText, html: notes.html)
+        copy(notes.plainText, html: notes.html, of: record)
     }
 
     func copyTranscript(_ record: TranscriptRecord) {
         let transcript = TranscriptDocument(markdown: record.text)
-        copy(transcript.plainText, html: transcript.html)
+        copy(transcript.plainText, html: transcript.html, of: record)
     }
 
-    private func copy(_ text: String, html: String) {
+    private func copy(_ text: String, html: String, of record: TranscriptRecord) {
         UIPasteboard.general.items = [[
             UTType.html.identifier: Data("<meta charset=\"utf-8\">\(html)".utf8),
             UTType.utf8PlainText.identifier: text,
         ]]
+        copied = record.id
+        UIAccessibility.post(notification: .announcement, argument: "Copied")
+        showingCopied?.cancel()
+        showingCopied = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { copied = nil }
+        }
     }
 
     // MARK: - Filing

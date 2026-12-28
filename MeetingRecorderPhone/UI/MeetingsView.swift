@@ -7,8 +7,11 @@ struct MeetingsView: View {
     @State private var path: [UUID] = []
     @State private var scope = LibraryScope.all
     @State private var search = ""
+    @State private var isSearching = false
     @State private var isImporting = false
     @State private var naming: Naming?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let list = MeetingList(records: model.transcripts, queue: model.queue, scope: scope, search: search)
@@ -26,13 +29,25 @@ struct MeetingsView: View {
                 }
             }
             .listStyle(.plain)
-            .overlay { if list.isEmpty { nothing } }
+            // Meetings that come, move and go, but not what a search leaves.
+            .animation(.recording(reduceMotion: reduceMotion), value: Arrangement(model))
+            .overlay {
+                if list.isEmpty, typeSize.isAccessibilitySize {
+                    ScrollView { nothing }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .scrollDisabled(false)
+                } else if list.isEmpty {
+                    // In the middle of the screen, so it stays where it is
+                    // whatever is at the bottom.
+                    nothing.ignoresSafeArea(.container, edges: .bottom)
+                }
+            }
             // Pulled down, the title would leave the words in the middle behind.
             .scrollDisabled(list.isEmpty)
-            .recordingPanel(of: model)
+            .recordingPanel(of: model, replacesButton: true)
             .navigationTitle(scope == .all ? "Meetings" : scope.title)
             .navigationDestination(for: UUID.self) { MeetingView(model: model, id: $0, naming: $naming) }
-            .searchable(text: $search, prompt: "Search")
+            .searchable(text: $search, isPresented: $isSearching, prompt: "Search")
             .toolbar { toolbar }
         }
         .sheet(item: $model.sheet) { sheet in
@@ -60,7 +75,22 @@ struct MeetingsView: View {
         .onChange(of: model.folders) {
             if case let .folder(name) = scope, !model.folders.contains(name) { scope = .all }
         }
-        .sensoryFeedback(.impact, trigger: model.activeRecording != nil)
+        .onChange(of: model.recorderState == .idle) { _, isIdle in
+            // Without its field, a search couldn't be ended.
+            guard !isIdle else { return }
+            isSearching = false
+            search = ""
+        }
+        .sensoryFeedback(trigger: model.recorderState) { old, new in
+            switch (old, new) {
+            case (.starting, .recording): .impact(weight: .medium)
+            case let (.recording(old), .recording(new)): old.pause == new.pause ? nil : .impact(weight: .light)
+            case (.saving, .idle): model.alert == nil ? .success : .error
+            case (.starting, .idle): .error
+            default: nil
+            }
+        }
+        .sensoryFeedback(.success, trigger: model.copied) { $1 != nil }
     }
 
     // MARK: - Rows
@@ -70,7 +100,7 @@ struct MeetingsView: View {
             NavigationLink(value: record.id) {
                 MeetingRow(
                     record: record,
-                    detail: MeetingList.detail(of: record, showsFolder: scope == .all),
+                    detail: model.copied == record.id ? "Copied" : MeetingList.detail(of: record, showsFolder: scope == .all),
                     isNew: model.newMeetings.contains(record.id)
                 )
             }
@@ -103,7 +133,12 @@ struct MeetingsView: View {
                 Button("New Folder…", systemImage: "folder.badge.plus") { naming = .newFolder(for: nil) }
                 if case let .folder(name) = scope {
                     Button("Rename Folder…", systemImage: "pencil") { naming = .folder(name) }
-                    Button("Delete Folder", systemImage: "trash", role: .destructive) { model.deleteFolder(name) }
+                    // Asked once more, like for a meeting.
+                    Menu("Delete Folder", systemImage: "trash") {
+                        Section(Self.afterDeleting(meetings: model.transcripts.count { $0.folder == name })) {
+                            Button("Delete Folder", systemImage: "trash", role: .destructive) { model.deleteFolder(name) }
+                        }
+                    }
                 }
             }
         }
@@ -114,13 +149,19 @@ struct MeetingsView: View {
             }
         }
         DefaultToolbarItem(kind: .search, placement: .bottomBar)
-        if model.recorderState == .idle {
-            ToolbarSpacer(.fixed, placement: .bottomBar)
-            ToolbarItem(placement: .bottomBar) {
-                Button("Start Recording", systemImage: "record.circle", action: model.recordTapped)
-                    .buttonStyle(.glassProminent)
-                    .tint(.red)
-            }
+        ToolbarSpacer(.fixed, placement: .bottomBar)
+        ToolbarItem(placement: .bottomBar) {
+            Button("Start Recording", systemImage: "record.circle", action: model.recordTapped)
+                .buttonStyle(.glassProminent)
+                .tint(.red)
+        }
+    }
+
+    private static func afterDeleting(meetings: Int) -> String {
+        switch meetings {
+        case 0: "No meetings are in it."
+        case 1: "Its meeting stays and becomes unfiled."
+        default: "Its \(meetings) meetings stay and become unfiled."
         }
     }
 
@@ -158,9 +199,10 @@ struct MeetingsView: View {
             ContentUnavailableView {
                 Label("No Meetings Yet", systemImage: "waveform")
             } description: {
-                Text(model.hasAPIKey
+                Text((model.recorderState == .idle
                     ? "Record a meeting, and its transcript and notes appear here."
-                    : "Record a meeting, and its transcript and notes appear here. For those, sign in to OpenRouter.")
+                    : "The transcript and notes of this recording appear here after it ends.")
+                    + (model.hasAPIKey ? "" : " For those, sign in to OpenRouter."))
             } actions: {
                 if !model.hasAPIKey {
                     Button(MeetingFailure.Fix.signIn.title) { model.fix(.signIn) }
@@ -168,6 +210,20 @@ struct MeetingsView: View {
                 }
             }
         }
+    }
+}
+
+// Where every meeting is in the list, apart from the folder and the search.
+private struct Arrangement: Equatable {
+    let unfinished: [UUID]
+    let failed: [UUID]
+    let finished: [UUID]
+
+    @MainActor
+    init(_ model: PhoneModel) {
+        unfinished = model.queue.jobs.map(\.id)
+        failed = model.queue.failed.map(\.id)
+        finished = model.transcripts.map(\.id)
     }
 }
 
@@ -187,19 +243,21 @@ private struct MeetingRow: View {
     let record: TranscriptRecord
     let detail: String
     let isNew: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .headline) private var dot = 9
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if isNew {
                     Image(systemName: "circle.fill")
-                        .font(.system(size: 9))
+                        .font(.system(size: dot))
                         .foregroundStyle(.tint)
                         .accessibilityLabel("New")
                 }
                 Text(record.title)
                     .font(.headline)
-                    .lineLimit(2)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 if case .failed = record.notesState {
                     Spacer(minLength: 4)
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -211,7 +269,7 @@ private struct MeetingRow: View {
             Text(detail)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
         }
         .padding(.vertical, 2)
     }
@@ -219,13 +277,14 @@ private struct MeetingRow: View {
 
 private struct UnfinishedRow: View {
     let job: ProcessingJob
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(job.title)
                 .font(.headline)
-                .lineLimit(1)
-            HStack(spacing: 6) {
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+            HStack(alignment: typeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: 6) {
                 if job.failure != nil {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)

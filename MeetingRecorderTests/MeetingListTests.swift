@@ -192,6 +192,13 @@ final class MeetingListTests: XCTestCase {
         XCTAssertEqual(list.order, [unfinished.id, title.id, spoken.id, attendee.id])
     }
 
+    func testLengthsAreInHoursAndMinutes() {
+        let lengths: [(TimeInterval, String?)] = [
+            (0, nil), (20, "under 1 min"), (60, "1 min"), (3_599, "59 min"), (3_600, "1 h"), (11_650, "3 h 14 min"),
+        ]
+        for (duration, text) in lengths { XCTAssertEqual(MeetingLength.text(duration), text) }
+    }
+
     func testSelectionMovesToTheNextMeetingAndThenBack() {
         let records = [
             record("One", at: date(12, 23)), record("Two", at: date(12, 22)), record("Three", at: date(12, 21)),
