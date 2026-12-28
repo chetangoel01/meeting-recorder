@@ -8,6 +8,7 @@ struct MeetingView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var tab = Tab.notes
     @State private var showsDetails = false
+    @State private var editsNotes = false
 
     private enum Tab: String, CaseIterable {
         case notes = "Notes"
@@ -54,13 +55,16 @@ struct MeetingView: View {
                         subject: Text(record.title)
                     )
                     Menu("More", systemImage: "ellipsis") {
-                        MeetingActions(model: model, record: record, naming: $naming, showsDetails: $showsDetails) { dismiss() }
+                        MeetingActions(model: model, record: record, naming: $naming, showsDetails: $showsDetails, editsNotes: $editsNotes) { dismiss() }
                     }
                 }
             }
         }
         .sheet(isPresented: $showsDetails) {
             if let record { MeetingDetails(record: record) }
+        }
+        .sheet(isPresented: $editsNotes) {
+            if let record { OwnNotesSheet(model: model, record: record) }
         }
         .onAppear {
             model.meetingInFront = id
@@ -70,7 +74,7 @@ struct MeetingView: View {
     }
 
     private func hasNotes(_ record: TranscriptRecord) -> Bool {
-        record.notesState != .none || model.isWritingNotes(for: record.id)
+        record.notesState != .none || record.ownNotes != nil || model.isWritingNotes(for: record.id)
     }
 
     // A meeting without notes shows its transcript.
@@ -91,7 +95,9 @@ struct MeetingView: View {
                 ].compactMap { $0 }.joined(separator: " · ")
             )
             switch shown(record) {
-            case .notes: notes(record)
+            case .notes:
+                notes(record)
+                if let text = record.ownNotes { OwnNotes(text: text) }
             case .transcript: PhoneTranscriptView(text: record.text)
             }
         }
@@ -122,7 +128,7 @@ struct MeetingView: View {
                         .buttonStyle(.bordered)
                 }
             }
-        } else {
+        } else if record.notesState == .written {
             PhoneNotesView(markdown: record.analysis ?? "")
         }
     }
@@ -242,6 +248,24 @@ private struct PhoneNotesView: View {
     }
 }
 
+// As they were typed.
+private struct OwnNotes: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("My notes")
+                .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text(text)
+                .lineSpacing(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+        }
+        .padding(.top, 2)
+    }
+}
+
 private struct PhoneTranscriptView: View {
     let text: String
 
@@ -283,6 +307,7 @@ struct MeetingActions: View {
     let record: TranscriptRecord
     @Binding var naming: Naming?
     var showsDetails: Binding<Bool>?
+    var editsNotes: Binding<Bool>?
     var deleted: () -> Void = {}
 
     var body: some View {
@@ -291,7 +316,7 @@ struct MeetingActions: View {
         let isUnfinished = model.queue.job(record.id) != nil
 
         Section {
-            if hasNotes {
+            if !record.readableNotes.isEmpty {
                 Button("Copy Notes", systemImage: "doc.on.doc") { model.copyNotes(record) }
             }
             Button("Copy Transcript", systemImage: hasNotes ? "text.quote" : "doc.on.doc") { model.copyTranscript(record) }
@@ -300,6 +325,12 @@ struct MeetingActions: View {
             }
         }
         Section {
+            if let editsNotes {
+                Button(record.ownNotes == nil ? "Add My Notes…" : "Edit My Notes…", systemImage: "square.and.pencil") {
+                    editsNotes.wrappedValue = true
+                }
+                .disabled(isUnfinished || model.isWritingNotes(for: record.id))
+            }
             Button("Rename…", systemImage: "pencil") { naming = .meeting(record) }
                 .disabled(isUnfinished)
             Menu("Move To", systemImage: "folder") {

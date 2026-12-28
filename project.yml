@@ -10,6 +10,9 @@ settings:
     DEVELOPMENT_TEAM: P48VDW72LU
     CODE_SIGN_STYLE: Automatic
     CODE_SIGN_IDENTITY: Apple Development
+    # Another identifier and name make a second iPhone app beside the first.
+    PHONE_APP_ID: com.chetangoel.MeetingRecorder.iOS
+    PHONE_APP_NAME: Meeting Recorder
 targets:
   MeetingRecorder:
     type: application
@@ -110,7 +113,7 @@ targets:
         codeSign: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.chetangoel.MeetingRecorder.iOS
+        PRODUCT_BUNDLE_IDENTIFIER: $(PHONE_APP_ID)
         PRODUCT_NAME: MeetingRecorderPhone
         INFOPLIST_FILE: MeetingRecorderPhone/Resources/Info.plist
         CODE_SIGN_ENTITLEMENTS: MeetingRecorderPhone/Resources/MeetingRecorderPhone.entitlements
@@ -137,7 +140,7 @@ targets:
     settings:
       base:
         # The end of the identifier tells RecordingStatus whose extension it is.
-        PRODUCT_BUNDLE_IDENTIFIER: com.chetangoel.MeetingRecorder.iOS.LiveActivity
+        PRODUCT_BUNDLE_IDENTIFIER: $(PHONE_APP_ID).LiveActivity
         PRODUCT_NAME: MeetingRecorderPhoneActivity
         INFOPLIST_FILE: MeetingRecorderPhoneActivity/Info.plist
         GENERATE_INFOPLIST_FILE: NO

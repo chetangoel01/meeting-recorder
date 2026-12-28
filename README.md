@@ -85,6 +85,7 @@ The iPhone app looks and works like the Mac's library, with a red button that re
 
 - Records with the microphone, also while the iPhone is locked or another app is in front. It can't record phone calls or calls in other apps, because iOS gives no app their sound.
 - Shows a Live Activity while it records, on the Lock Screen and in the Dynamic Island, with the time and buttons to pause and stop.
+- Tapping the running recording, in the app or in the Live Activity, opens a page to write on. What you type is kept word for word under **My notes**, and the summary takes it into account.
 - Pauses and resumes. When a phone call takes the microphone, the recording pauses by itself and goes on afterwards.
 - Starts and stops from Control Center, the Lock Screen, the Action button, Siri, and Shortcuts.
 - Transcribes and writes notes with the same OpenRouter models and instructions as the Mac. It finishes in the background when iOS allows it, and otherwise the next time it is opened.
@@ -116,6 +117,13 @@ The default transcription model is `openai/whisper-large-v3` and the default mod
 
 For the iPhone app, select the MeetingRecorderPhone scheme and an iPhone.
 
+To look around with made-up meetings, install a second app beside it. It has no iCloud, needs no OpenRouter account, and its transcripts and notes are always the same made-up ones:
+
+```sh
+xcodebuild -project MeetingRecorder.xcodeproj -scheme MeetingRecorderPhone -configuration Debug -destination 'generic/platform=iOS' -allowProvisioningUpdates \
+  PHONE_APP_ID=com.chetangoel.MeetingRecorder.iOS.samples PHONE_APP_NAME='Sample Meetings' CODE_SIGN_ENTITLEMENTS=
+```
+
 The question appears when a supported native client starts audio activity, when a browser has sustained microphone and output activity, or when a calendar event with a call link begins. **Don't Record** answers it until that call ends.
 
 A browser meeting that begins muted, or before anyone else speaks, is only noticed once both microphone and output are active. The calendar covers those.
@@ -124,7 +132,7 @@ A browser meeting that begins muted, or before anyone else speaks, is only notic
 
 The app never records automatically. While it records, the menu bar icon is a red waveform, and the overlay or the Live Activity shows a red light, also when it is tucked away. You are responsible for obtaining any consent required in your location and by the meeting participants.
 
-Recordings and notes stay on this Mac, except for the audio sent to OpenRouter for transcription and the transcript sent there for the notes. With **Keep Notes in iCloud Drive** on, notes and transcripts are also in your iCloud Drive, which Apple encrypts end to end only with Advanced Data Protection. The audio is deleted once it is transcribed unless **Keep Audio** is on. The OpenRouter key is kept in the Keychain. Signing in uses OpenRouter's own page in your browser, and the key it returns goes straight into the Keychain.
+Recordings and notes stay on this Mac, except for the audio sent to OpenRouter for transcription and the transcript sent there for the notes, along with anything you typed during the meeting on the iPhone. With **Keep Notes in iCloud Drive** on, notes and transcripts are also in your iCloud Drive, which Apple encrypts end to end only with Advanced Data Protection. The audio is deleted once it is transcribed unless **Keep Audio** is on. The OpenRouter key is kept in the Keychain. Signing in uses OpenRouter's own page in your browser, and the key it returns goes straight into the Keychain.
 
 ## Reliability behavior
 

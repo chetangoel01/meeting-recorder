@@ -27,14 +27,21 @@ struct MeetingsView: View {
             }
             .listStyle(.plain)
             .overlay { if list.isEmpty { nothing } }
+            // Pulled down, the title would leave the words in the middle behind.
+            .scrollDisabled(list.isEmpty)
             .recordingPanel(of: model)
             .navigationTitle(scope == .all ? "Meetings" : scope.title)
             .navigationDestination(for: UUID.self) { MeetingView(model: model, id: $0, naming: $naming) }
             .searchable(text: $search, prompt: "Search")
             .toolbar { toolbar }
         }
-        .sheet(isPresented: $model.showsSettings) { PhoneSettingsView(model: model) }
-        .signInPage(of: model, isActive: !model.showsSettings)
+        .sheet(item: $model.sheet) { sheet in
+            switch sheet {
+            case .settings: PhoneSettingsView(model: model)
+            case .recording: RecordingView(model: model)
+            }
+        }
+        .signInPage(of: model, isActive: model.sheet == nil)
         .fileImporter(
             isPresented: $isImporting,
             allowedContentTypes: [.audiovisualContent, .plainText] + ["md", "markdown"].compactMap { UTType(filenameExtension: $0) },
@@ -43,11 +50,11 @@ struct MeetingsView: View {
             for url in (try? result.get()) ?? [] { model.importMeeting(from: url) }
         }
         .naming($naming, perform: name)
-        .phoneAlert(of: model, isActive: !model.showsSettings)
+        .phoneAlert(of: model, isActive: model.sheet == nil)
         .onChange(of: model.requestedMeeting, initial: true) {
             guard let id = model.requestedMeeting else { return }
             model.requestedMeeting = nil
-            model.showsSettings = false
+            model.sheet = nil
             path = [id]
         }
         .onChange(of: model.folders) {
@@ -102,7 +109,7 @@ struct MeetingsView: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
             Menu("More", systemImage: "ellipsis") {
-                Button("Settings", systemImage: "gear") { model.showsSettings = true }
+                Button("Settings", systemImage: "gear") { model.sheet = .settings }
                 Button("Import…", systemImage: "square.and.arrow.down") { isImporting = true }
             }
         }

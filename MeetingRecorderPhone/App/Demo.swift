@@ -6,20 +6,33 @@ import Foundation
 // so a recording goes all the way to its notes without a key or a network.
 // `--demo-empty` starts without meetings, and `--demo-keep` leaves what the
 // last run left behind.
+//
+// An app whose identifier ends in ".samples" is the same thing to keep: it
+// can lie on an iPhone beside the real app and never sees its meetings. The
+// README says how to build one.
 @MainActor
 struct Demo {
     static let current: Demo? = {
+        if Bundle.main.bundleIdentifier?.hasSuffix(".samples") == true {
+            let root = URL.applicationSupportDirectory.appending(path: "Samples", directoryHint: .isDirectory)
+            return Demo(root: root, isEmpty: false, keeps: FileManager.default.fileExists(atPath: root.path))
+        }
         let arguments = ProcessInfo.processInfo.arguments
         guard arguments.contains("--demo") else { return nil }
-        return Demo(isEmpty: arguments.contains("--demo-empty"), keeps: arguments.contains("--demo-keep"))
+        return Demo(
+            root: URL.temporaryDirectory.appending(path: "Demo", directoryHint: .isDirectory),
+            isEmpty: arguments.contains("--demo-empty"),
+            keeps: arguments.contains("--demo-keep")
+        )
     }()
 
-    let root = URL.temporaryDirectory.appending(path: "Demo", directoryHint: .isDirectory)
+    let root: URL
     let settings: AppSettings
     let session: URLSession
     let keys = KeyStorage(hasKey: { true }, load: { "demo" }, save: { _ in }, delete: {})
 
-    private init(isEmpty: Bool, keeps: Bool) {
+    private init(root: URL, isEmpty: Bool, keeps: Bool) {
+        self.root = root
         let suite = "Demo"
         if !keeps {
             try? FileManager.default.removeItem(at: root)
@@ -35,7 +48,7 @@ struct Demo {
 
     private func fill(_ store: TranscriptStore) {
         let today = Calendar.current.startOfDay(for: .now)
-        func add(_ title: String, _ folder: String?, daysAgo: Int, hour: Double, minutes: Double, notes: String?, attendees: [String] = []) {
+        func add(_ title: String, _ folder: String?, daysAgo: Int, hour: Double, minutes: Double, notes: String?, attendees: [String] = [], ownNotes: String? = nil) {
             let note = MeetingNote(
                 id: UUID(),
                 title: title,
@@ -47,15 +60,22 @@ struct Demo {
                 analysisMarkdown: notes,
                 transcriptMarkdown: DemoServer.transcript,
                 transcriptFilename: nil,
-                attendees: attendees
+                attendees: attendees,
+                ownNotes: ownNotes
             )
             _ = try? store.save(note, folder: folder)
         }
-        add("Weekly Product Sync", "Product", daysAgo: 0, hour: 9.5, minutes: 32, notes: DemoServer.notes, attendees: ["Priya Shah", "Tom Becker"])
+        add("Weekly Product Sync", "Product", daysAgo: 0, hour: 9.5, minutes: 32, notes: DemoServer.notes, attendees: ["Priya Shah", "Tom Becker"], ownNotes: "Ask Priya for the test numbers\nMonday start is fixed!")
         add("Onboarding Interview with Lena", "Research", daysAgo: 1, hour: 14, minutes: 47, notes: DemoServer.notes)
         add("Pricing Page Review", "Product", daysAgo: 1, hour: 11, minutes: 25, notes: AnalysisPlaceholder.unavailable("OpenRouter is out of credits"))
-        add("Quarterly Planning", nil, daysAgo: 4, hour: 10, minutes: 58, notes: DemoServer.notes)
-        add("Interview Debrief", "Hiring", daysAgo: 12, hour: 16, minutes: 18, notes: DemoServer.notes)
+        add("Quarterly Planning", nil, daysAgo: 4, hour: 10, minutes: 58, notes: DemoServer.planning)
+        add("1:1 with Priya", "One on Ones", daysAgo: 3, hour: 15, minutes: 28, notes: DemoServer.oneOnOne, attendees: ["Priya Shah"])
+        add("Design Review: Import Step", "Product", daysAgo: 5, hour: 13, minutes: 41, notes: DemoServer.notes)
+        add("Interview Debrief", "Hiring", daysAgo: 12, hour: 16, minutes: 18, notes: DemoServer.interview)
+        add("Interview with Ben, Backend", "Hiring", daysAgo: 13, hour: 11, minutes: 52, notes: DemoServer.interview)
+        add("Conversation with a Landlord", "Personal", daysAgo: 16, hour: 17.5, minutes: 14, notes: nil)
+        add("Customer Call: Harbor Studio", "Research", daysAgo: 24, hour: 10, minutes: 36, notes: DemoServer.notes)
+        add("Budget 2027", nil, daysAgo: 38, hour: 9, minutes: 74, notes: DemoServer.planning)
     }
 }
 
@@ -87,6 +107,56 @@ private final class DemoServer: URLProtocol, @unchecked Sendable {
         ## Open questions
 
         - Should the sample project disappear by itself?
+        """
+
+    static let planning = """
+        ## Summary
+
+        The team chose three goals for the first quarter: a shorter setup, a stable import, and a first version for the iPad. The iPad version depends on hiring one more engineer by February.
+
+        The budget for travel stays as it is. Research gets more, because five customer visits are planned.
+
+        ## Key details
+
+        - Three goals, one owner each
+        - **5** customer visits before the end of March
+        - The hiring budget covers one engineer
+
+        ## Decisions
+
+        - The iPad version moves to April if nobody starts by February
+
+        ## Open questions
+
+        - Who joins the customer visits?
+        """
+
+    static let oneOnOne = """
+        ## Summary
+
+        Priya is happy with the onboarding project but has too many meetings on Tuesdays. The weekly sync moves to Monday morning, and the design review becomes a written one every other week.
+
+        She would like to give the talk about the test results in January.
+
+        ## Decisions
+
+        - Move the weekly sync to Monday, 9:30
+        - Every second design review happens in writing
+        """
+
+    static let interview = """
+        ## Summary
+
+        The candidate explained how their last team moved a payments service without downtime, and drew the steps clearly. Questions about testing got shorter answers.
+
+        ## Key details
+
+        - 6 years of experience, 2 of them leading a team
+        - Could start on **March 1**
+
+        ## Open questions
+
+        - How do they work with designers?
         """
 
     static let transcript = """

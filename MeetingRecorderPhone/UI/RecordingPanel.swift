@@ -4,10 +4,10 @@ extension View {
     // The running recording, at the bottom of a screen and above its search
     // field. Every screen of the stack adds it itself: around the whole stack
     // it would cover the search field.
-    func recordingPanel(of model: PhoneModel) -> some View {
+    func recordingPanel(of model: PhoneModel, opensNotes: Bool = true) -> some View {
         safeAreaInset(edge: .bottom) {
             if model.recorderState != .idle {
-                RecordingPanel(model: model)
+                RecordingPanel(model: model, opensNotes: opensNotes)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -17,6 +17,7 @@ extension View {
 
 private struct RecordingPanel: View {
     let model: PhoneModel
+    let opensNotes: Bool
 
     var body: some View {
         GlassEffectContainer {
@@ -31,7 +32,7 @@ private struct RecordingPanel: View {
                     ProgressView()
                     Text("Saving…")
                 case let .recording(recording):
-                    RecordingControls(model: model, recording: recording)
+                    RecordingControls(model: model, recording: recording, opensNotes: opensNotes)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
@@ -49,26 +50,21 @@ private struct RecordingPanel: View {
 private struct RecordingControls: View {
     let model: PhoneModel
     let recording: ActiveRecording
+    let opensNotes: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 10) {
-                TimelineView(.periodic(from: recording.clock.timerStart ?? .now, by: 1)) { context in
-                    Text(ElapsedTime.text(recording.clock.elapsed(at: context.date)))
-                        .font(.title2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(recording.pause == nil ? .primary : .secondary)
-                        .accessibilityIdentifier("elapsed")
-                }
-                if recording.pause == nil {
-                    LevelMeter(level: model.recorder.level)
-                }
+        TimelineView(.periodic(from: recording.clock.timerStart ?? .now, by: 1)) { context in
+            let elapsed = ElapsedTime.text(recording.clock.elapsed(at: context.date))
+            Button { model.sheet = .recording } label: {
+                status(elapsed)
             }
-            Text(detail)
-                .font(.footnote)
-                .foregroundStyle(recording.pause == .interrupted ? Color.orange : .secondary)
-                .lineLimit(2)
+            .buttonStyle(.plain)
+            .allowsHitTesting(opensNotes)
+            .accessibilityLabel(recording.pause == nil ? "Recording" : detail)
+            .accessibilityValue(elapsed)
+            .accessibilityHint(opensNotes ? "Opens your notes" : "")
+            .accessibilityIdentifier("elapsed")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
 
         Button(
             recording.pause == nil ? "Pause" : "Resume",
@@ -86,9 +82,28 @@ private struct RecordingControls: View {
             .modifier(RoundButton())
     }
 
+    private func status(_ elapsed: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 10) {
+                Text(elapsed)
+                    .font(.title2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(recording.pause == nil ? .primary : .secondary)
+                if recording.pause == nil {
+                    LevelMeter(level: model.recorder.level)
+                }
+            }
+            Text(detail)
+                .font(.footnote)
+                .foregroundStyle(recording.pause == .interrupted ? Color.orange : .secondary)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+    }
+
     private var detail: String {
         switch recording.pause {
-        case nil: recording.session.name
+        case nil: opensNotes && model.ownNotes.isEmpty ? "Tap to add notes" : recording.name ?? "Recording"
         case .byUser: "Paused"
         case .interrupted: "The microphone is in use elsewhere"
         }

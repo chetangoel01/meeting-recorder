@@ -111,7 +111,7 @@ extension PhoneModel {
 
     // Formatted text for documents and mail, plain text for everything else.
     func copyNotes(_ record: TranscriptRecord) {
-        let notes = NotesDocument(markdown: record.analysis ?? "").withoutActionItems
+        let notes = NotesDocument(markdown: record.readableNotes).withoutActionItems
         copy(notes.plainText, html: notes.html)
     }
 
@@ -137,6 +137,16 @@ extension PhoneModel {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, title != record.title else { return }
         attempt("“\(record.title)” Couldn’t Be Renamed") { try store.rename(record, to: title) }
+    }
+
+    func setOwnNotes(_ text: String, in record: TranscriptRecord) {
+        let text = Self.trimmed(text)
+        guard text != record.ownNotes else { return }
+        attempt("Your Notes Couldn’t Be Saved") {
+            guard var note = store.note(for: record) else { throw CocoaError(.fileReadCorruptFile) }
+            note.ownNotes = text
+            return try store.update(record, with: note)
+        }
     }
 
     func delete(_ record: TranscriptRecord) {

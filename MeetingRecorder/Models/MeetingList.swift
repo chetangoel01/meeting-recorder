@@ -116,6 +116,7 @@ struct MeetingList {
     private static func matches(_ record: TranscriptRecord, _ search: String) -> Bool {
         contains(record.title, search)
             || contains(record.analysis ?? "", search)
+            || contains(record.ownNotes ?? "", search)
             || contains(record.text, search)
             || record.attendees.contains { contains($0, search) }
     }

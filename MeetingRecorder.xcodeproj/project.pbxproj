@@ -29,6 +29,7 @@
 		2278F6A160F718B122970E92 /* AppModel+Menu.swift in Sources */ = {isa = PBXBuildFile; fileRef = F72544D04D2F0DF4E2CD2ECA /* AppModel+Menu.swift */; };
 		2349FCAE64855269EE002DDF /* PermissionRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9F7D42F51E7CA42EEF0258F /* PermissionRow.swift */; };
 		27499D0E3ECA0AC13B9CA439 /* AudioInputs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7150D66E65694CA16DC8FA1E /* AudioInputs.swift */; };
+		291533BC14428467811BA9CE /* RecordingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60E0711B7D32510394CE80D5 /* RecordingView.swift */; };
 		29D634223D653AA47DFBA6DF /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D5AADCCDD14A8B7AB4B8CE82 /* WidgetKit.framework */; };
 		2A651D8109EDC1C8B2818E33 /* TranscriptDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9D6EB597B5DD7CDD4146A42 /* TranscriptDocument.swift */; };
 		2B9C8374573877716ACACA7F /* ElapsedTime.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5FC3430D2A258FE11BDCC1A /* ElapsedTime.swift */; };
@@ -42,6 +43,7 @@
 		3295AD20BE93C7672054474D /* OpenRouterAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 581595892ECB823B67BCA06A /* OpenRouterAccount.swift */; };
 		32ECB56845CBA7E7FEFEDE5F /* ModelCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B245D2B7A7160C985B64B9C8 /* ModelCatalogTests.swift */; };
 		358426513BA41C99A7A282F8 /* LibraryMerge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A55C53D0C48670926F2E2857 /* LibraryMerge.swift */; };
+		35EBCFEC3D4DE11AA0318564 /* OwnNotesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED5284F7A77B16D05FF3EF0C /* OwnNotesTests.swift */; };
 		38C94F3EB21EFAC9F8A45710 /* ObsidianVaultLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39857555E116A9AF3DBD5409 /* ObsidianVaultLink.swift */; };
 		39099537821C07CA9180B281 /* CalendarMeetingMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3493FF682761B9751B8C7BC /* CalendarMeetingMonitor.swift */; };
 		3B47BF13FC04EBE4BC55173E /* MeetingActivityRuleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3633EE8FBDE4807AF0BADCB /* MeetingActivityRuleTests.swift */; };
@@ -295,6 +297,7 @@
 		58731549EF208B79E55B87CA /* CloudLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudLibrary.swift; sourceTree = "<group>"; };
 		5D97CF9E41B66EB2E2CF740E /* MeetingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingsView.swift; sourceTree = "<group>"; };
 		5F33D0DAFE5CB87330F157B7 /* MeetingFailure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingFailure.swift; sourceTree = "<group>"; };
+		60E0711B7D32510394CE80D5 /* RecordingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingView.swift; sourceTree = "<group>"; };
 		615DA1ADEFC9824C158D6605 /* MeetingAudioRecorderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingAudioRecorderTests.swift; sourceTree = "<group>"; };
 		61D2EA01DD1F395655ED611B /* AACEncodingSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AACEncodingSettingsTests.swift; sourceTree = "<group>"; };
 		625F9E1DE079DD4F5478F84D /* MenuContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuContent.swift; sourceTree = "<group>"; };
@@ -388,6 +391,7 @@
 		EC30C4BDCB014681ACBE5062 /* NotesDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesDocument.swift; sourceTree = "<group>"; };
 		EC67BEF9E6F6C4BA0D85D918 /* RecordingLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingLiveActivity.swift; sourceTree = "<group>"; };
 		ECE6CE0D4551F4E379A5A12C /* MenuBarIconState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarIconState.swift; sourceTree = "<group>"; };
+		ED5284F7A77B16D05FF3EF0C /* OwnNotesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnNotesTests.swift; sourceTree = "<group>"; };
 		EDF9435AE5FB2C7A9AC9EA9D /* PhoneRecordingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRecordingTests.swift; sourceTree = "<group>"; };
 		F139ADF4DF0591F88018E986 /* RecordingIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingIntents.swift; sourceTree = "<group>"; };
 		F2993EF792C27C7EF4FB5657 /* PhoneRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRecorder.swift; sourceTree = "<group>"; };
@@ -511,6 +515,7 @@
 				BC717358E2718EFA50DBC52C /* MeetingView.swift */,
 				8C488F377C139C8366B44414 /* PhoneSettingsView.swift */,
 				514C367549D8E9E2812406CE /* RecordingPanel.swift */,
+				60E0711B7D32510394CE80D5 /* RecordingView.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -545,6 +550,7 @@
 				AD136994E2B31C8DEF47E408 /* ObsidianVaultLinkTests.swift */,
 				2E0DC9945704F5A1392CF1BA /* OpenRouterAccountTests.swift */,
 				CD3FF19C6BC906A481A553EE /* OpenRouterKeyTests.swift */,
+				ED5284F7A77B16D05FF3EF0C /* OwnNotesTests.swift */,
 				A0A78D5D87F3942CBEFEC5EE /* PCMInputTests.swift */,
 				D2CD22D93415ECC067EAC498 /* RecordingAnswerTests.swift */,
 				4ECC265D9BAEEC0AE3A6DE1C /* RecordingDurationValidatorTests.swift */,
@@ -1113,6 +1119,7 @@
 				A28424CFBDFD3B1F4885C572 /* ObsidianVaultLinkTests.swift in Sources */,
 				03A63D65FD5AFEA353D41BFA /* OpenRouterAccountTests.swift in Sources */,
 				04B09F21EE19B25211915078 /* OpenRouterKeyTests.swift in Sources */,
+				35EBCFEC3D4DE11AA0318564 /* OwnNotesTests.swift in Sources */,
 				51EE1F20235896C93A71D8FE /* PCMInputTests.swift in Sources */,
 				098FBF64E28B017359695D6D /* RecordingAnswerTests.swift in Sources */,
 				AEA2171F7A44A99CFD070900 /* RecordingDurationValidatorTests.swift in Sources */,
@@ -1186,6 +1193,7 @@
 				F7DF694EE8B32B41F44AF285 /* RecordingArtifacts.swift in Sources */,
 				C6DE32A78A668C9A2288E8DA /* RecordingControl.swift in Sources */,
 				88094EB92272BDC459BCB66C /* RecordingPanel.swift in Sources */,
+				291533BC14428467811BA9CE /* RecordingView.swift in Sources */,
 				F3A4CB6E4DEADF59257AA7B1 /* SignInServer.swift in Sources */,
 				A3E3ABC4F0DBB6F1A2640C88 /* TrackTranscriptBuilder.swift in Sources */,
 				2A651D8109EDC1C8B2818E33 /* TranscriptDocument.swift in Sources */,
@@ -1300,6 +1308,8 @@
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
+				PHONE_APP_ID = com.chetangoel.MeetingRecorder.iOS;
+				PHONE_APP_NAME = "Meeting Recorder";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
@@ -1334,7 +1344,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.chetangoel.MeetingRecorder.iOS.LiveActivity;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PHONE_APP_ID).LiveActivity";
 				PRODUCT_NAME = MeetingRecorderPhoneActivity;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -1410,7 +1420,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.chetangoel.MeetingRecorder.iOS.LiveActivity;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PHONE_APP_ID).LiveActivity";
 				PRODUCT_NAME = MeetingRecorderPhoneActivity;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -1481,7 +1491,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.chetangoel.MeetingRecorder.iOS;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PHONE_APP_ID)";
 				PRODUCT_NAME = MeetingRecorderPhone;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -1584,6 +1594,8 @@
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
+				PHONE_APP_ID = com.chetangoel.MeetingRecorder.iOS;
+				PHONE_APP_NAME = "Meeting Recorder";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -1603,7 +1615,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.chetangoel.MeetingRecorder.iOS;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(PHONE_APP_ID)";
 				PRODUCT_NAME = MeetingRecorderPhone;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;

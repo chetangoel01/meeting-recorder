@@ -33,7 +33,18 @@ final class PhoneModel {
     var signInPage: URL?
     // The meeting a notification asks for.
     var requestedMeeting: UUID?
-    var showsSettings = false
+    // One at a time, over whatever is on screen.
+    enum Sheet: String, Identifiable {
+        case settings, recording
+
+        var id: Self { self }
+    }
+
+    var sheet: Sheet?
+    // What the person types while a recording runs.
+    var ownNotes = "" {
+        didSet { if ownNotes != oldValue { saveOwnNotes() } }
+    }
     // The notes are on their way to iCloud or back, and nothing writes any.
     var isMovingNotes = false
     var cloudProblem: String?
@@ -53,6 +64,7 @@ final class PhoneModel {
     @ObservationIgnored let background = BackgroundTime()
     @ObservationIgnored let notifier = PhoneNotifier()
     @ObservationIgnored lazy var calendar = CalendarMeetingMonitor(handler: { _ in })
+    @ObservationIgnored var savingOwnNotes: Task<Void, Never>?
     @ObservationIgnored var worker: Task<Void, Never>?
     // The meeting on screen. It doesn't need a notification.
     @ObservationIgnored var meetingInFront: UUID?
@@ -149,8 +161,17 @@ final class PhoneModel {
         case .addCredits: UIApplication.shared.open(AppLinks.credits)
         case .changeKeyLimit: UIApplication.shared.open(AppLinks.keys)
         case .signIn: account.signIn()
-        case .updateAPIKey, .chooseModel: showsSettings = true
+        case .updateAPIKey, .chooseModel: sheet = .settings
         case .allowSystemAudio, .allowMicrophone: openSystemSettings()
+        }
+    }
+
+    // The Live Activity opens the recording, everything else hands over files.
+    func open(_ url: URL) {
+        if url.isFileURL {
+            importMeeting(from: url)
+        } else if url == RecordingActivityAttributes.link, activeRecording != nil {
+            sheet = .recording
         }
     }
 

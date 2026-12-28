@@ -15,8 +15,12 @@ struct RecordingActivityAttributes: ActivityAttributes {
         case saving
     }
 
+    // What tapping the activity opens.
+    static let link = URL(string: "meetingrecorder://recording")!
+
     struct ContentState: Codable, Hashable, Sendable {
-        var name: String
+        // Nil when it is just a recording.
+        var name: String?
         var phase: Phase
     }
 }

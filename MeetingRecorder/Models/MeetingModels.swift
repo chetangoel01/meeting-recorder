@@ -121,6 +121,7 @@ struct TranscriptRecord: Codable, Identifiable, Equatable, Sendable {
     let markdownURL: URL
     let audioURL: URL?
     let folder: String?
+    var ownNotes: String?
 }
 
 // The pipeline writes these placeholders into the analysis slot when notes
@@ -288,6 +289,8 @@ struct ProcessingJob: Identifiable, Equatable, Codable, Sendable {
     // Set once the transcript is on disk. A job that is interrupted after
     // that only has its notes left to write.
     var transcriptSaved = false
+    // Typed while it was recorded.
+    var ownNotes: String?
 
     init(id: UUID = UUID(), session: RecordingSession, source: Source, state: State = .queued) {
         self.id = id

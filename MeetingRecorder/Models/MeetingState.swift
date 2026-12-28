@@ -28,4 +28,13 @@ extension TranscriptRecord {
         guard let analysis, !analysis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .none }
         return .written
     }
+
+    // All there is to read beside the transcript, as Markdown: the written
+    // notes, and what the person typed during the meeting.
+    var readableNotes: String {
+        [
+            notesState == .written ? analysis : nil,
+            ownNotes.map { "\(MeetingNote.ownNotesHeading)\n\n\($0)" },
+        ].compactMap { $0 }.joined(separator: "\n\n")
+    }
 }

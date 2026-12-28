@@ -7,7 +7,7 @@ struct NotesView: View {
     let record: TranscriptRecord
 
     var body: some View {
-        let blocks = NotesDocument(markdown: record.analysis ?? "").blocks
+        let blocks = NotesDocument(markdown: record.readableNotes).blocks
 
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in

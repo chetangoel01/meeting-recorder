@@ -162,7 +162,8 @@ extension PhoneModel {
                 analysisMarkdown: nil,
                 transcriptMarkdown: result.text,
                 transcriptFilename: nil,
-                attendees: event?.attendees ?? []
+                attendees: event?.attendees ?? [],
+                ownNotes: job.ownNotes
             )
             return (note, event)
         }
@@ -256,7 +257,8 @@ extension PhoneModel {
             startedAt: note.startedAt,
             duration: note.duration,
             calendarEvent: event ?? known,
-            existingFolders: store.folders()
+            existingFolders: store.folders(),
+            ownNotes: note.ownNotes
         )
         // One request, without a progress of its own.
         let waiting = Task {

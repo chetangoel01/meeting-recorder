@@ -1215,7 +1215,8 @@ final class AppModel: ObservableObject {
             startedAt: note.startedAt,
             duration: note.duration,
             calendarEvent: event ?? known,
-            existingFolders: store.folders()
+            existingFolders: store.folders(),
+            ownNotes: note.ownNotes
         )
         return try await analysisClient.analyze(
             transcript: note.transcriptMarkdown,

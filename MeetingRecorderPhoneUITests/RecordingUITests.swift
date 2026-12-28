@@ -21,7 +21,7 @@ final class RecordingUITests: XCTestCase {
         if allow.waitForExistence(timeout: 5) { allow.tap() }
     }
 
-    private var elapsed: String { app.staticTexts["elapsed"].label }
+    private var elapsed: String { app.buttons["elapsed"].value as? String ?? "" }
 
     func testARecordingBecomesNotes() {
         launch("--demo-empty")
@@ -33,15 +33,20 @@ final class RecordingUITests: XCTestCase {
         sleep(4)
         pause.tap()
         XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Paused"].exists)
+        XCTAssertEqual(app.buttons["elapsed"].label, "Paused")
         let paused = elapsed
         XCTAssertNotEqual(paused, "0:00")
         sleep(3)
         XCTAssertEqual(elapsed, paused)
         app.buttons["Resume"].tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 5))
-        sleep(2)
-        app.buttons["Stop"].tap()
+
+        app.buttons["elapsed"].tap()
+        let page = app.textViews["My notes"]
+        XCTAssertTrue(page.waitForExistence(timeout: 5))
+        page.tap()
+        page.typeText("Ask Tom about the copy")
+        app.buttons["Stop"].firstMatch.tap()
         answerQuestions()
 
         let meeting = app.staticTexts["Onboarding Test Results"]
@@ -50,6 +55,7 @@ final class RecordingUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Summary"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Open questions"].exists)
         XCTAssertFalse(app.staticTexts["Action items"].exists)
+        XCTAssertTrue(app.staticTexts["Ask Tom about the copy"].exists)
         app.buttons["Transcript"].tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'start with onboarding'")).firstMatch.waitForExistence(timeout: 5))
     }

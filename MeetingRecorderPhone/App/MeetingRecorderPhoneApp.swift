@@ -8,7 +8,7 @@ struct MeetingRecorderPhoneApp: App {
     var body: some Scene {
         WindowGroup {
             MeetingsView(model: .shared)
-                .onOpenURL { PhoneModel.shared.importMeeting(from: $0) }
+                .onOpenURL { PhoneModel.shared.open($0) }
         }
         .onChange(of: scenePhase, initial: true) {
             if scenePhase == .active { PhoneModel.shared.becameActive() }

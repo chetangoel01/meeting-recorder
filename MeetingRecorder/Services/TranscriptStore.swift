@@ -13,6 +13,10 @@ struct MeetingNote: Sendable {
     var transcriptMarkdown: String
     var transcriptFilename: String?
     var attendees: [String] = []
+    // What the person typed during the meeting, word for word.
+    var ownNotes: String?
+
+    static let ownNotesHeading = "## My notes"
 
     // The note file carries frontmatter, the title, and the analysis; the
     // transcript lives in a sibling file referenced by `transcript:` so notes
@@ -40,10 +44,18 @@ struct MeetingNote: Sendable {
         if let transcriptFilename {
             frontmatter.append("transcript: \(Self.yamlQuoted(transcriptFilename))")
         }
+        // Says that the heading below is ours, and not one a model wrote.
+        if ownNotes != nil { frontmatter.append("own_notes: true") }
 
         var body = "# \(Self.singleLine(title))\n"
         if let analysisMarkdown, !analysisMarkdown.isEmpty {
             body += "\n\(analysisMarkdown.trimmingCharacters(in: .whitespacesAndNewlines))\n"
+        }
+        if let ownNotes {
+            let lines = ownNotes.components(separatedBy: "\n").map { line in
+                line.trimmingCharacters(in: .whitespaces) == Self.ownNotesHeading ? "My notes" : line
+            }
+            body += "\n\(Self.ownNotesHeading)\n\n\(lines.joined(separator: "\n"))\n"
         }
         if let transcriptFilename {
             body += "\n[Transcript](\(transcriptFilename))\n"
@@ -92,6 +104,7 @@ struct MeetingNote: Sendable {
             ?? body.split(separator: "\n").first { $0.hasPrefix("# ") }.map { String($0.dropFirst(2)) }
             ?? fileURL.deletingPathExtension().lastPathComponent
 
+        let ownNotes = fields["own_notes"] == "true" ? takeOwnNotes(from: &body) : nil
         let (analysis, inlineTranscript) = splitBody(body, hasTranscriptSibling: fields["transcript"] != nil)
 
         return MeetingNote(
@@ -105,8 +118,22 @@ struct MeetingNote: Sendable {
             analysisMarkdown: analysis,
             transcriptMarkdown: inlineTranscript,
             transcriptFilename: fields["transcript"],
-            attendees: attendees
+            attendees: attendees,
+            ownNotes: ownNotes
         )
+    }
+
+    // They stand between the analysis and the link to the transcript.
+    private static func takeOwnNotes(from body: inout String) -> String? {
+        var lines = body.components(separatedBy: "\n")
+        guard let start = lines.lastIndex(where: { $0.trimmingCharacters(in: .whitespaces) == ownNotesHeading }) else {
+            return nil
+        }
+        let end = lines.lastIndex { $0.hasPrefix("[Transcript](") }.flatMap { $0 > start ? $0 : nil } ?? lines.endIndex
+        let text = lines[(start + 1)..<end].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        lines.removeSubrange(start..<end)
+        body = lines.joined(separator: "\n")
+        return text.isEmpty ? nil : text
     }
 
     // YAML double-quoted scalar. Newlines become spaces: a title is one line.
@@ -519,7 +546,8 @@ struct TranscriptStore: Sendable {
             attendees: note.attendees,
             markdownURL: url,
             audioURL: note.audioFilename.map { recordingsURL.appending(path: $0) },
-            folder: folder
+            folder: folder,
+            ownNotes: note.ownNotes
         )
     }
 

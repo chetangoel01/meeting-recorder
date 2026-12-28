@@ -41,13 +41,16 @@ struct ActiveRecording: Equatable, Sendable {
     var clock: RecordingClock
     var pause: Pause?
 
+    // Only a meeting from the calendar has a name before it is over.
+    var name: String? { session.candidate.hasOwnName ? session.name : nil }
+
     var activityState: RecordingActivityAttributes.ContentState {
         let phase: RecordingActivityAttributes.Phase = switch pause {
         case .byUser: .paused(after: clock.elapsed())
         case .interrupted: .interrupted(after: clock.elapsed())
         case nil: .recording(since: clock.timerStart ?? .now)
         }
-        return .init(name: session.name, phase: phase)
+        return .init(name: name, phase: phase)
     }
 }
 

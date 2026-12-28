@@ -40,7 +40,7 @@ struct MeetingDetailView: View {
     }
 
     private func hasNotesTab(_ record: TranscriptRecord) -> Bool {
-        record.notesState != .none || model.isWritingNotes(for: record.id)
+        record.notesState != .none || record.ownNotes != nil || model.isWritingNotes(for: record.id)
     }
 
     // MARK: - Toolbar
@@ -164,6 +164,7 @@ private struct FinishedMeetingView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            ownNotes
         } else if case let .failed(failure) = record.notesState {
             StatusCard {
                 Text("No notes yet")
@@ -178,8 +179,23 @@ private struct FinishedMeetingView: View {
                     Button("Try Again") { model.rewriteNotes(for: record) }
                 }
             }
+            ownNotes
         } else {
             NotesView(model: model, record: record)
+        }
+    }
+
+    // They are there whatever happens to the written ones.
+    @ViewBuilder
+    private var ownNotes: some View {
+        if let text = record.ownNotes {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("My notes")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Text(text)
+                    .textSelection(.enabled)
+            }
         }
     }
 
@@ -401,14 +417,14 @@ struct MeetingActions: View {
             }
             .disabled(!hasNotes)
             Button("Copy Notes as Markdown") {
-                if let notes = record?.analysis { model.copyMarkdown(notes) }
+                if let record { model.copyMarkdown(record.readableNotes) }
             }
             .disabled(!hasNotes)
             Button("Copy Transcript") {
                 if let record { model.copyTranscript(record) }
             }
             Divider()
-            Button(hasNotes ? "Write Notes Again" : "Write Notes", systemImage: "arrow.clockwise") {
+            Button(record?.notesState == .written ? "Write Notes Again" : "Write Notes", systemImage: "arrow.clockwise") {
                 if let record { model.rewriteNotes(for: record) }
             }
             .disabled(record.map { model.isWritingNotes(for: $0.id) } ?? true)
@@ -429,7 +445,7 @@ struct MeetingActions: View {
         .disabled(record == nil)
     }
 
-    private var hasNotes: Bool { record?.notesState == .written }
+    private var hasNotes: Bool { record.map { !$0.readableNotes.isEmpty } ?? false }
 
     // Its notes are still being written, into the file where it is now.
     private var isUnfinished: Bool {

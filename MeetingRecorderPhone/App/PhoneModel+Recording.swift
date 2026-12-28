@@ -48,6 +48,8 @@ extension PhoneModel {
                 throw error
             }
             recorderState = .recording(recording)
+            // Only there when the last recording came to nothing.
+            if !ownNotes.isEmpty { saveOwnNotes() }
             announceStatus(isRecording: true)
         } catch {
             await activity.end()
@@ -154,25 +156,30 @@ extension PhoneModel {
     func stopRecording() async {
         guard let recording = activeRecording else { return }
         recorderState = .saving
-        await activity.update(.init(name: recording.session.name, phase: .saving))
+        await activity.update(.init(name: recording.name, phase: .saving))
         let expected = recording.clock.elapsed()
         recorder.stop()
         notifier.withdrawPaused()
 
+        savingOwnNotes?.cancel()
         let actual = Self.duration(of: recording.url)
-        if actual < 1 {
+        let hasRecorded = actual >= 1
+        if !hasRecorded {
             try? FileManager.default.removeItem(at: recording.url)
-            show(RecordingProblem.nothingRecorded)
         } else {
             let artifacts = RecordingArtifacts(combinedURL: recording.url, microphoneURL: nil, systemURL: nil)
             var job = ProcessingJob(session: recording.session, source: .recording(artifacts))
             if !RecordingDurationValidator.isComplete(expected: expected, actual: actual) {
                 job.state = .failed(message: MeetingFailure(.partialRecording).message)
             }
+            job.ownNotes = Self.trimmed(ownNotes)
             enqueue(job)
         }
+        // The queue has them now.
+        try? FileManager.default.removeItem(at: Self.ownNotesURL(for: recording.url))
         await activity.end()
         recorderState = .idle
+        if hasRecorded { ownNotes = "" } else { show(RecordingProblem.nothingRecorded) }
         announceStatus(isRecording: false)
         // Now there is something to be told about.
         if UIApplication.shared.applicationState == .active, notificationAccess == .notAsked { askForNotifications() }
@@ -181,6 +188,28 @@ extension PhoneModel {
     static func duration(of url: URL) -> TimeInterval {
         guard let file = try? AVAudioFile(forReading: url) else { return 0 }
         return Double(file.length) / file.fileFormat.sampleRate
+    }
+
+    // MARK: - Notes typed meanwhile
+
+    // Beside the recording, so they are safe with it if the app ends here.
+    func saveOwnNotes() {
+        guard let recording = activeRecording else { return }
+        savingOwnNotes?.cancel()
+        savingOwnNotes = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            try? ownNotes.write(to: Self.ownNotesURL(for: recording.url), atomically: true, encoding: .utf8)
+        }
+    }
+
+    static func ownNotesURL(for recording: URL) -> URL {
+        recording.deletingPathExtension().appendingPathExtension("notes.txt")
+    }
+
+    static func trimmed(_ text: String) -> String? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
     }
 
     // MARK: - From outside the app
@@ -247,12 +276,18 @@ extension PhoneModel {
             )
             let start = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .now
             let artifacts = RecordingArtifacts(combinedURL: url, microphoneURL: nil, systemURL: nil)
-            queue.add(ProcessingJob(
+            var job = ProcessingJob(
                 session: RecordingSession(candidate: candidate, startedAt: start),
                 source: .recording(artifacts)
-            ))
+            )
+            let typed = try? String(contentsOf: Self.ownNotesURL(for: url), encoding: .utf8)
+            job.ownNotes = typed.flatMap(Self.trimmed)
+            queue.add(job)
         }
         saveQueue()
+        for url in files where url.lastPathComponent.hasSuffix(".notes.txt") {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     static func isUnfinishedRecording(_ url: URL) -> Bool {

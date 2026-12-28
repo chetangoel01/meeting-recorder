@@ -235,8 +235,8 @@ extension TranscriptRecord {
     // What Share sends. A message has no subject, so the text itself says
     // which meeting it is about.
     func sharedText(notes: Bool, actionItems: Bool = true) -> String {
-        let document = NotesDocument(markdown: analysis ?? "")
-        let words = notes && notesState == .written
+        let document = NotesDocument(markdown: readableNotes)
+        let words = notes && !readableNotes.isEmpty
             ? (actionItems ? document : document.withoutActionItems).plainText
             : TranscriptDocument(markdown: text).plainText
         return "\(title)\n\(startedAt.formatted(date: .long, time: .shortened))\n\n\(words)"
