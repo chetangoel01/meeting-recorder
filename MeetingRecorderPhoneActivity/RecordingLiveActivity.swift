@@ -27,6 +27,7 @@ struct RecordingLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.leading) {
                     IslandMark(phase: state.phase)
                         .frame(width: Island.side, height: Island.top, alignment: .leading)
+                        .padding(.leading, Island.corner)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     ElapsedText(phase: state.phase)
@@ -35,6 +36,7 @@ struct RecordingLiveActivity: Widget {
                         .minimumScaleFactor(0.5)
                         .multilineTextAlignment(.trailing)
                         .frame(width: Island.side, height: Island.top, alignment: .trailing)
+                        .padding(.trailing, Island.corner)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(spacing: 8) {
@@ -47,7 +49,7 @@ struct RecordingLiveActivity: Widget {
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+                    .padding(.top, 6)
                 }
             } compactLeading: {
                 PhaseSymbol(phase: state.phase)
@@ -58,8 +60,6 @@ struct RecordingLiveActivity: Widget {
             } minimal: {
                 PhaseSymbol(phase: state.phase)
             }
-            .contentMargins(.horizontal, 18, for: .expanded)
-            .contentMargins(.vertical, 10, for: .expanded)
             .widgetURL(RecordingActivityAttributes.link)
             .keylineTint(state.phase.color)
         }
@@ -68,7 +68,9 @@ struct RecordingLiveActivity: Widget {
 
 // The same room on both sides of the camera, so everything sits centered.
 private enum Island {
-    static let side: CGFloat = 96
+    static let side: CGFloat = 84
+    // The island cuts off what is nearer to its round corners.
+    static let corner: CGFloat = 12
     static let top: CGFloat = 34
 }
 
