@@ -1,19 +1,15 @@
 import Accelerate
-import AppKit
 import AudioToolbox
 import AVFoundation
-import CoreGraphics
 import CoreMedia
 import Foundation
 import OSLog
-import ScreenCaptureKit
 
 enum RecordingError: LocalizedError {
     case alreadyRecording
-    case noDisplay
     case couldNotCreateRecording
-    case microphonePermissionDenied
-    case screenPermissionDenied
+    // Nobody answered when macOS asked.
+    case systemAudioNotAllowed
     case noAudioCaptured
     case captureInterrupted(String)
     case durationMismatch(expected: TimeInterval, actual: TimeInterval)
@@ -24,14 +20,10 @@ enum RecordingError: LocalizedError {
         switch self {
         case .alreadyRecording:
             return "A recording is already in progress."
-        case .noDisplay:
-            return "No display is available to capture meeting audio."
         case .couldNotCreateRecording:
             return "The recording output could not be created."
-        case .microphonePermissionDenied:
-            return "Microphone access is required to record your side of the meeting."
-        case .screenPermissionDenied:
-            return "Screen and system audio access is required to record other participants."
+        case .systemAudioNotAllowed:
+            return "System audio recording is required to record other participants."
         case .noAudioCaptured:
             return "Recording stopped because no call audio was arriving."
         case let .captureInterrupted(message):
@@ -71,26 +63,13 @@ struct RecordingArtifacts: Equatable, Codable, Sendable {
     }
 }
 
-enum CaptureWarning: Equatable, Sendable {
-    case microphoneUnavailable
-    case microphonePermissionDenied
-    case microphoneLost
-    case reconnecting
-
-    var message: String {
-        switch self {
-        case .microphoneUnavailable: return "No microphone — recording call audio only"
-        case .microphonePermissionDenied: return "Microphone access denied — recording call audio only"
-        case .microphoneLost: return "Microphone lost — recording call audio only"
-        case .reconnecting: return "Audio capture interrupted — reconnecting…"
-        }
-    }
-}
-
+// Records the call and the microphone side by side. Each side has an input of
+// its own, so when one breaks off (headphones that come or go, sleep, a device
+// that stalls) only that one starts over and the other goes on.
 @MainActor
-final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
+final class MeetingAudioRecorder {
     typealias FailureHandler = @MainActor @Sendable (any Error) -> Void
-    typealias WarningHandler = @MainActor @Sendable (CaptureWarning?) -> Void
+    typealias StatusHandler = @MainActor @Sendable (CaptureStatus) -> Void
 
     private static let logger = Logger(
         subsystem: "com.chetangoel.MeetingRecorder",
@@ -98,34 +77,48 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
     )
 
     private let store: TranscriptStore
-    private var stream: SCStream?
+    private let inputs: any AudioInputs
+    private let reconnectPause: Duration
     private var captureOutput: SegmentedAudioCapture?
     private var workDirectory: URL?
     private var healthTask: Task<Void, Never>?
     private var captureFailure: (any Error)?
     private var isStopping = false
-    private var hasStartedHealthyCapture = false
-    private var isRestarting = false
-    private var restartCount = 0
-    // Bumped whenever a session ends so a restart that outlives it can tell.
-    private var sessionGeneration = 0
-    private var wantsMicrophone = false
-    private var microphoneAvailable = false
+    private var hasStarted = false
+
+    private var callRecovery: Task<Void, Never>?
+    private var callTest: Task<Void, Never>?
+    private var callSilence = CallSilencePolicy(start: .now)
+
+    private var microphoneStart: Task<Void, Never>?
+    private var microphonePolicy = MicrophoneHealthPolicy()
+    private var openedMicrophone: MicrophoneInput.Opened?
     private var preferredMicrophoneID = ""
-    private var candidateName = ""
-    private var currentWarning: CaptureWarning?
+    private var microphoneAuthorized = false
+    private var microphoneHasRecorded = false
+    private var microphoneAvailable = false {
+        didSet { if microphoneAvailable { microphoneHasRecorded = true } }
+    }
+
+    private var status = CaptureStatus() {
+        didSet { if status != oldValue { statusHandler?(status) } }
+    }
     private(set) var recoverableURL: URL?
     private(set) var lastArtifacts: RecordingArtifacts?
     var failureHandler: FailureHandler?
-    var warningHandler: WarningHandler?
+    var statusHandler: StatusHandler?
 
-    init(store: TranscriptStore) {
+    init(store: TranscriptStore, inputs: any AudioInputs = MacAudioInputs(), reconnectPause: Duration = .seconds(2)) {
         self.store = store
+        self.inputs = inputs
+        self.reconnectPause = reconnectPause
+        inputs.routeHandler = { [weak self] in self?.routeMayHaveChanged() }
     }
 
-    var isRecording: Bool { stream != nil }
+    var isRecording: Bool { captureOutput != nil }
 
-    var microphoneLevel: Float { captureOutput?.currentMicrophoneLevel ?? 0 }
+    // The loudest sound recorded from either side since the last call.
+    func takePeakLevel() -> Float { captureOutput?.takePeakLevel() ?? 0 }
 
     // Exposed so the launch-time orphan sweep can never mistake the live
     // recording's segment directory for a leftover from a crash.
@@ -137,21 +130,6 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
 
     func setSystemAudioIncluded(_ included: Bool) {
         captureOutput?.setIncluded(included, source: .system)
-    }
-
-    func requestPermissions() async -> Bool {
-        let microphoneGranted: Bool
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .authorized:
-            microphoneGranted = true
-        case .notDetermined:
-            microphoneGranted = await AVCaptureDevice.requestAccess(for: .audio)
-        default:
-            microphoneGranted = false
-        }
-
-        let screenGranted = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
-        return microphoneGranted && screenGranted
     }
 
     struct MicrophoneDevice: Identifiable, Equatable, Sendable {
@@ -174,27 +152,15 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
         }
     }
 
-    // Resolves the configured microphone to one that is attached right now.
-    // Returns nil for "system default" and for a device that has gone away.
-    nonisolated static func resolveMicrophone(preferredID: String) -> MicrophoneDevice? {
-        guard !preferredID.isEmpty else { return nil }
-        return availableMicrophones().first { $0.id == preferredID }
-    }
+    // MARK: - Starting
 
-    // Call audio is the spine of a recording: the stream must deliver system
-    // samples before recording is considered started. The microphone is
-    // optional — no input device, denied permission, or a device the stream
-    // rejects all degrade to a call-audio-only recording with a visible
-    // warning instead of failing. Everything here is also used by
-    // restartStream, which recovers from display loss, sleep, and device
-    // removal without ending the recording.
-    func start(candidate: MeetingCandidate, microphoneID: String = "") async throws {
-        guard stream == nil else { throw RecordingError.alreadyRecording }
-        guard CGPreflightScreenCaptureAccess() else {
-            _ = CGRequestScreenCaptureAccess()
-            throw RecordingError.screenPermissionDenied
-        }
-        let microphoneAuthorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+    // Call audio is the spine of a recording: it has to arrive before the
+    // recording counts as started. The microphone is optional: none connected,
+    // a denied permission, or a device that doesn't open all leave a recording
+    // of the call alone, and the status says so. Returns when it began.
+    @discardableResult
+    func start(candidate: MeetingCandidate, microphoneID: String = "") async throws -> Date {
+        guard !isRecording else { throw RecordingError.alreadyRecording }
 
         try store.prepareDirectories()
         let workDirectory = store.recordingsURL.appending(
@@ -203,40 +169,43 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
         )
         try FileManager.default.createDirectory(at: workDirectory, withIntermediateDirectories: true)
 
-        let captureOutput = SegmentedAudioCapture(workDirectory: workDirectory) { [weak self] error in
-            Task { @MainActor in self?.captureDidFail(error) }
+        let output = SegmentedAudioCapture(workDirectory: workDirectory) { [weak self] error in
+            Task { @MainActor in
+                guard let self, self.workDirectory == workDirectory else { return }
+                self.captureDidFail(error)
+            }
         }
-
         self.workDirectory = workDirectory
-        self.captureOutput = captureOutput
-        self.candidateName = candidate.appName
-        self.preferredMicrophoneID = microphoneID
-        self.wantsMicrophone = microphoneAuthorized
-        captureFailure = nil
+        captureOutput = output
+        preferredMicrophoneID = microphoneID
         // A new session must never inherit the previous one's audio: a failed
         // stop falls back to these, and Retry would transcribe the wrong meeting.
         recoverableURL = nil
         lastArtifacts = nil
-        isStopping = false
-        isRestarting = false
-        hasStartedHealthyCapture = false
-        microphoneAvailable = false
-        restartCount = 0
 
         do {
             Self.logger.info("Starting direct audio capture for \(candidate.appName, privacy: .public)")
-            let opened = try await openStream(captureOutput: captureOutput)
-            stream = opened
-            try await captureOutput.waitForSamples(from: .system, timeout: 10)
-            microphoneAvailable = try await Self.awaitMicrophone(captureOutput, wanted: wantsMicrophone)
-            hasStartedHealthyCapture = true
-            startHealthMonitor(for: captureOutput)
-            publishWarning(
-                microphoneAvailable ? nil : (microphoneAuthorized ? .microphoneUnavailable : .microphonePermissionDenied)
-            )
+            // The microphone goes first. A headset changes how it plays when
+            // its microphone opens, and the call's side would start over.
+            microphoneAuthorized = inputs.microphoneAuthorized
+            if microphoneAuthorized {
+                openMicrophone(output)
+                _ = try await microphoneArrives(in: output, within: .milliseconds(1500))
+            }
+            // macOS may ask the user here.
+            try await openCall(output)
+            output.begin()
+            let beginning = Date.now
+
+            microphoneAvailable = try await microphoneArrives(in: output, within: .seconds(3))
+            if let failure = output.failure { throw failure }
+            hasStarted = true
+            updateStatus(output)
+            startHealthMonitor()
             Self.logger.info(
-                "Call audio flowing; microphone \(self.microphoneAvailable ? "flowing" : "unavailable", privacy: .public) (authorized: \(microphoneAuthorized, privacy: .public), wanted: \(self.wantsMicrophone, privacy: .public))"
+                "Call audio flowing; microphone \(self.microphoneAvailable ? "flowing" : "unavailable", privacy: .public) (authorized: \(self.microphoneAuthorized, privacy: .public))"
             )
+            return beginning
         } catch {
             Self.logger.error("Capture startup failed: \(error.localizedDescription, privacy: .public)")
             await cancel()
@@ -244,131 +213,267 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
         }
     }
 
-    private static func awaitMicrophone(_ captureOutput: SegmentedAudioCapture, wanted: Bool) async throws -> Bool {
-        guard wanted else { return false }
-        return try await captureOutput.waitForSamples(from: .microphone, timeout: 3, throwing: false)
+    // False when there is none, or nothing arrives in time.
+    private func microphoneArrives(in output: SegmentedAudioCapture, within time: Duration) async throws -> Bool {
+        let deadline = ContinuousClock.now + time
+        while !output.hasReceived(.microphone) {
+            guard microphoneStart != nil || openedMicrophone != nil, ContinuousClock.now < deadline else { return false }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return true
     }
 
-    // Builds and starts a stream on the best available display. If the
-    // microphone configuration is what the stream rejects, retries without it
-    // so a broken or missing input device never blocks call-audio capture.
-    private func openStream(captureOutput: SegmentedAudioCapture) async throws -> SCStream {
-        let content = try await SCShareableContent.excludingDesktopWindows(
-            false,
-            onScreenWindowsOnly: false
-        )
-        guard let display = Self.captureDisplay(in: content) else {
-            throw RecordingError.noDisplay
-        }
-        // Capture the display's audio instead of filtering to a process. Browser audio often
-        // originates in a helper process, so app filtering can silently omit the other speakers.
-        let ownBundleID = Bundle.main.bundleIdentifier
-        let excluded = content.applications.filter { $0.bundleIdentifier == ownBundleID }
-        let filter = SCContentFilter(
-            display: display,
-            excludingApplications: excluded,
-            exceptingWindows: []
-        )
+    // MARK: - Watching
 
-        var attempts: [Bool] = wantsMicrophone ? [true, false] : [false]
-        var lastError: (any Error)?
-        while let includeMicrophone = attempts.first {
-            attempts.removeFirst()
-            let configuration = SCStreamConfiguration()
-            configuration.width = 16
-            configuration.height = 16
-            configuration.minimumFrameInterval = CMTime(seconds: 1, preferredTimescale: 1)
-            configuration.queueDepth = 2
-            configuration.capturesAudio = true
-            configuration.excludesCurrentProcessAudio = true
-            configuration.sampleRate = 48_000
-            configuration.channelCount = 2
-            configuration.showsCursor = false
-            configuration.captureMicrophone = includeMicrophone
-            if includeMicrophone {
-                if let microphone = Self.resolveMicrophone(preferredID: preferredMicrophoneID) {
-                    configuration.microphoneCaptureDeviceID = microphone.id
-                    Self.logger.info("Recording from microphone \(microphone.name, privacy: .public)")
-                } else if !preferredMicrophoneID.isEmpty {
-                    Self.logger.error("Configured microphone \(self.preferredMicrophoneID, privacy: .public) is not attached; using the system default")
+    private func startHealthMonitor(after pause: Duration = .zero) {
+        healthTask?.cancel()
+        healthTask = Task { [weak self] in
+            var pause = pause
+            while true {
+                do { try await Task.sleep(for: pause) } catch { return }
+                await self?.checkInputs()
+                pause = .seconds(2)
+            }
+        }
+    }
+
+    // Nothing arrives from headphones that are gone, so every second counts.
+    // But macOS changes one thing after the other, and this waits for the last.
+    private func routeMayHaveChanged() {
+        guard let captureOutput, isLive(captureOutput) else { return }
+        startHealthMonitor(after: .milliseconds(300))
+    }
+
+    // Call-audio writer errors are fatal (disk full, file system). Anything
+    // else that breaks off only concerns its own side.
+    func checkInputs() async {
+        guard let output = captureOutput, isLive(output) else { return }
+        let callMoved = callRecovery == nil ? await inputs.systemRouteChanged() : false
+        let microphoneMoved = microphoneStart == nil ? await inputs.microphoneRouteChanged() : false
+        guard isLive(output) else { return }
+        if let failure = output.failure {
+            captureDidFail(failure)
+            return
+        }
+        // The microphone first, as at the start.
+        checkMicrophone(output, routeChanged: microphoneMoved)
+        checkCall(output, routeChanged: callMoved)
+        updateStatus(output)
+    }
+
+    // This session still records.
+    private func isLive(_ output: SegmentedAudioCapture) -> Bool {
+        captureOutput === output && hasStarted && !isStopping && captureFailure == nil
+    }
+
+    private func updateStatus(_ output: SegmentedAudioCapture) {
+        guard isLive(output) else { return }
+        var status = status
+        // While it's being reconnected, it's still the same one.
+        if let openedMicrophone { status.microphoneName = openedMicrophone.name }
+        status.microphone = if !microphoneAuthorized {
+            .permissionDenied
+        } else if !microphoneAvailable {
+            microphoneHasRecorded ? .lost : .unavailable
+        } else {
+            openedMicrophone?.isFallback == true ? .fallback : nil
+        }
+        if callRecovery == nil { status.callAudio = callSilence.isDeaf ? .silent : nil }
+        if callSilence.isDeaf {
+            status.hearsCall = false
+        } else if output.lastSound(from: .system) != nil {
+            status.hearsCall = true
+        }
+        self.status = status
+    }
+
+    // MARK: - The call's side
+
+    private func checkCall(_ output: SegmentedAudioCapture, routeChanged: Bool) {
+        guard callRecovery == nil else { return }
+        if routeChanged {
+            reconnectCall(output, reason: "another output is in use")
+        } else if output.isStalled(.system, maximumSilence: 8) {
+            reconnectCall(output, reason: "nothing arrives")
+        } else {
+            callSilence.heardSound(at: output.lastSound(from: .system))
+            if callSilence.isTestDue(at: .now) { testCall() }
+        }
+    }
+
+    // The gap stays silent in the finished recording. When the call can't be
+    // brought back, the user's own voice is still worth recording.
+    private func reconnectCall(_ output: SegmentedAudioCapture, reason: String) {
+        guard callRecovery == nil, isLive(output) else { return }
+        Self.logger.error("Call audio interrupted (\(reason, privacy: .public)); reconnecting")
+        callTest?.cancel()
+        callTest = nil
+        if status.callAudio == nil { status.callAudio = .reconnecting }
+        callRecovery = Task { [weak self, reconnectPause] in
+            for attempt in 1... {
+                if attempt > 1 {
+                    // After 2 and 4 seconds, then twice a minute.
+                    let pause = reconnectPause * (attempt <= Self.quickAttempts ? attempt - 1 : 15)
+                    do { try await Task.sleep(for: pause) } catch { return }
+                }
+                guard let self, !Task.isCancelled else { return }
+                do {
+                    _ = try await self.microphoneArrives(in: output, within: .milliseconds(1500))
+                    try await self.openCall(output)
+                    guard !Task.isCancelled, self.isLive(output) else { return }
+                    self.callRecovery = nil
+                    self.updateStatus(output)
+                    Self.logger.info("Call audio restored")
+                    return
+                } catch {
+                    guard !Task.isCancelled, self.isLive(output) else { return }
+                    Self.logger.error("Call audio didn't come back: \(error.localizedDescription, privacy: .public)")
+                    guard attempt >= Self.quickAttempts else { continue }
+                    guard self.microphoneAvailable else {
+                        self.captureDidFail(AudioCaptureError.callLost(error.localizedDescription))
+                        return
+                    }
+                    self.status.callAudio = .lost
                 }
             }
+        }
+    }
 
-            let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
+    private static let quickAttempts = 3
+
+    private func openCall(_ output: SegmentedAudioCapture) async throws {
+        output.reset(.system)
+        do {
+            try await inputs.startSystem(output: output)
+            try await output.waitForSamples(from: .system, timeout: 10)
+            callSilence.reopened(at: .now)
+        } catch {
+            // Whoever cancelled this has other plans for the input.
+            if !Task.isCancelled { inputs.stopSystem() }
+            throw error
+        }
+    }
+
+    // Finds out whether anything of the call can get through. A tap can also
+    // go deaf in the middle of a long call, and a new one hears again, so that
+    // is tried before anyone hears about it.
+    func testCall() {
+        guard let output = captureOutput, isLive(output), callRecovery == nil, callTest == nil else { return }
+        callTest = Task { [weak self, inputs] in
+            let tone: @Sendable () async -> Bool = { await inputs.playTestTone() }
+            var heard = await output.hears(tone: tone)
+            guard let self, !Task.isCancelled, self.isLive(output) else { return }
+            if heard == false {
+                do {
+                    try await self.openCall(output)
+                } catch {
+                    guard !Task.isCancelled, self.isLive(output) else { return }
+                    self.callTest = nil
+                    self.reconnectCall(output, reason: error.localizedDescription)
+                    return
+                }
+                heard = await output.hears(tone: tone)
+                guard !Task.isCancelled, self.isLive(output) else { return }
+            }
+            self.callTest = nil
+            // A tone that can't be played changes nothing.
+            self.callSilence.tested(heard: heard ?? !self.callSilence.isDeaf, at: .now)
+            if self.callSilence.isDeaf {
+                Self.logger.error("The call's audio is silent, whatever plays")
+            }
+            self.updateStatus(output)
+        }
+    }
+
+    // MARK: - The microphone's side
+
+    // Picked in Settings, maybe in the middle of a meeting.
+    func selectMicrophone(_ id: String) {
+        guard let output = captureOutput, !isStopping, preferredMicrophoneID != id else { return }
+        preferredMicrophoneID = id
+        microphonePolicy = MicrophoneHealthPolicy()
+        if microphoneAuthorized { openMicrophone(output) }
+    }
+
+    private func openMicrophone(_ output: SegmentedAudioCapture) {
+        microphoneStart?.cancel()
+        output.reset(.microphone)
+        microphoneStart = Task { [weak self, inputs, preferredMicrophoneID] in
+            var opened: MicrophoneInput.Opened?
             do {
-                try stream.addStreamOutput(captureOutput, type: .audio, sampleHandlerQueue: captureOutput.sampleQueue)
-                if includeMicrophone {
-                    try stream.addStreamOutput(captureOutput, type: .microphone, sampleHandlerQueue: captureOutput.sampleQueue)
-                }
-                try await stream.startCapture()
-                if !includeMicrophone, wantsMicrophone {
-                    Self.logger.error("Stream rejected the microphone configuration; capturing call audio only until the next restart")
-                }
-                return stream
+                opened = try await inputs.startMicrophone(output: output, preferredID: preferredMicrophoneID)
             } catch {
-                lastError = error
-                Self.logger.error("Stream start failed (microphone: \(includeMicrophone, privacy: .public)): \(error.localizedDescription, privacy: .public)")
-                try? stream.removeStreamOutput(captureOutput, type: .audio)
-                try? stream.removeStreamOutput(captureOutput, type: .microphone)
+                Self.logger.error("Microphone unavailable: \(error.localizedDescription, privacy: .public)")
             }
+            guard let self, !Task.isCancelled, self.captureOutput === output else { return }
+            self.microphoneStart = nil
+            self.openedMicrophone = opened
+            if opened == nil { self.microphoneAvailable = false }
+            self.updateStatus(output)
         }
-        throw lastError ?? RecordingError.couldNotCreateRecording
+    }
+
+    // Decided by MicrophoneHealthPolicy: a stall or an unwritable segment gets
+    // a restart, then the recording goes on with the call alone until the
+    // microphone comes back.
+    private func checkMicrophone(_ output: SegmentedAudioCapture, routeChanged: Bool) {
+        guard microphoneStart == nil else { return }
+        let authorized = inputs.microphoneAuthorized
+        if authorized != microphoneAuthorized || (authorized && routeChanged) {
+            microphoneAuthorized = authorized
+            microphonePolicy = MicrophoneHealthPolicy()
+            if authorized {
+                openMicrophone(output)
+            } else {
+                inputs.stopMicrophone()
+                output.reset(.microphone)
+                microphoneAvailable = false
+            }
+            return
+        }
+        guard authorized else { return }
+        let writerFailure = output.writerFailure(for: .microphone)
+        let observation = MicrophoneHealthPolicy.Observation(
+            available: microphoneAvailable,
+            stalled: output.isStalled(.microphone, maximumSilence: 8),
+            writerFailed: writerFailure != nil,
+            hasReceivedSamples: output.hasReceived(.microphone),
+            now: .now
+        )
+        let problem = writerFailure.map { "microphone segment could not be written: \($0.localizedDescription)" }
+            ?? "microphone stopped arriving"
+        switch microphonePolicy.evaluate(observation) {
+        case .restart:
+            Self.logger.error("\(problem, privacy: .public); opening it again")
+            openMicrophone(output)
+        case .degrade:
+            Self.logger.error("\(problem, privacy: .public); continuing with call audio only")
+            microphoneAvailable = false
+        case .resume:
+            Self.logger.info("Microphone samples resumed")
+            microphoneAvailable = true
+        case .none:
+            break
+        }
     }
 
 #if DEBUG
-    func simulateInterruption() async {
-        await restartStream(reason: "simulated interruption")
+    func simulateInterruption() {
+        guard let captureOutput else { return }
+        openMicrophone(captureOutput)
+        reconnectCall(captureOutput, reason: "simulated interruption")
     }
 #endif
 
-    // Recovers a stream that died or stalled: display unplugged or lid
-    // closed, sleep/wake, or an input device that went away. The capture
-    // output (and its segment files) survive; the new stream just resumes
-    // delivering into it, and the merge pads the gap with silence.
-    private func restartStream(reason: String) async {
-        guard stream != nil, !isStopping, !isRestarting, captureFailure == nil,
-              let captureOutput else { return }
-        isRestarting = true
-        defer { isRestarting = false }
-        restartCount += 1
-        let generation = sessionGeneration
-        Self.logger.error("Audio capture interrupted (\(reason, privacy: .public)); restarting (attempt series \(self.restartCount, privacy: .public))")
-        publishWarning(.reconnecting)
+    // MARK: - Stopping
 
-        if let old = stream {
-            try? await old.stopCapture()
-            try? old.removeStreamOutput(captureOutput, type: .audio)
-            try? old.removeStreamOutput(captureOutput, type: .microphone)
-        }
-
-        var lastError: (any Error)?
-        for attempt in 0..<3 {
-            if attempt > 0 {
-                try? await Task.sleep(for: .seconds(1 << attempt))
-            }
-            guard !isStopping, generation == sessionGeneration else { return }
-            do {
-                let opened = try await openStream(captureOutput: captureOutput)
-                guard !isStopping, generation == sessionGeneration else {
-                    try? await opened.stopCapture()
-                    return
-                }
-                stream = opened
-                captureOutput.resetStallClock()
-                captureOutput.clearWriterFailures()
-                try await captureOutput.waitForSamples(from: .system, timeout: 10)
-                microphoneAvailable = try await Self.awaitMicrophone(captureOutput, wanted: wantsMicrophone)
-                guard generation == sessionGeneration else { return }
-                publishWarning(microphoneAvailable ? nil : .microphoneUnavailable)
-                Self.logger.info("Audio capture restored after \(attempt + 1, privacy: .public) attempt(s)")
-                return
-            } catch {
-                lastError = error
-                Self.logger.error("Restart attempt \(attempt + 1, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
-            }
-        }
-        guard generation == sessionGeneration else { return }
-        captureDidFail(AudioCaptureError.streamLost(lastError?.localizedDescription ?? reason))
+    // The inputs may be busy: macOS may be asking the user, or a headset may
+    // be connecting. So they are only told to stop, and nothing waits for it.
+    private func stopInputs() {
+        isStopping = true
+        for task in [healthTask, callRecovery, callTest, microphoneStart] { task?.cancel() }
+        inputs.stopSystem()
+        inputs.stopMicrophone()
     }
 
     func stop(expectedDuration: TimeInterval) async throws -> RecordingArtifacts {
@@ -376,21 +481,8 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
             throw RecordingError.couldNotCreateRecording
         }
 
-        isStopping = true
-        healthTask?.cancel()
-        healthTask = nil
+        stopInputs()
         let reportedCaptureFailure = captureFailure
-
-        if let stream {
-            do {
-                try await stream.stopCapture()
-            } catch {
-                Self.logger.error("SCStream stop failed; finalizing captured chunks: \(error.localizedDescription, privacy: .public)")
-            }
-            try? stream.removeStreamOutput(captureOutput, type: .audio)
-            try? stream.removeStreamOutput(captureOutput, type: .microphone)
-        }
-
         let result = await captureOutput.finish()
         clearState()
 
@@ -405,9 +497,14 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
         // Measured before the merge pads the file out to the timer length:
         // the padded file always matches the timer, so it cannot reveal an
         // early cutoff. The span runs from the first captured sample to the
-        // end of the last segment, so gaps from stream restarts still count.
+        // end of the last segment, so gaps from reconnecting still count.
         let capturedDuration = await Self.capturedSpan(of: result.segments, origin: origin)
-        let audioURL = try store.newRecordingURL(extension: "m4a")
+        let audioURL: URL
+        do {
+            audioURL = try store.newRecordingURL(extension: "m4a")
+        } catch {
+            throw RecordingError.mergeFailed(error.localizedDescription)
+        }
         do {
             try await Self.mixAudioSegments(
                 result.segments,
@@ -488,14 +585,7 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
     }
 
     func cancel() async {
-        isStopping = true
-        healthTask?.cancel()
-        healthTask = nil
-        if let stream { try? await stream.stopCapture() }
-        if let stream, let captureOutput {
-            try? stream.removeStreamOutput(captureOutput, type: .audio)
-            try? stream.removeStreamOutput(captureOutput, type: .microphone)
-        }
+        stopInputs()
         if let captureOutput { await captureOutput.cancel() }
         if let workDirectory { try? FileManager.default.removeItem(at: workDirectory) }
         recoverableURL = nil
@@ -503,104 +593,33 @@ final class ScreenAudioRecorder: NSObject, SCStreamDelegate {
         clearState()
     }
 
-    nonisolated func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        let stoppedStream = ObjectIdentifier(stream)
-        let reason = error.localizedDescription
-        Task { @MainActor [weak self] in
-            guard let self, let current = self.stream, ObjectIdentifier(current) == stoppedStream else { return }
-            await self.restartStream(reason: reason)
-        }
-    }
-
-    // Every 2 s: call-audio writer errors are fatal (disk full, file system);
-    // a stalled call-audio feed means the stream is dead and gets restarted;
-    // the microphone is handled by MicrophoneHealthPolicy — a stall or an
-    // unwritable segment gets a restart, then degrades to call-audio-only,
-    // recovering automatically once samples can be written again.
-    private func startHealthMonitor(for captureOutput: SegmentedAudioCapture) {
-        healthTask = Task { @MainActor [weak self, weak captureOutput] in
-            var microphonePolicy = MicrophoneHealthPolicy()
-            while !Task.isCancelled {
-                do {
-                    try await Task.sleep(for: .seconds(2))
-                } catch {
-                    return
-                }
-                guard let self, let captureOutput else { return }
-                guard !self.isStopping, !self.isRestarting else { continue }
-
-                if let failure = captureOutput.failure {
-                    self.captureDidFail(failure)
-                    return
-                }
-                if captureOutput.isStalled(.system, maximumSilence: 8) {
-                    await self.restartStream(reason: "call audio stopped arriving")
-                    continue
-                }
-                guard self.wantsMicrophone else { continue }
-                let writerFailure = captureOutput.writerFailure(for: .microphone)
-                let observation = MicrophoneHealthPolicy.Observation(
-                    available: self.microphoneAvailable,
-                    stalled: captureOutput.isStalled(.microphone, maximumSilence: 8),
-                    writerFailed: writerFailure != nil,
-                    hasReceivedSamples: captureOutput.hasReceived(.microphone),
-                    now: .now
-                )
-                let problem = writerFailure.map { "microphone segment could not be written: \($0.localizedDescription)" }
-                    ?? "microphone stopped arriving"
-                switch microphonePolicy.evaluate(observation) {
-                case .restart:
-                    await self.restartStream(reason: problem)
-                case .degrade:
-                    self.microphoneAvailable = false
-                    Self.logger.error("\(problem, privacy: .public); continuing with call audio only")
-                    self.publishWarning(.microphoneLost)
-                case .resume:
-                    self.microphoneAvailable = true
-                    Self.logger.info("Microphone samples resumed")
-                    self.publishWarning(nil)
-                case .none:
-                    break
-                }
-            }
-        }
-    }
-
-    private func publishWarning(_ warning: CaptureWarning?) {
-        guard warning != currentWarning else { return }
-        currentWarning = warning
-        warningHandler?(warning)
-    }
-
     private func captureDidFail(_ error: any Error) {
-        guard stream != nil, !isStopping, captureFailure == nil else { return }
+        guard isRecording, !isStopping, captureFailure == nil else { return }
         captureFailure = error
-        healthTask?.cancel()
-        healthTask = nil
+        for task in [healthTask, callRecovery, callTest, microphoneStart] { task?.cancel() }
         Self.logger.fault("Active recording failed: \(error.localizedDescription, privacy: .public)")
-        if hasStartedHealthyCapture {
+        if hasStarted {
             failureHandler?(error)
         }
     }
 
     private func clearState() {
-        sessionGeneration += 1
-        healthTask?.cancel()
-        healthTask = nil
-        stream = nil
         captureOutput = nil
         workDirectory = nil
         captureFailure = nil
         isStopping = false
-        isRestarting = false
-        hasStartedHealthyCapture = false
+        hasStarted = false
+        healthTask = nil
+        callRecovery = nil
+        callTest = nil
+        microphoneStart = nil
+        microphonePolicy = MicrophoneHealthPolicy()
+        openedMicrophone = nil
+        microphoneAuthorized = false
         microphoneAvailable = false
-        publishWarning(nil)
-    }
-
-    private static func captureDisplay(in content: SCShareableContent) -> SCDisplay? {
-        let displayID = (NSScreen.builtIn ?? NSScreen.main)?.displayID
-        return content.displays.first { $0.displayID == displayID } ?? content.displays.first
+        microphoneHasRecorded = false
+        callSilence = CallSilencePolicy(start: .now)
+        status = CaptureStatus()
     }
 
     fileprivate static func mixAudioSegments(
@@ -764,7 +783,7 @@ enum RecordingRecovery {
             ?? .now
 
         let audioURL = try store.newRecordingURL(extension: "m4a", suffix: "recovered")
-        try await ScreenAudioRecorder.mixAudioSegments(
+        try await MeetingAudioRecorder.mixAudioSegments(
             segments,
             origin: .zero,
             minimumDuration: 0,
@@ -772,8 +791,8 @@ enum RecordingRecovery {
         )
         let artifacts = RecordingArtifacts(
             combinedURL: audioURL,
-            microphoneURL: await ScreenAudioRecorder.mixTrack(.microphone, from: segments, origin: .zero, store: store),
-            systemURL: await ScreenAudioRecorder.mixTrack(.system, from: segments, origin: .zero, store: store)
+            microphoneURL: await MeetingAudioRecorder.mixTrack(.microphone, from: segments, origin: .zero, store: store),
+            systemURL: await MeetingAudioRecorder.mixTrack(.system, from: segments, origin: .zero, store: store)
         )
         try? FileManager.default.removeItem(at: workDirectory)
         return RecoveredRecording(artifacts: artifacts, startedAt: startedAt)
@@ -785,18 +804,20 @@ enum AudioSource: String, Sendable {
     case microphone
 }
 
-private struct AudioSegment: @unchecked Sendable {
+struct AudioSegment: @unchecked Sendable {
     let source: AudioSource
     let url: URL
     let sourceStartTime: CMTime
 }
 
-private struct CaptureFinishResult: @unchecked Sendable {
+struct CaptureFinishResult: @unchecked Sendable {
     let segments: [AudioSegment]
     let failure: (any Error)?
 }
 
-private final class SegmentedAudioCapture: NSObject, SCStreamOutput, @unchecked Sendable {
+// Writes what both inputs hand over into files of two minutes for each side,
+// and knows when something last arrived from each.
+final class SegmentedAudioCapture: @unchecked Sendable {
     private static let logger = Logger(subsystem: "com.chetangoel.MeetingRecorder", category: "Capture")
 
     let sampleQueue = DispatchQueue(
@@ -811,17 +832,25 @@ private final class SegmentedAudioCapture: NSObject, SCStreamOutput, @unchecked 
     private var writers: [AudioSource: AudioSegmentWriter] = [:]
     private var finalizers: [(source: AudioSource, finalizer: SegmentFinalizer)] = []
     private var segmentCounts: [AudioSource: Int] = [:]
-    private var receivedSources: Set<AudioSource> = []
-    private var lastSampleDates: [AudioSource: Date] = [:]
+    private var generations: [AudioSource: Int] = [:]
+    private var lastSamples: [AudioSource: ContinuousClock.Instant] = [:]
+    private var lastSounds: [AudioSource: ContinuousClock.Instant] = [:]
+    // When a source was last opened, until something arrives from it.
+    private var waitingSince: [AudioSource: ContinuousClock.Instant] = [:]
     private var storedFailure: (any Error)?
     private var writerFailures: [AudioSource: any Error] = [:]
     private var acceptingSamples = true
+    private var hasBegun = false
     private var includedSources = Set([AudioSource.system, .microphone])
-    private var microphoneLevel: Float = 0
+    private var peakLevel: Float = 0
 
-    // RMS of the latest microphone buffer, for the notch's live indicator.
-    var currentMicrophoneLevel: Float {
-        statusLock.withLock { microphoneLevel }
+    // The loudest buffer (RMS) of either source since the last call, to tell
+    // a room that has gone quiet from one where people still talk.
+    func takePeakLevel() -> Float {
+        statusLock.withLock {
+            defer { peakLevel = 0 }
+            return peakLevel
+        }
     }
 
     init(
@@ -832,76 +861,96 @@ private final class SegmentedAudioCapture: NSObject, SCStreamOutput, @unchecked 
         self.failureHandler = failureHandler
     }
 
-    func stream(
-        _ stream: SCStream,
-        didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
-        of outputType: SCStreamOutputType
-    ) {
+    // Both sides start here. What arrives before that only shows that it does.
+    func begin() {
+        sampleQueue.sync { hasBegun = true }
+    }
+
+    // Called on the sample queue.
+    func receive(_ sampleBuffer: CMSampleBuffer, source: AudioSource) {
         guard CMSampleBufferDataIsReady(sampleBuffer),
               CMSampleBufferGetNumSamples(sampleBuffer) > 0,
-              let source = Self.source(for: outputType),
               acceptingSamples
         else { return }
 
+        let isIncluded = hasBegun && includedSources.contains(source)
+        let level = sampleBuffer.loudness ?? 0
         statusLock.withLock {
-            receivedSources.insert(source)
-            lastSampleDates[source] = .now
+            lastSamples[source] = .now
+            if level > 0 { lastSounds[source] = .now }
+            if isIncluded { peakLevel = max(peakLevel, level) }
         }
-        guard includedSources.contains(source), !hasWriterFailure(source) else { return }
-
-        if source == .microphone, let level = Self.rootMeanSquare(of: sampleBuffer) {
-            statusLock.withLock { microphoneLevel = level }
-        }
+        guard isIncluded, !hasWriterFailure(source) else { return }
 
         do {
             try append(sampleBuffer, source: source)
         } catch {
-            if source == .microphone {
-                microphoneWriterDidFail(error)
-            } else {
-                reportFailure(error)
+            writeDidFail(error, source: source)
+        }
+    }
+
+    // Sound arrived that can't be read.
+    func conversionFailed(_ source: AudioSource) {
+        writeDidFail(AudioCaptureError.sampleWriteFailed, source: source)
+    }
+
+    private func writeDidFail(_ error: any Error, source: AudioSource) {
+        if source == .microphone {
+            microphoneWriterDidFail(error)
+        } else {
+            reportFailure(error)
+        }
+    }
+
+    // MARK: - Changing an input
+
+    // Finishes what the source has delivered so far. Whatever its old input
+    // still hands over is late, and must neither open a new file nor make the
+    // new input look healthy.
+    func reset(_ source: AudioSource) {
+        sampleQueue.sync {
+            generations[source, default: 0] += 1
+            if let writer = writers.removeValue(forKey: source) {
+                finalizers.append((source, writer.beginFinish()))
+            }
+            statusLock.withLock {
+                lastSamples[source] = nil
+                lastSounds[source] = nil
+                writerFailures[source] = nil
+                waitingSince[source] = .now
             }
         }
     }
 
-    // Float32 PCM only, which is what ScreenCaptureKit delivers; anything
-    // else leaves the level where it was rather than guessing.
-    private static func rootMeanSquare(of sampleBuffer: CMSampleBuffer) -> Float? {
-        guard let format = CMSampleBufferGetFormatDescription(sampleBuffer),
-              let description = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
-              description.mFormatFlags & kAudioFormatFlagIsFloat != 0,
-              description.mBitsPerChannel == 32
-        else { return nil }
-
-        var blockBuffer: CMBlockBuffer?
-        var bufferList = AudioBufferList()
-        let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
-            sampleBuffer,
-            bufferListSizeNeededOut: nil,
-            bufferListOut: &bufferList,
-            bufferListSize: MemoryLayout<AudioBufferList>.size,
-            blockBufferAllocator: nil,
-            blockBufferMemoryAllocator: nil,
-            flags: 0,
-            blockBufferOut: &blockBuffer
-        )
-        guard status == noErr, let data = bufferList.mBuffers.mData else { return nil }
-        let count = Int(bufferList.mBuffers.mDataByteSize) / MemoryLayout<Float>.size
-        guard count > 0 else { return nil }
-        let samples = UnsafeBufferPointer(start: data.assumingMemoryBound(to: Float.self), count: count)
-        return vDSP.rootMeanSquare(samples)
+    // An input asks for this when it opens, and hands it back with each piece
+    // of sound.
+    func generation(of source: AudioSource) -> Int {
+        sampleQueue.sync { generations[source, default: 0] }
     }
 
+    func isCurrent(_ source: AudioSource, generation: Int) -> Bool {
+        dispatchPrecondition(condition: .onQueue(sampleQueue))
+        return acceptingSamples && generations[source, default: 0] == generation
+    }
+
+    // MARK: - Failures
+
     // The microphone is optional: a segment that cannot be written (an
-    // encoder rejecting the device's format, say) drops the microphone from
-    // this stream, not the recording. The health monitor sees the failure,
-    // restarts the stream once so the device is re-resolved, and degrades to
-    // call audio only if it fails again. Call-audio writer failures stay fatal.
+    // encoder rejecting the device's format, say) stops the microphone, not
+    // the recording. The health monitor sees the failure, opens it once more
+    // and goes on with call audio only if it fails again. Call-audio writer
+    // failures stay fatal.
     private func microphoneWriterDidFail(_ error: any Error) {
         writers[.microphone]?.cancel()
         writers[.microphone] = nil
         statusLock.withLock { writerFailures[.microphone] = error }
-        Self.logger.error("Microphone segment failed; dropping microphone until the stream restarts: \(error.localizedDescription, privacy: .public)")
+        // The description alone mostly says that the operation couldn't be
+        // completed.
+        let details = error as NSError
+        let cause = details.userInfo[NSUnderlyingErrorKey] as? NSError
+        Self.logger.error(
+            "Microphone segment failed; dropping the microphone until it's opened again: \(details.localizedDescription, privacy: .public) (\(details.domain, privacy: .public) \(details.code, privacy: .public), \(cause?.code ?? 0, privacy: .public))"
+        )
     }
 
     func writerFailure(for source: AudioSource) -> (any Error)? {
@@ -910,10 +959,6 @@ private final class SegmentedAudioCapture: NSObject, SCStreamOutput, @unchecked 
 
     private func hasWriterFailure(_ source: AudioSource) -> Bool {
         statusLock.withLock { writerFailures[source] != nil }
-    }
-
-    func clearWriterFailures() {
-        statusLock.withLock { writerFailures.removeAll() }
     }
 
     func setIncluded(_ included: Bool, source: AudioSource) {
@@ -931,7 +976,12 @@ private final class SegmentedAudioCapture: NSObject, SCStreamOutput, @unchecked 
     }
 
     func hasReceived(_ source: AudioSource) -> Bool {
-        statusLock.withLock { receivedSources.contains(source) }
+        statusLock.withLock { lastSamples[source] != nil }
+    }
+
+    // When something other than zeros last arrived.
+    func lastSound(from source: AudioSource) -> ContinuousClock.Instant? {
+        statusLock.withLock { lastSounds[source] }
     }
 
     // Waits for the first sample from a source. A stored writer failure is
@@ -939,33 +989,24 @@ private final class SegmentedAudioCapture: NSObject, SCStreamOutput, @unchecked 
     // optional microphone can be awaited without failing the recording.
     @discardableResult
     func waitForSamples(from source: AudioSource, timeout: TimeInterval, throwing: Bool = true) async throws -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
+        let deadline = ContinuousClock.now + .seconds(timeout)
+        while ContinuousClock.now < deadline {
             let (failure, ready) = statusLock.withLock {
-                (storedFailure, lastSampleDates[source] != nil)
+                (storedFailure, lastSamples[source] != nil)
             }
             if let failure { throw failure }
             if ready { return true }
-            try await Task.sleep(for: .milliseconds(100))
+            try await Task.sleep(for: .milliseconds(50))
         }
         if throwing { throw RecordingError.noAudioCaptured }
         return false
     }
 
+    // An input that was opened a moment ago gets the same time to deliver.
     func isStalled(_ source: AudioSource, maximumSilence: TimeInterval) -> Bool {
         statusLock.withLock {
-            guard let lastSampleDate = lastSampleDates[source] else { return true }
-            return Date().timeIntervalSince(lastSampleDate) > maximumSilence
-        }
-    }
-
-    // After a stream restart, give every source a fresh grace period instead
-    // of immediately reporting the gap the restart itself caused.
-    func resetStallClock() {
-        statusLock.withLock {
-            for source in [AudioSource.system, .microphone] where lastSampleDates[source] != nil {
-                lastSampleDates[source] = .now
-            }
+            guard let last = lastSamples[source] ?? waitingSince[source] else { return true }
+            return last.duration(to: .now) > .seconds(maximumSilence)
         }
     }
 
@@ -1051,22 +1092,10 @@ private final class SegmentedAudioCapture: NSObject, SCStreamOutput, @unchecked 
         acceptingSamples = false
         failureHandler(error)
     }
-
-    private static func source(for outputType: SCStreamOutputType) -> AudioSource? {
-        switch outputType {
-        case .audio:
-            return .system
-        case .microphone:
-            return .microphone
-        default:
-            return nil
-        }
-    }
 }
 
 private final class AudioSegmentWriter: @unchecked Sendable {
     private static let logger = Logger(subsystem: "com.chetangoel.MeetingRecorder", category: "Capture")
-
 
     private let segment: AudioSegment
     private let writer: AVAssetWriter
@@ -1088,9 +1117,9 @@ private final class AudioSegmentWriter: @unchecked Sendable {
             throw RecordingError.couldNotCreateRecording
         }
 
-        // ScreenCaptureKit stamps samples with the host clock, which is what
-        // lets segments from a restarted stream land at the right place on
-        // the shared timeline. Guard that assumption: a stamp far from host
+        // Both inputs stamp samples with the host clock, which is what lets
+        // segments from a reopened input land at the right place on the
+        // shared timeline. Guard that assumption: a stamp far from host
         // time would misplace minutes of audio, so fall back to host time.
         let presentationTime = CMSampleBufferGetPresentationTimeStamp(firstSample)
         let hostTime = CMClockGetTime(CMClockGetHostTimeClock())
@@ -1111,7 +1140,7 @@ private final class AudioSegmentWriter: @unchecked Sendable {
             channelCount: channelCount
         )
         Self.logger.info(
-            "\(source.rawValue, privacy: .public) segment \(index, privacy: .public): source \(streamDescription.mSampleRate, privacy: .public) Hz x\(streamDescription.mChannelsPerFrame, privacy: .public) -> \(String(describing: outputSettings[AVSampleRateKey] ?? 0), privacy: .public) Hz x\(channelCount, privacy: .public) @ \(String(describing: outputSettings[AVEncoderBitRateKey] ?? 0), privacy: .public) bps"
+            "\(source.rawValue, privacy: .public) segment \(index, privacy: .public): source \(streamDescription.mSampleRate, privacy: .public) Hz x\(streamDescription.mChannelsPerFrame, privacy: .public) (flags \(streamDescription.mFormatFlags, privacy: .public)) -> \(String(describing: outputSettings[AVSampleRateKey] ?? 0), privacy: .public) Hz x\(channelCount, privacy: .public) @ \(String(describing: outputSettings[AVEncoderBitRateKey] ?? 0), privacy: .public) bps"
         )
         var (writer, input) = try Self.makeWriter(url: url, outputSettings: outputSettings, sourceFormat: formatDescription)
         if !writer.startWriting() {
@@ -1159,10 +1188,10 @@ private final class AudioSegmentWriter: @unchecked Sendable {
         return (writer, input)
     }
 
-    // A writer is bound to the format of its first sample. Sample-rate
-    // changes are resampled, but a channel-count change (mono built-in mic
-    // swapped for a stereo interface mid-call) makes append fail and takes
-    // the whole recording down, so callers rotate to a new segment instead.
+    // A writer is bound to the format of its first sample. Nearly every change
+    // (a mono built-in mic swapped for a stereo interface mid-call) makes
+    // append fail and takes the whole recording down, so callers rotate to a
+    // new segment instead.
     func accepts(_ sampleBuffer: CMSampleBuffer) -> Bool {
         guard let format = CMSampleBufferGetFormatDescription(sampleBuffer) else { return true }
         return AudioFormatCompatibility.isCompatible(sourceFormat, format)
@@ -1215,16 +1244,13 @@ private final class AudioSegmentWriter: @unchecked Sendable {
 }
 
 private enum AudioCaptureError: LocalizedError {
-    case samplesStopped(AudioSource)
-    case streamLost(String)
+    case callLost(String)
     case writerBackpressure
     case sampleWriteFailed
 
     var errorDescription: String? {
         switch self {
-        case let .samplesStopped(source):
-            return "\(source.rawValue.capitalized) audio samples stopped arriving."
-        case let .streamLost(reason):
+        case let .callLost(reason):
             return "Audio capture stopped and could not be restarted: \(reason)"
         case .writerBackpressure:
             return "The audio writer stopped accepting samples."
@@ -1261,22 +1287,6 @@ private final class SegmentFinalizer: @unchecked Sendable {
         } else {
             self.result = result
             lock.unlock()
-        }
-    }
-}
-
-// MARK: - Displays
-
-extension NSScreen {
-    var displayID: CGDirectDisplayID? {
-        deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
-    }
-
-    // The MacBook's own panel, found by hardware flag rather than by name:
-    // localizedName is translated ("Integriertes Display", "内蔵ディスプレイ").
-    static var builtIn: NSScreen? {
-        screens.first { screen in
-            screen.displayID.map { CGDisplayIsBuiltin($0) != 0 } ?? false
         }
     }
 }
@@ -1385,15 +1395,53 @@ enum AACEncodingSettings {
     }
 }
 
+// MARK: - Loudness
+
+extension CMSampleBuffer {
+    // How loud this piece of sound is (RMS, from 0 to 1), or nil for a format
+    // this can't read. Some devices deliver every channel in a buffer of its
+    // own, so the loudest one counts.
+    var loudness: Float? {
+        guard let format = formatDescription?.audioStreamBasicDescription else { return nil }
+        return try? withAudioBufferList { buffers, _ in
+            buffers.compactMap { $0.rootMeanSquare(format) }.max()
+        }
+    }
+}
+
+private extension AudioBuffer {
+    func rootMeanSquare(_ format: AudioStreamBasicDescription) -> Float? {
+        guard let mData, mDataByteSize > 0 else { return nil }
+        let bytes = UnsafeRawBufferPointer(start: mData, count: Int(mDataByteSize))
+        switch (format.mFormatFlags & kAudioFormatFlagIsFloat != 0, format.mBitsPerChannel) {
+        case (true, 32):
+            return vDSP.rootMeanSquare(bytes.bindMemory(to: Float.self))
+        // Some microphones deliver whole numbers.
+        case (false, 16):
+            let samples = vDSP.integerToFloatingPoint(bytes.bindMemory(to: Int16.self), floatingPointType: Float.self)
+            return vDSP.rootMeanSquare(samples) / Float(Int16.max)
+        default:
+            return nil
+        }
+    }
+}
+
 // MARK: - Format compatibility
 
 enum AudioFormatCompatibility {
-    // Measured against AVAssetWriterInput: a different sample rate is
-    // converted transparently; a different channel count fails the write.
+    // Measured against AVAssetWriterInput: another number of channels fails
+    // the write, and so does another layout of the same ones, which some
+    // microphones change to right after they were opened. A different sample
+    // rate would be converted, but what came before it may have been written
+    // at the wrong speed. A new segment is in its place either way.
     static func isCompatible(_ current: CMFormatDescription, _ incoming: CMFormatDescription) -> Bool {
         guard let a = CMAudioFormatDescriptionGetStreamBasicDescription(current)?.pointee,
               let b = CMAudioFormatDescriptionGetStreamBasicDescription(incoming)?.pointee
         else { return true }
-        return a.mChannelsPerFrame == b.mChannelsPerFrame
+        return a.mSampleRate == b.mSampleRate
+            && a.mChannelsPerFrame == b.mChannelsPerFrame
+            && a.mFormatID == b.mFormatID
+            && a.mFormatFlags == b.mFormatFlags
+            && a.mBitsPerChannel == b.mBitsPerChannel
     }
 }

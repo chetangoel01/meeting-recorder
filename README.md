@@ -1,6 +1,6 @@
 # Meeting Recorder
 
-Meeting Recorder is a native macOS utility that detects meeting-client audio activity, records both sides of the call, and turns each meeting into an analyzed Markdown note: a speaker-attributed transcript plus an LLM-written summary, decisions, action items, and open questions, filed into folders. Its primary controls expand from the MacBook camera notch, or from the same spot at the top of the screen on Macs without one.
+Meeting Recorder is a native macOS utility that notices when a call starts, records both sides of it, and turns each meeting into a Markdown note: a speaker-attributed transcript plus an LLM-written summary, decisions, action items, and open questions, filed into folders. Its live controls expand beside the MacBook camera, or are a system Live Activity on macOS 27.3 and later.
 
 <p align="center">
   <img src="docs/screenshots/notch-prompt.png" width="560" alt="Notch prompt asking to record a detected Google Meet call"><br>
@@ -10,7 +10,7 @@ Meeting Recorder is a native macOS utility that detects meeting-client audio act
 
 The app icon uses the same visual language as the overlay: a light blue waveform wrapped around a coral recording dot on a warm, friendly background. The complete macOS icon set lives in the asset catalog.
 
-There is no bot participant, hosted backend, or subscription. The app stores the OpenRouter key in Keychain and keeps meeting audio locally until transcription succeeds. Transcription and analysis both run through the user's own OpenRouter key.
+There is no bot participant, hosted backend, or subscription. The app stores the OpenRouter key in Keychain and keeps meeting audio locally until transcription succeeds. Transcription and notes both run through the user's own OpenRouter account.
 
 ## Install
 
@@ -24,75 +24,98 @@ Later releases arrive with `brew upgrade meeting-recorder`.
 
 Or grab the latest signed and notarized DMG from [Releases](https://github.com/chetangoel01/meeting-recorder/releases), open it, and drag Meeting Recorder into Applications. If you launch it from the wrong place, the app offers to move itself.
 
-First launch: enter an [OpenRouter](https://openrouter.ai) API key in Settings, grant Microphone and Screen & System Audio Recording access, and optionally grant Calendar access so meetings are named from your calendar. Transcribing a one-hour meeting costs a few cents; the analysis pass costs well under a cent.
+The first time you open it, a welcome window explains what the app needs and asks for each thing when you press its button: the microphone, system audio, and your [OpenRouter](https://openrouter.ai) account, which you connect in the browser or with an API key. Calendar and notifications are optional. Transcribing a one-hour meeting costs a few cents, and writing its notes well under a cent. Settings shows the current estimate for the models you choose.
 
 ## Current scope
 
+**Noticing calls**
+
 - Detects Zoom, Microsoft Teams, Webex, and FaceTime native clients. Audio helper processes are folded into one stable client identity so a single call cannot queue duplicate prompts.
 - Treats sustained, simultaneous microphone and output activity in any installed web browser as a possible web meeting. Browser helper processes are mapped back to their host app; the device-level fallback is limited to the frontmost browser while it is also producing audio.
-- Optionally uses Google Meet, Zoom, Teams, Webex, and FaceTime calendar links as a backup prompt.
-- Displays Record, Stop, processing, completion, and recovery states around the camera notch.
-- Expands into narrow left and right wings around the physical notch instead of dropping a panel below it. Click the upward chevron during recording—or drag upward anywhere on the overlay—to tuck active controls away. Tucked mode keeps only the red recording light, microphone mute, and Stop; click the red light to restore the full controls. Processing states use a small handle.
-- On macOS 27.3 and later, the same prompt, recording controls and processing status run as a system Live Activity: in the Dynamic Island on MacBook Pros that have one, and in the menu bar on every other Mac. The camera overlay stays for earlier macOS, for anyone who turns **Show live controls as a Live Activity** off in Settings, and for the rare moment macOS won't start an activity (it normally has to be started while the app is in front).
-- Runs on Macs without a camera notch. Only the idle bar assumes one: **Rest at the camera notch when idle** in Settings turns it off, so nothing sits across the menu bar between meetings. Prompts, recording controls, processing, and error states are unchanged — they expand at the same place either way.
-- During recording, microphone and call-audio buttons independently include or exclude each source from the saved recording.
-- Captures system audio and microphone samples directly through ScreenCaptureKit, then writes independent two-minute M4A recovery chunks instead of relying on ScreenCaptureKit's recording-output wrapper.
+- Optionally asks when a calendar event with a Google Meet, Zoom, Teams, Webex, or FaceTime link begins, even before the call uses any audio. The event names the recording and lists who was there.
+- Follows the call it records. Twenty seconds after the call app has stopped using audio it asks whether to stop, and after two more quiet minutes without an answer it stops by itself. **Keep Recording** turns that off for the rest of the meeting.
+- Offers a second call that starts during a recording in the menu, where it can be recorded instead.
+
+**Live controls**
+
+- Shows the live moments beside the camera: the question, the recording with its time, microphone switch and Stop, the end of the call, and that the recording is saved. A running recording tucks itself to a red dot and the time, and opens while the pointer rests on it. Drag upward to tuck it right away, or to dismiss anything else.
+- On macOS 27.3 and later the same moments run as a system Live Activity: in the Dynamic Island on MacBook Pros that have one, and in the menu bar on every other Mac. Opened in the Dynamic Island, it also has a switch for the call audio. The overlay beside the camera stays for earlier macOS, for anyone who turns **Show a Live Activity** off in Settings, and for the times macOS won't start an activity (it normally has to be started while the app is in front).
+- Runs on Macs without a camera housing. The overlay is off there from the start, because the middle of the menu bar belongs to app menus. Notifications ask instead, or the overlay hangs from the top of the screen when **Ask at the Top of the Screen** is on.
+- The menu bar icon shows what the app is doing: a waveform at rest, in red while recording (with the time when nothing else on screen shows it), and filling up while a meeting is transcribed and its notes are written. It becomes a phone while a call waits for an answer, and has a warning when only you can fix something. The menu starts with what is happening now.
+- Starts and stops from Spotlight, Shortcuts, and Siri ("Start recording with Meeting Recorder"), and from a **Record Meeting** control in Control Center on macOS 27.3 and later, which can also be kept in the menu bar.
+
+**Recording**
+
+- Records what the other apps play through a Core Audio process tap, and your side from the microphone, each into two-minute M4A chunks that survive a crash. Your screen isn't involved, so macOS asks for system audio only and goes on showing notifications.
+- Each side reconnects by itself. Headphones that come or go in the middle of a call interrupt only the side that changed, and only for a moment.
+- The microphone and the call audio can each be left out of the recording while it runs.
+- Asks before quitting during a recording, and saves it without asking when the Mac logs out or shuts down.
+
+**Transcripts and notes**
+
 - Transcribes the microphone and call-audio tracks separately when both sides spoke, interleaving them turn by turn into timestamped **Me** / **Them** blocks using Whisper's segment timestamps (or at two-minute granularity when the model returns none). Chunks are uploaded as compact 16 kHz mono audio, several at a time. Near-silent chunks are dropped before upload so Whisper cannot hallucinate filler on them. Single-source recordings fall back to a plain combined transcript in eight-minute chunks.
-- Runs an LLM analysis pass after every transcription (optional, on by default): a detailed narrative summary, key details, decisions, action items, and open questions, plus a short title and a suggested folder. The notes prompt is fully editable in Settings — change the sections, tone, language, or detail level; titling and folder routing keep working regardless. Analysis failures degrade to a plain transcript; they never lose one.
-- Names meetings from the overlapping calendar event when Calendar access is granted, including attendees in the analysis context.
-- Stores each meeting as two Markdown files: the note (frontmatter + analysis) and a linked `.transcript.md` sibling, in `~/Library/Application Support/Meeting Recorder/Transcripts` with one subdirectory per folder. The library viewer switches between Notes and Transcript tabs. Notes created by older versions load unchanged.
-- Ships a Meeting Library window: folder sidebar, full-text search across titles, transcripts, and analysis, a tabbed note viewer, and context-menu filing (move between folders, create folders, trash). Meetings and folders can be renamed; deleting a folder moves its meetings to Unfiled instead of deleting them. Transcription and analysis run in a background queue, one meeting at a time: waiting, in-progress, and failed meetings appear as rows at the top of the list (failed ones with Retry), and the menu bar icon and menu reflect the queue. The queue survives a relaunch.
-- Regenerates notes on demand: after editing the prompt or switching models, choose Regenerate Notes from the toolbar or a meeting's context menu to re-run analysis in place. Failed analyses render as an error card with the retry one click away — the title and folder you chose are never overwritten.
-- Shows an info popover per meeting: recorded time, duration, source app, folder, calendar attendees, total OpenRouter cost, and Finder reveals for the note and kept audio.
-- Imports existing meetings: an audio file (any common format) runs through transcription and analysis; a `.txt`/`.md` transcript skips straight to analysis. Import from the menu bar, the button at the bottom of the library sidebar, File -> Import Meeting (Cmd-O), or by dropping a file onto the library window.
-- Keyboard-first library: Cmd-F focuses search, Cmd-1/Cmd-2 switch Notes/Transcript, and Delete moves the selected meeting to the Trash.
-- Optionally links an Obsidian vault: a "Meetings" symlink inside the vault points at the meeting library, so Obsidian's navigation, search, and backlinks work on the real notes - one source of truth, no exported copies that drift. Linked meetings get an Open in Obsidian action; a pre-existing exported-copies folder is moved aside, never deleted. (Symlinked folders don't sync to Obsidian mobile.)
+- Writes notes after every transcription (optional, on by default): a detailed narrative summary, key details, decisions, action items, and open questions, plus a short title and a folder. The instructions are fully editable in Settings: change the sections, tone, language, or detail level, and titles and folders keep working regardless. When the notes fail, the transcript is still there, with the reason and a way to try again.
+- Writes the notes of any meeting again after you changed the instructions or the model. The title and folder you chose are never overwritten.
+- Works in the background, one meeting at a time, and continues after a relaunch. A meeting that can't be finished says why, offers the step that fixes it (sign in, add credits, choose another model), and can be tried again.
+
+**The library**
+
+- Opens from the Dock, Finder, or Spotlight like any app, and has its icon in the Dock and its menus in the menu bar while it is open.
+- Lists what needs attention, what is in progress, and the finished meetings by day, with folders in the sidebar and full-text search across titles, transcripts, and notes.
+- Shows a meeting's notes or its transcript beside the list. Action items can be ticked, and the change is written to the note's file.
+- Shares and copies notes as formatted text, or copies them as Markdown.
+- Renames meetings and folders and moves meetings between folders. Deleting a folder moves its meetings to Unfiled instead of deleting them.
+- Takes a meeting that needs no transcript off the list and leaves its audio alone (**Remove and Keep Audio**). Finder shows where it is, and importing it brings the meeting back.
+- Shows the recorded time, length, source app, folder, attendees, and total OpenRouter cost of a meeting behind its Info button.
+- Imports existing meetings: an audio or video file runs through transcription and notes; a `.txt` or `.md` transcript goes straight to its notes. Import from the menu bar, the button at the bottom of the sidebar, File > Import Meeting (Cmd-O), or by dropping files onto the window.
+- Works from the keyboard: Cmd-N starts a recording, Cmd-F searches, Cmd-1 and Cmd-2 switch between notes and transcript, and Delete moves the selected meeting to the Trash.
+
+**Files**
+
+- Stores each meeting as two Markdown files: the note (frontmatter and notes) and a linked `.transcript.md` sibling, in `~/Library/Application Support/Meeting Recorder/Transcripts` with one subdirectory per folder. Notes created by older versions load unchanged.
+- Optionally links an Obsidian vault: a "Meetings" symlink inside the vault points at the meeting library, so Obsidian's navigation, search, and backlinks work on the real notes, with one source of truth and no exported copies that drift. Linked meetings get an Open in Obsidian action; a pre-existing exported-copies folder is moved aside, never deleted. (Symlinked folders don't sync to Obsidian mobile.)
 - Retains source audio after any recording or transcription failure.
 
 ## Requirements
 
-- macOS 15 or later. The app is being developed and tested on macOS 27 Golden Gate beta.
-- Xcode 26 or later.
-- An OpenRouter API key with access to a speech-to-text model.
+- macOS 15 or later. The Live Activity and the Control Center control need macOS 27.3.
+- Xcode 27.3 or later to build it, for the macOS 27.3 SDK.
+- An OpenRouter account with credits.
 
-The default transcription model is `openai/whisper-large-v3` and the default analysis model is `deepseek/deepseek-v4-pro` (verified against OpenRouter's live model list; roughly $0.44/M input tokens, well under a cent per meeting). Both identifiers are editable in Settings; if OpenRouter renames a model, the failure surfaces in the note's analysis section and the fix is updating the Settings field.
+The default transcription model is `openai/whisper-large-v3` and the default model for notes is `deepseek/deepseek-v4-pro`. Settings lists OpenRouter's current models with what each costs per hour of meeting. If OpenRouter withdraws the chosen model, the meeting says so and offers **Choose a Model…**.
 
 ## Build and run
 
 1. Open `MeetingRecorder.xcodeproj` in Xcode.
 2. Select the MeetingRecorder scheme and your Mac as the destination.
-3. The project uses the owner's Apple Development team so macOS privacy grants persist across local updates. Choose your own Development Team under Signing & Capabilities if you build it on another account.
+3. The project uses the owner's Apple Development team so macOS privacy grants persist across local updates. Choose your own Development Team under Signing & Capabilities if you build it on another account. A build without a team records like any other, but macOS doesn't run its actions in Spotlight and Shortcuts or its control in Control Center.
 4. Build and run.
-5. Enter your OpenRouter API key in Settings.
-6. Grant Microphone and Screen & System Audio Recording access. Settings includes shortcuts to the matching macOS Privacy panes if a request was previously denied.
-7. If calendar backup is enabled, grant Calendar access from the Reliability section.
-8. Restart the app if macOS requests it after screen-recording permission is granted.
-9. Keep Launch at login enabled so meeting detection is always running.
+5. Follow the welcome window. A permission that was refused before opens the matching pane in System Settings instead.
+6. Leave **Open at Login** on so meeting detection is always running.
 
-The notch prompt appears when a supported native client starts audio activity or when a browser has sustained microphone and output activity. Choose **Not a meeting** to suppress the prompt until that audio session ends.
+The question appears when a supported native client starts audio activity, when a browser has sustained microphone and output activity, or when a calendar event with a call link begins. **Don't Record** answers it until that call ends.
 
-For browser meetings, the app now waits for both microphone activity and sustained browser output. Calendar backup remains important for meetings that begin muted or before another participant speaks.
+A browser meeting that begins muted, or before anyone else speaks, is only noticed once both microphone and output are active. The calendar covers those.
 
 ## Privacy and consent
 
-The app never records automatically. A visible red recording light remains at the notch until recording stops, including in the tucked recording state. You are responsible for obtaining any consent required in your location and by the meeting participants.
+The app never records automatically. While it records, the menu bar icon is a red waveform, and the overlay or the Live Activity shows a red light, also when it is tucked away. You are responsible for obtaining any consent required in your location and by the meeting participants.
 
-Audio and transcripts stay on this Mac except for audio chunks sent to OpenRouter for transcription. Audio is deleted after a successful transcript unless **Keep audio after successful transcription** is enabled.
+Recordings and notes stay on this Mac, except for the audio sent to OpenRouter for transcription and the transcript sent there for the notes. The audio is deleted once it is transcribed unless **Keep Audio** is on. The OpenRouter key is kept in the Keychain. Signing in uses OpenRouter's own page in your browser, and the key it returns goes straight into the Keychain.
 
 ## Reliability behavior
 
-- If recording succeeds but the API key is missing, the audio is retained and the notch offers Retry.
-- If OpenRouter or the network fails, the audio is retained and can be retried.
-- The notch does not enter Recording until both microphone and system-audio sample flow is verified. If either stream or the file writer stops during a meeting, recording stops with a visible error and keeps the completed audio chunks.
+- A meeting that can't be transcribed keeps its audio and stays in the library under Needs Attention with the reason, in the menu, and as a notification. Adding a working key continues the meetings that failed because of the old one.
+- The app does not show a recording until the call's audio arrives. If one side goes missing later, the recording goes on with the other, says so, and picks the missing one up again when it's back. If both are gone, what was recorded until then is kept and you decide whether to transcribe it.
+- macOS doesn't tell an app that it may not record system audio. The app just receives silence, like in a call where nobody speaks. So when nothing has been heard, Meeting Recorder plays a tone too low and too quiet to notice and checks that it arrives. If it doesn't, the recording says so right away and offers the setting that helps.
 - Before transcription, the span of audio actually captured is checked against the visible recording timer. A silent early cutoff is reported as a failure instead of being uploaded as if it were complete.
 - If the captured chunks cannot be merged into one file, every chunk is kept and the next launch recovers the whole meeting.
-- Recording is never blocked by processing. As soon as a stopped meeting's audio is saved, the notch is free for the next prompt or recording while the previous meeting transcribes in the background. Detections that arrive during the few seconds of saving are queued, and dropped if that call ends first.
-- Dismissing a failure on the notch only clears the notch: the failed meeting stays in the library with Retry, and its audio stays on disk.
-- Calendar backup covers supported meeting links when a browser or native client has not yet opened its microphone. Calendar and audio detections for the same active call are coalesced instead of queuing a second prompt.
-- Calendar monitoring resumes when access is granted in System Settings, and unsaved EventKit entries are deduplicated so they cannot re-prompt every polling interval.
-- Manual recording is always available from the menu-bar item.
+- Recording is never blocked by processing. As soon as a stopped meeting's audio is saved, the next one can be recorded while it transcribes in the background. A call that starts during those few seconds is asked about right after.
+- Calendar and audio detections for the same call are one question, not two, and an answered event isn't asked about again when its call starts.
+- A new OpenRouter key is checked before it is saved. One that can't be checked, for example without a connection, is saved anyway.
+- Recordings can always be started by hand, and take the name of the call that is going on.
 - Saved transcript duration comes from the finalized recording itself, excluding upload and transcription time.
-- Turning the Mac's speaker volume down or using headphones does not remove call audio from the capture stream. Muting or pausing the meeting's incoming audio at its source does; use the speaker button in Meeting Recorder when you intentionally want to exclude call audio from the saved file.
+- Turning the Mac's speaker volume down or using headphones does not remove call audio from the capture stream. Muting or pausing the meeting's incoming audio at its source does; turn **Call Audio** off in the menu when you want to leave it out on purpose.
 
 ## Development
 
@@ -108,16 +131,17 @@ Run the focused test suite with:
 xcodebuild test -project MeetingRecorder.xcodeproj -scheme MeetingRecorder -destination 'platform=macOS'
 ```
 
+Its recordings use made-up sound. The check on GitHub also runs `scripts/test-sound.py`, which records what another program plays with the built app and measures the files. It changes who may record sound on the Mac it runs on, so it refuses to run anywhere else.
+
 ## Releasing
 
-Bump `CFBundleShortVersionString` in `MeetingRecorder/Resources/Info.plist`, commit, then run `./scripts/release.sh`. The script archives with Developer ID signing, notarizes and staples, builds the styled DMG, tags the version, publishes a GitHub release with the DMG attached, and bumps the cask in [chetangoel01/homebrew-tap](https://github.com/chetangoel01/homebrew-tap). Pass `--no-publish` to stop after the DMG. Requires the `meeting-recorder` notarytool keychain profile, `create-dmg`, and an authenticated `gh` CLI.
+Bump `CFBundleShortVersionString` in `MeetingRecorder/Resources/Info.plist` and `MeetingRecorderLiveActivity/Info.plist`, commit, then run `./scripts/release.sh`. The script archives with Developer ID signing, notarizes and staples, builds the styled DMG, tags the version, publishes a GitHub release with the DMG attached, and bumps the cask in [chetangoel01/homebrew-tap](https://github.com/chetangoel01/homebrew-tap). Pass `--no-publish` to stop after the DMG. Requires the `meeting-recorder` notarytool keychain profile, `create-dmg`, and an authenticated `gh` CLI.
 
 ## Known limitations
 
 - Browser detection requires simultaneous input and output, so a meeting that starts completely silent may rely on its calendar prompt or appear only when call audio begins.
-- Recording includes all system audio playing on the selected display while capture is active. This avoids missing browser helper-process audio, but unrelated app sounds during the meeting can be included.
+- A recording includes everything that plays on the Mac while it runs. This avoids missing the helper processes browsers play their calls from, but the sounds of other apps can be included.
 - If the app or Mac crashes mid-recording, the next launch finalizes the earlier two-minute chunks and runs them through the normal pipeline. The chunk that was still open at the crash is usually lost.
-- Golden Gate is beta software. Audio-process behavior should be retested after each major beta update.
 
 ## License
 

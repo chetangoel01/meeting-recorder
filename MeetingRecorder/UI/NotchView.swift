@@ -1,6 +1,9 @@
 import AppKit
 import SwiftUI
 
+// The overlay beside the camera. It shows what is going on live: a meeting to
+// answer for, a running recording, and what stands in its way. Progress and
+// results are in the menu bar, notifications and the library.
 struct NotchView: View {
     @ObservedObject var model: AppModel
     let geometry: NotchGeometry
@@ -12,6 +15,10 @@ struct NotchView: View {
     // The size the shape last settled at, to tell growing from shrinking.
     @State private var settledArea: CGFloat = 0
     @State private var hasTuckedOnce = false
+    // The time has hours in it, so the shape gives it more room.
+    @State private var isPastFirstHour = false
+    // The pointer has been on the overlay since something went missing.
+    @State private var hasSeenProblem = false
 
     // Pure black, so the panel and the camera housing read as one surface
     // instead of the housing showing through as a darker blob.
@@ -42,8 +49,8 @@ struct NotchView: View {
 
         ZStack {
             Group {
-                if model.notchCollapsed, !displayedPhase.isIdle {
-                    collapsedContent
+                if isTucked {
+                    tuckedContent
                 } else {
                     content
                 }
@@ -75,11 +82,18 @@ struct NotchView: View {
             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
             if isRecording { hasTuckedOnce = false }
         }
+        .onChange(of: model.sides) { before, sides in
+            if sides.hasNewProblem(since: before) { hasSeenProblem = false }
+        }
+        .onChange(of: hover.isHovering) { _, isHovering in
+            if isHovering { hasSeenProblem = true }
+        }
+        .task(id: moment?.startedAt) { await watchForFirstHour() }
         .task(id: TuckState(
-            recording: model.phase.isRecording,
-            collapsed: model.notchCollapsed,
+            canTuck: moment?.canTuck == true,
+            tucked: model.notchCollapsed,
             hovering: hover.isHovering,
-            warning: model.recordingWarning != nil
+            unseenProblem: hasUnseenProblem
         )) { await tuckRecordingIfSettled() }
         .simultaneousGesture(dismissGesture)
         .preferredColorScheme(.dark)
@@ -87,18 +101,30 @@ struct NotchView: View {
         // AppKit would draw every system control in its inactive, greyed-out
         // look. The overlay is always the active surface while it shows.
         .environment(\.controlActiveState, .key)
-        .accessibilityHint(model.phase.isIdle ? "" : "Drag upward to tuck into the notch")
     }
 
     // While the panel comes back on screen the shape is held at rest on the
     // housing for a frame, so it grows out of the camera instead of being
     // laid out at full size from wherever the canvas first was.
-    private var displayedPhase: RecorderPhase {
-        hover.holdsAtRest ? .idle : model.phase
+    private var moment: LiveMoment? {
+        hover.holdsAtRest ? nil : model.liveMoment
+    }
+
+    private var isTucked: Bool {
+        model.notchCollapsed && moment?.canTuck == true
+    }
+
+    private var hasUnseenProblem: Bool {
+        model.sides.hasProblem && !hasSeenProblem
     }
 
     private var targetSize: CGSize {
-        NotchLayout.size(for: displayedPhase, collapsed: model.notchCollapsed, geometry: geometry)
+        NotchLayout.size(
+            for: moment,
+            tucked: model.notchCollapsed,
+            geometry: geometry,
+            pastFirstHour: isPastFirstHour
+        )
     }
 
     // Growing gets a spring with a little overshoot, like Dynamic Island;
@@ -144,25 +170,23 @@ struct NotchView: View {
     }
 
     // Which layout is on screen; a change swaps content with a transition.
-    // Values that tick inside one layout (the timer, progress) are not part
-    // of it, so they update in place.
+    // What changes inside one layout (the timer, the microphone) isn't part
+    // of it, so it updates in place.
     private var contentKey: String {
-        let collapsed = model.notchCollapsed && !displayedPhase.isIdle
-        switch displayedPhase {
-        case .idle: return "idle"
-        case let .prompt(candidate): return "prompt-\(candidate.id)"
-        case .preparing: return "preparing"
-        case .recording: return collapsed ? "recording-tucked" : "recording"
-        case .saving: return collapsed ? "handle" : "saving"
-        case .transcribing: return collapsed ? "handle" : "transcribing"
-        case .analyzing: return collapsed ? "handle" : "analyzing"
-        case let .completed(record): return "completed-\(record.id)"
-        case .failed: return "failed"
+        switch moment {
+        case nil: "rest"
+        case let .question(candidate): "question-\(candidate.id)"
+        case .starting: "starting"
+        case .recording: isTucked ? "recording-tucked" : "recording"
+        case .callEnded: "call-ended"
+        case .saving: "saving"
+        case .saved: "saved"
+        case .cannotRecord: "cannot-record"
         }
     }
 
     private var topInset: CGFloat {
-        NotchLayout.topInset(for: displayedPhase, geometry: geometry)
+        NotchLayout.topInset(for: moment, geometry: geometry)
     }
 
     // On the camera-pill Macs and on screens without a housing every state
@@ -185,35 +209,36 @@ struct NotchView: View {
     private var wingInset: CGFloat { geometry.floats ? 8 : 10 }
 
     private var cornerRadius: CGFloat {
-        if displayedPhase.isIdle { return 10 }
+        if moment == nil { return 10 }
         // Concentric with the 26 pt controls inset 7 pt from the edge.
-        return model.notchCollapsed ? 12 : 20
+        return isTucked ? 12 : 20
     }
 
     @ViewBuilder
     private var content: some View {
-        switch displayedPhase {
-        case .idle:
+        switch moment {
+        case nil:
             EmptyView()
 
-        case let .prompt(candidate):
+        case let .question(candidate):
             wingLayout {
-                // Dynamic Island proportions: who on the left, the answer on
-                // the right. The Record button asks the question itself.
+                // Who or what on the left, the answer on the right. The
+                // Record button asks the question itself. The app's icon
+                // says where the call is, so the name gets both lines.
                 HStack(spacing: 7) {
                     sourceIcon(candidate)
-                    Text(Self.serviceName(candidate.appName))
-                        .font(.callout.weight(.semibold))
+                    Text(candidate.name)
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(primaryText)
-                        .lineLimit(1)
-                        .fixedSize()
+                        .lineLimit(geometry.inlineBar ? 1 : 2)
+                        .multilineTextAlignment(.leading)
                 }
-                .help("Record this meeting?")
+                .help(candidate.name)
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Record this meeting? \(candidate.appName)")
+                .accessibilityLabel("Record this meeting? \(candidate.name)")
             } right: {
                 HStack(spacing: 6) {
-                    iconButton("Not a Meeting", systemImage: "xmark", action: model.dismissPrompt)
+                    iconButton("Don’t Record", systemImage: "xmark", action: model.dismissPrompt)
                     MeetingActivityButton(
                         title: "Record",
                         systemImage: "record.circle",
@@ -225,215 +250,166 @@ struct NotchView: View {
                     .controlSize(.small)
                     .help("Record")
                 }
+                .fixedSize()
             }
 
-        case let .preparing(candidate):
-            processingLayout(title: "Starting", detail: candidate.appName, progress: nil)
+        case let .starting(candidate):
+            workingLayout(title: "Starting", detail: candidate.name)
 
-        case let .recording(session):
+        case let .recording(session, sides):
             wingLayout {
-                    // The whole left wing tucks the controls away: the
-                    // dot and timer stay visible beside the camera.
-                    Button(action: model.collapseOrDismissNotch) {
-                        HStack(spacing: 6) {
-                            RecordingDot(color: recordingColor)
-                            elapsedText(since: session.startedAt, font: .body.weight(.semibold))
-                            if let warning = model.recordingWarning {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(warningColor)
-                                    .help(warning)
-                            }
-                        }
-                        .contentShape(Rectangle())
+                // The whole left wing tucks the controls away: the dot and
+                // timer stay visible beside the camera.
+                Button(action: model.collapseOrDismissNotch) {
+                    HStack(spacing: 6) {
+                        RecordingDot(color: recordingColor)
+                        elapsedText(since: session.startedAt, font: .body.weight(.semibold))
                     }
-                    .buttonStyle(.plain)
-                    .help("Tuck recording controls")
-                    .accessibilityLabel("Recording, \(session.candidate.appName). Tuck controls")
-                } right: {
-                    HStack(spacing: 5) {
-                        sourceToggle(
-                            "Microphone",
-                            systemImage: model.microphoneIncluded ? "mic.fill" : "mic.slash.fill",
-                            isIncluded: model.microphoneIncluded,
-                            action: model.toggleMicrophoneIncluded
-                        )
-                        // Call audio stays in the menu bar menu; the island
-                        // keeps the two controls a call actually needs.
-                        stopButton
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Hide Controls")
+                .accessibilityLabel("Recording, \(session.name). Hide controls")
+            } right: {
+                HStack(spacing: 5) {
+                    // Switching off call audio stays in the menu and in the
+                    // Live Activity, which has the room. Beside the camera are
+                    // the two controls a call actually needs, and what's wrong.
+                    if sides.callAudio.hasProblem {
+                        callAudioProblem(sides.callAudio)
                     }
+                    if sides.microphone.hasProblem {
+                        problem("Microphone", "microphone.slash.fill", sides.microphone.note)
+                    } else {
+                        microphoneToggle(sides.microphone)
+                    }
+                    stopButton
+                }
+                .fixedSize()
             }
 
-        case .saving:
-            processingLayout(title: "Saving", detail: model.capturingSourceName ?? "audio", progress: nil)
+        case let .callEnded(session):
+            wingLayout {
+                HStack(spacing: 7) {
+                    RecordingDot(color: recordingColor)
+                    twoLines("Call ended", "Stop recording?")
+                }
+                .help(session.name)
+                .accessibilityElement(children: .combine)
+            } right: {
+                HStack(spacing: 6) {
+                    iconButton("Keep Recording", systemImage: "xmark", action: model.keepRecording)
+                    primaryButton("Stop", systemImage: "stop.fill", tint: recordingColor, action: model.stopRecording)
+                }
+                .fixedSize()
+            }
 
-        case .analyzing:
-            processingLayout(title: "Writing notes", detail: runningJobDetail ?? "", progress: nil)
+        case let .saving(session):
+            workingLayout(title: "Saving", detail: session.name)
 
-        case let .transcribing(progress):
-            processingLayout(
-                title: "Transcribing",
-                detail: "\(Int(progress * 100))%",
-                progress: progress
-            )
-
-        case let .completed(record):
+        case let .saved(next):
             wingLayout {
                 HStack(spacing: 7) {
                     SavedCheck(color: successColor)
-                    Text("Notes saved")
+                    Text("Saved")
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(primaryText)
                         .lineLimit(1)
                 }
-                .help(record.title)
             } right: {
-                HStack(spacing: 5) {
-                    iconButton("Copy Transcript", systemImage: "doc.on.doc") { model.copyTranscript(record) }
-                    iconButton("Dismiss", systemImage: "xmark", action: model.dismissStatus)
-                }
+                // It goes on in the background, and a notification says
+                // when it's done.
+                Text(next)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(secondaryText)
+                    .lineLimit(1)
             }
+            .accessibilityElement(children: .combine)
 
-        case let .failed(message, audioURL):
+        case let .cannotRecord(problem):
             wingLayout {
                 HStack(spacing: 7) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(warningColor)
-                    let summary = Self.failureSummary(message)
-                    TextStack(oneLine: geometry.inlineBar) {
-                        Text(summary.title)
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(primaryText)
-                        // One short line that never pushes the panel wider;
-                        // the full error is in the tooltip and the library.
-                        Text(summary.detail)
-                            .font(.subheadline)
-                            .foregroundStyle(secondaryText)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
+                        .accessibilityHidden(true)
+                    twoLines(problem.shortTitle, problem.shortDetail)
                 }
-                .help(message)
+                .help(problem.explanation)
+                .accessibilityElement(children: .combine)
+                .accessibilityHint(problem.explanation)
             } right: {
                 HStack(spacing: 5) {
-                    if Self.isAPIKeyProblem(message) {
-                        primaryButton("Settings", systemImage: "key.fill") {
-                            model.openSettings()
-                        }
-                    } else if audioURL != nil {
-                        primaryButton(
-                            "Retry",
-                            systemImage: "arrow.clockwise",
-                            action: model.retryTranscription
-                        )
-                    }
-                    if let audioURL {
-                        iconButton("Show audio", systemImage: "waveform") {
-                            model.revealAudio(audioURL)
-                        }
-                    }
                     iconButton("Dismiss", systemImage: "xmark", action: model.dismissStatus)
+                    if let fix = problem.fix {
+                        primaryButton("Allow…", systemImage: "lock.open.fill", tint: actionColor) {
+                            model.fix(fix)
+                        }
+                        .accessibilityLabel(fix.title)
+                    }
                 }
+                .fixedSize()
             }
         }
     }
 
+    // The tucked recording keeps only proof of capture beside the camera: a
+    // live dot on one side and the elapsed time on the other, plus the side
+    // of the call that isn't part of it. Hovering or clicking brings back the
+    // controls.
     @ViewBuilder
-    private var collapsedContent: some View {
-        if model.phase.isRecording {
-            compactRecordingContent
-        } else {
-            collapsedHandle
-        }
-    }
-
-    // The tucked recording keeps only proof of capture beside the camera:
-    // a live dot on one side and the elapsed time on the other. Hovering
-    // or clicking brings back mic, call audio and stop.
-    private var compactRecordingContent: some View {
-        wingLayout {
-            RecordingDot(color: recordingColor)
-        } right: {
-            if case let .recording(session) = model.phase {
+    private var tuckedContent: some View {
+        if case let .recording(session, sides) = moment {
+            wingLayout {
+                HStack(spacing: 4) {
+                    RecordingDot(color: recordingColor)
+                    if let symbol = sides.missingSymbol {
+                        Image(systemName: symbol)
+                            .font(.caption)
+                            .foregroundStyle(sides.hasProblem ? AnyShapeStyle(warningColor) : AnyShapeStyle(primaryText))
+                    }
+                }
+            } right: {
                 elapsedText(since: session.startedAt, font: .callout.weight(.semibold))
             }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: model.expandNotch)
+            .help("Show Controls")
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(["Recording", sides.missing, "Show controls"].compactMap(\.self).joined(separator: ". "))
+            .accessibilityAddTraits(.isButton)
         }
-        .contentShape(Rectangle())
-        .onTapGesture(perform: model.expandNotch)
-        .help("Show recording controls")
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Recording. Show controls")
-        .accessibilityAddTraits(.isButton)
-    }
-
-    private var collapsedHandle: some View {
-        VStack(spacing: 0) {
-            Spacer()
-            Capsule()
-                .fill(.tertiary)
-                .frame(width: 34, height: 3)
-                .padding(.bottom, 2)
-        }
-        .contentShape(Rectangle())
-        .onTapGesture(perform: model.expandNotch)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Show Meeting Recorder")
-        .accessibilityAddTraits(.isButton)
     }
 
     private struct TuckState: Equatable {
-        var recording: Bool
-        var collapsed: Bool
+        var canTuck: Bool
+        var tucked: Bool
         var hovering: Bool
-        var warning: Bool
+        var unseenProblem: Bool
     }
 
     private func tuckRecordingIfSettled() async {
-        guard model.phase.isRecording else { return }
+        guard moment?.canTuck == true else { return }
         if model.notchCollapsed {
             guard hover.isHovering else { return }
             try? await Task.sleep(for: Self.hoverExpandDelay)
             guard !Task.isCancelled, hover.isHovering else { return }
             model.expandNotch()
         } else {
-            // A warning stays open until it is read and the pointer leaves.
-            guard !hover.isHovering, model.recordingWarning == nil else { return }
+            // What's missing stays in view until someone has looked.
+            guard !hover.isHovering, !hasUnseenProblem else { return }
             try? await Task.sleep(for: hasTuckedOnce ? Self.peekTuckDelay : Self.autoTuckDelay)
-            guard !Task.isCancelled, model.phase.isRecording, !model.notchCollapsed else { return }
+            guard !Task.isCancelled, moment?.canTuck == true, !model.notchCollapsed else { return }
             hasTuckedOnce = true
             model.collapseOrDismissNotch()
         }
     }
 
-    private var runningJobDetail: String? {
-        model.processingQueue.running?.title
-    }
-
-    // "Google Meet in Arc" → "Google Meet": the app icon beside it already
-    // names the browser.
-    nonisolated static func serviceName(_ appName: String) -> String {
-        guard let range = appName.range(of: " in ", options: .backwards) else { return appName }
-        return String(appName[..<range.lowerBound])
-    }
-
-    // Raw errors are long and technical; the notch has room for a few words.
-    nonisolated static func failureSummary(_ message: String) -> (title: String, detail: String) {
-        let lowered = message.lowercased()
-        if lowered.contains("401") || lowered.contains("unauthorized") {
-            return ("API key rejected", "Update it in Settings")
-        }
-        if lowered.contains("api key") {
-            return ("No API key", "Add one in Settings")
-        }
-        let firstSentence = message
-            .split(whereSeparator: { ".\n".contains($0) })
-            .first
-            .map { $0.trimmingCharacters(in: .whitespaces) } ?? message
-        return ("Needs attention", firstSentence)
-    }
-
-    nonisolated static func isAPIKeyProblem(_ message: String) -> Bool {
-        let lowered = message.lowercased()
-        return lowered.contains("api key") || lowered.contains("401")
+    private func watchForFirstHour() async {
+        isPastFirstHour = moment?.isPastFirstHour() ?? false
+        guard !isPastFirstHour, let start = moment?.startedAt else { return }
+        try? await Task.sleep(for: .seconds(start.timeIntervalSinceNow + 3_600))
+        guard !Task.isCancelled else { return }
+        isPastFirstHour = true
     }
 
     // The shape follows the pointer one to one upward and resists downward,
@@ -464,7 +440,7 @@ struct NotchView: View {
                 .padding(.leading, wingInset)
 
             Color.clear
-                .frame(width: geometry.centerGap(for: displayedPhase))
+                .frame(width: geometry.centerGap(for: moment))
                 .accessibilityHidden(true)
 
             right()
@@ -498,28 +474,17 @@ struct NotchView: View {
         return NSWorkspace.shared.icon(forFile: url.path)
     }
 
-    // Processing states balance around the camera: progress and what is
-    // happening on the left, the one detail worth a glance on the right.
-    private func processingLayout(title: String, detail: String, progress: Double?) -> some View {
+    // The two short states around a recording balance around the camera:
+    // what is happening on the left, which meeting on the right.
+    private func workingLayout(title: String, detail: String) -> some View {
         wingLayout {
             HStack(spacing: 7) {
                 // NSProgressIndicator ignores tint and is near-invisible on
-                // black, so progress uses the system Gauge (which honours
-                // tint) and the SF Symbol activity indicator.
-                Group {
-                    if let progress {
-                        Gauge(value: progress) { EmptyView() }
-                            .gaugeStyle(.accessoryCircularCapacity)
-                            .tint(actionColor)
-                            .scaleEffect(0.3)
-                            .frame(width: 16, height: 16)
-                    } else {
-                        Image(systemName: "progress.indicator")
-                            .foregroundStyle(actionColor)
-                            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
-                    }
-                }
-                .accessibilityHidden(true)
+                // black, so this is the SF Symbol activity indicator.
+                Image(systemName: "progress.indicator")
+                    .foregroundStyle(actionColor)
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
+                    .accessibilityHidden(true)
                 Text(title)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(primaryText)
@@ -528,12 +493,25 @@ struct NotchView: View {
             }
         } right: {
             Text(detail)
-                .font(.subheadline.weight(.medium).monospacedDigit())
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(secondaryText)
-                .lineLimit(1)
-                .contentTransition(.numericText())
+                .lineLimit(geometry.inlineBar ? 1 : 2)
+                .multilineTextAlignment(.trailing)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func twoLines(_ title: String, _ detail: String) -> some View {
+        TextStack(oneLine: geometry.inlineBar) {
+            Text(title)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(primaryText)
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(secondaryText)
+        }
+        .lineLimit(1)
+        .truncationMode(.tail)
     }
 
     // The system's own live timer text: it ticks without a timeline and
@@ -542,6 +520,10 @@ struct NotchView: View {
         Text(start, style: .timer)
             .font(font.monospacedDigit())
             .foregroundStyle(primaryText)
+            // On its own line whatever its length: the wing grows after an
+            // hour instead.
+            .lineLimit(1)
+            .fixedSize()
     }
 
     // All controls are system buttons: bordered (Liquid Glass on macOS 26)
@@ -550,20 +532,14 @@ struct NotchView: View {
     private func primaryButton(
         _ label: String,
         systemImage: String,
+        tint: Color,
         action: @escaping () -> Void
     ) -> some View {
         Button(label, systemImage: systemImage, action: action)
-            .modifier(SystemButtonStyle(prominent: true, tint: actionColor))
+            .modifier(SystemButtonStyle(prominent: true, tint: tint))
             .buttonBorderShape(.capsule)
             .controlSize(.small)
             .help(label)
-    }
-
-    private func actionButton(_ label: String, action: @escaping () -> Void) -> some View {
-        Button(label, action: action)
-            .modifier(SystemButtonStyle(prominent: false))
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
     }
 
     private func iconButton(
@@ -581,14 +557,12 @@ struct NotchView: View {
 
     // A real toggle in button style: on and off states, and the accessibility
     // value, come from the system.
-    private func sourceToggle(
-        _ label: String,
-        systemImage: String,
-        isIncluded: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Toggle(isOn: Binding(get: { isIncluded }, set: { _ in action() })) {
-            Label(label, systemImage: systemImage)
+    private func microphoneToggle(_ microphone: MicrophoneState) -> some View {
+        Toggle(isOn: Binding(
+            get: { microphone != .off },
+            set: { _ in model.toggleMicrophoneIncluded() }
+        )) {
+            Label("Microphone", systemImage: microphone == .off ? "microphone.slash.fill" : "microphone.fill")
                 .contentTransition(.symbolEffect(.replace))
         }
         .toggleStyle(.button)
@@ -596,7 +570,34 @@ struct NotchView: View {
         .modifier(SystemButtonStyle(prominent: false))
         .buttonBorderShape(.circle)
         .controlSize(.small)
-        .help(isIncluded ? "\(label) is recorded" : "\(label) is not recorded")
+        .help(microphone.note ?? "Your voice is being recorded")
+    }
+
+    // The problem shows where the microphone is, in place of a button that
+    // would still claim to be on.
+    private func problem(_ name: String, _ symbol: String, _ note: String?) -> some View {
+        Image(systemName: symbol)
+            .font(.caption.weight(.bold))
+            .foregroundStyle(.black)
+            .frame(width: control, height: control)
+            .background(warningColor, in: Circle())
+            .contentShape(Circle())
+            .help(note ?? "")
+            .accessibilityLabel(name)
+            .accessibilityValue(note ?? "")
+    }
+
+    // It leads to where macOS can be told to let the call through.
+    @ViewBuilder
+    private func callAudioProblem(_ callAudio: CallAudioState) -> some View {
+        let symbol = problem("Call Audio", "speaker.slash.fill", callAudio.note)
+        if let fix = callAudio.fix {
+            Button { model.fix(fix) } label: { symbol }
+                .buttonStyle(.plain)
+                .accessibilityHint(fix.title)
+        } else {
+            symbol
+        }
     }
 
     private var stopButton: some View {
@@ -611,13 +612,13 @@ struct NotchView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Stop Recording")
             .controlSize(.small)
-            .help("Stop recording")
+            .help("Stop Recording")
     }
 }
 
 // Secondary actions are Liquid Glass buttons where the SDK and OS have them,
 // the standard bordered style before that. The one primary action per state
-// (Record, Stop, Retry) is a solid system-colour fill, the way Dynamic Island
+// (Record, Stop, Allow) is a solid system-colour fill, the way Dynamic Island
 // and Control Center draw theirs: in a panel that is never key, AppKit greys
 // out prominent and tinted-glass styles, and making the panel key would take
 // keyboard focus away from the call.

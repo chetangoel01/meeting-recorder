@@ -91,46 +91,38 @@ struct MeetingAppClassifier {
     }
 }
 
-struct MeetingActivityRule {
-    static func isActive(
-        trigger: MeetingCandidate.Trigger,
-        runningInput: Bool,
-        consecutiveOutputSamples: Int
-    ) -> Bool {
-        switch trigger {
-        case .browser:
-            return runningInput && consecutiveOutputSamples >= 2
-        case .nativeApp:
-            return runningInput || consecutiveOutputSamples >= 3
-        case .calendar, .manual:
-            return false
-        }
-    }
-}
-
 final class MeetingActivityMonitor: @unchecked Sendable {
     typealias Handler = @Sendable (MeetingCandidate) -> Void
     typealias EndedHandler = @Sendable (String) -> Void
+    // The ids of the call apps that use audio at all, and of those that use
+    // the microphone.
+    typealias AudioHandler = @Sendable (Set<String>, Set<String>) -> Void
 
-    private struct ProcessState {
-        let candidate: MeetingCandidate
-        let runningInput: Bool
-        let runningOutput: Bool
-    }
+    // After a recording stops, the microphone takes a moment to come to rest.
+    private static let settlingTime: TimeInterval = 5
 
     private let queue = DispatchQueue(label: "MeetingRecorder.MeetingActivityMonitor")
     private var timer: DispatchSourceTimer?
-    private var activeIdentifiers: Set<String> = []
+    private var presence = CallPresence()
     private var suppressedIdentifiers: Set<String> = []
-    private var outputStreaks: [String: Int] = [:]
+    private var usingAudio: Set<String> = []
+    private var usingMicrophone: Set<String> = []
+    private var isRecording = false
+    private var settledAt = Date.distantPast
     private let handler: Handler
     private let endedHandler: EndedHandler
+    private let audioHandler: AudioHandler
 
-    // `endedHandler` receives the candidate id once that client's audio
-    // activity stops, so a prompt queued for it can be dropped.
-    init(handler: @escaping Handler, endedHandler: @escaping EndedHandler = { _ in }) {
+    // `endedHandler` receives the candidate id once that call is over, so a
+    // question about it can go away.
+    init(
+        handler: @escaping Handler,
+        endedHandler: @escaping EndedHandler = { _ in },
+        audioHandler: @escaping AudioHandler = { _, _ in }
+    ) {
         self.handler = handler
         self.endedHandler = endedHandler
+        self.audioHandler = audioHandler
     }
 
     func start() {
@@ -148,8 +140,7 @@ final class MeetingActivityMonitor: @unchecked Sendable {
         queue.async { [weak self] in
             self?.timer?.cancel()
             self?.timer = nil
-            self?.activeIdentifiers.removeAll()
-            self?.outputStreaks.removeAll()
+            self?.presence = CallPresence()
         }
     }
 
@@ -159,42 +150,38 @@ final class MeetingActivityMonitor: @unchecked Sendable {
         }
     }
 
-    private func poll() {
-        let states = Self.currentMeetingProcesses()
-        var currentlyActive: Set<String> = []
-
-        for state in states {
-            let id = state.candidate.id
-            if state.runningOutput {
-                outputStreaks[id, default: 0] += 1
-            } else {
-                outputStreaks[id] = 0
-            }
-
-            let active = MeetingActivityRule.isActive(
-                trigger: state.candidate.trigger,
-                runningInput: state.runningInput,
-                consecutiveOutputSamples: outputStreaks[id, default: 0]
-            )
-            guard active else { continue }
-            currentlyActive.insert(id)
-
-            if !activeIdentifiers.contains(id), !suppressedIdentifiers.contains(id) {
-                handler(state.candidate)
-            }
+    // This app's own recording keeps the default microphone running, which
+    // would make any browser that plays something look like a call.
+    func setRecording(_ recording: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.isRecording != recording else { return }
+            self.isRecording = recording
+            if !recording { self.settledAt = Date(timeIntervalSinceNow: Self.settlingTime) }
         }
-
-        let ended = activeIdentifiers.subtracting(currentlyActive)
-        suppressedIdentifiers.subtract(ended)
-        for id in ended {
-            outputStreaks[id] = nil
-            endedHandler(id)
-        }
-        activeIdentifiers = currentlyActive
     }
 
-    private static func currentMeetingProcesses() -> [ProcessState] {
-        var states: [String: ProcessState] = [:]
+    private func poll() {
+        let trustsDefaultInput = !isRecording && settledAt <= .now
+        let samples = Self.currentMeetingProcesses(trustingDefaultInput: trustsDefaultInput)
+
+        let audio = Set(samples.filter { $0.runningInput || $0.runningOutput }.map(\.candidate.id))
+        let microphone = Set(samples.filter(\.runningInput).map(\.candidate.id))
+        if audio != usingAudio || microphone != usingMicrophone {
+            usingAudio = audio
+            usingMicrophone = microphone
+            audioHandler(audio, microphone)
+        }
+
+        let (began, ended) = presence.update(samples, isRecording: !trustsDefaultInput)
+        for candidate in began where !suppressedIdentifiers.contains(candidate.id) {
+            handler(candidate)
+        }
+        suppressedIdentifiers.subtract(ended)
+        ended.forEach(endedHandler)
+    }
+
+    private static func currentMeetingProcesses(trustingDefaultInput: Bool) -> [CallPresence.Sample] {
+        var states: [String: CallPresence.Sample] = [:]
 
         for objectID in processObjectIDs() {
             guard let pid = processID(for: objectID) else { continue }
@@ -227,7 +214,7 @@ final class MeetingActivityMonitor: @unchecked Sendable {
                 trigger: trigger
             )
 
-            let state = ProcessState(
+            let state = CallPresence.Sample(
                 candidate: candidate,
                 runningInput: booleanProperty(
                     kAudioProcessPropertyIsRunningInput,
@@ -239,12 +226,10 @@ final class MeetingActivityMonitor: @unchecked Sendable {
                 )
             )
 
-            if let existing = states[identifier] {
-                states[identifier] = ProcessState(
-                    candidate: existing.candidate,
-                    runningInput: existing.runningInput || state.runningInput,
-                    runningOutput: existing.runningOutput || state.runningOutput
-                )
+            if var existing = states[identifier] {
+                existing.runningInput = existing.runningInput || state.runningInput
+                existing.runningOutput = existing.runningOutput || state.runningOutput
+                states[identifier] = existing
             } else {
                 states[identifier] = state
             }
@@ -257,7 +242,8 @@ final class MeetingActivityMonitor: @unchecked Sendable {
         let hasNativeInput = result.contains {
             $0.candidate.trigger == .nativeApp && $0.runningInput
         }
-        if !hasBrowserInput,
+        if trustingDefaultInput,
+           !hasBrowserInput,
            !hasNativeInput,
            defaultInputIsRunning(),
            let fallback = fallbackBrowserState(from: result) {
@@ -273,7 +259,7 @@ final class MeetingActivityMonitor: @unchecked Sendable {
         }
     }
 
-    private static func fallbackBrowserState(from states: [ProcessState]) -> ProcessState? {
+    private static func fallbackBrowserState(from states: [CallPresence.Sample]) -> CallPresence.Sample? {
         let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         guard let outputState = states.first(where: {
             $0.candidate.trigger == .browser
@@ -281,7 +267,7 @@ final class MeetingActivityMonitor: @unchecked Sendable {
                 && $0.candidate.processIdentifier == frontmostPID
         }) else { return nil }
 
-        return ProcessState(
+        return CallPresence.Sample(
             candidate: outputState.candidate,
             runningInput: true,
             runningOutput: true

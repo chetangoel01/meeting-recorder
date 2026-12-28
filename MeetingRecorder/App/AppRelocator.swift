@@ -2,7 +2,7 @@ import AppKit
 
 // Offers to move the app into /Applications when it is launched from a DMG,
 // Downloads, or an app-translocated path. This app's permissions (microphone,
-// screen recording) and Launch at Login are tied to a stable install path, so
+// system audio) and Launch at Login are tied to a stable install path, so
 // running it in place from a disk image quietly breaks both.
 enum AppRelocator {
     static func offerMoveIfNeeded() -> Bool {
@@ -20,7 +20,7 @@ enum AppRelocator {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "Move Meeting Recorder to Applications?"
-        alert.informativeText = "Meeting Recorder needs a permanent home in Applications so macOS keeps its microphone and screen-recording permissions and it can launch at login. It will move itself and reopen."
+        alert.informativeText = "Meeting Recorder needs a permanent home in Applications so macOS keeps its microphone and system audio permissions and it can launch at login. It will move itself and reopen."
         alert.addButton(withTitle: "Move to Applications")
         alert.addButton(withTitle: "Quit")
         guard alert.runModal() == .alertFirstButtonReturn else {

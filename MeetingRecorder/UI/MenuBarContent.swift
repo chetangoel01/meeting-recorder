@@ -1,106 +1,70 @@
 import AppKit
 import SwiftUI
 
+// The menu bar menu. MenuContent decides what it says; this draws it with the
+// system's own menu items.
 struct MenuBarContent: View {
     @ObservedObject var model: AppModel
-    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        // A re-signed or new install loses its grants; say so here rather
-        // than when a recording fails.
-        if model.needsRecordingAccess {
-            Button("Recording Access Needed…", systemImage: "exclamationmark.triangle", action: model.openSettings)
-            Divider()
-        }
-
-        // A meeting waiting for an answer comes first, so the question is
-        // still here after its notification banner has gone.
-        if case let .prompt(candidate) = model.phase {
-            Section(candidate.trigger == .calendar ? "\(candidate.appName) is starting" : "\(candidate.appName) call detected") {
-                MeetingActivityButton(
-                    title: "Record This Meeting",
-                    systemImage: "record.circle",
-                    action: .record,
-                    fallback: model.recordPromptedMeeting
-                )
-                Button("Not Now", systemImage: "xmark", action: model.dismissPrompt)
-            }
-            Divider()
-        }
-
-        if case let .recording(session) = model.phase {
-            Section("Recording \(session.candidate.appName)") {
-                if let warning = model.recordingWarning {
-                    Label(warning, systemImage: "exclamationmark.triangle")
-                }
-                Toggle("Microphone", isOn: Binding(
-                    get: { model.microphoneIncluded },
-                    set: { _ in model.toggleMicrophoneIncluded() }
-                ))
-                Toggle("System Audio", isOn: Binding(
-                    get: { model.systemAudioIncluded },
-                    set: { _ in model.toggleSystemAudioIncluded() }
-                ))
-            }
-            Divider()
-        }
-
-        if let status = model.processingStatus {
-            Text("\(status.title): \(status.detail)")
-        }
-        if model.processingQueue.queuedCount > 0 {
-            Text(model.processingQueue.queuedCount == 1
-                ? "1 meeting waiting to transcribe"
-                : "\(model.processingQueue.queuedCount) meetings waiting to transcribe")
-        }
-        if !model.processingQueue.failed.isEmpty {
-            Button("\(model.processingQueue.failed.count) Failed — Open Library", systemImage: "exclamationmark.triangle") {
-                openWindow(id: "transcripts")
-                NSApp.activate(ignoringOtherApps: true)
+        let sections = model.menuContent.sections
+        ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
+            if index > 0 { Divider() }
+            if let header = section.header {
+                Section(header) { items(section) }
+            } else {
+                items(section)
             }
         }
-        if model.processingStatus != nil || !model.processingJobs.isEmpty {
-            Divider()
-        }
+    }
 
-        if model.phase.isRecording {
-            Button("Stop Recording", systemImage: "stop.circle.fill", action: model.stopRecording)
-        } else {
-            MeetingActivityButton(
-                title: "Start Recording",
-                systemImage: "record.circle",
-                action: .recordManually,
-                fallback: model.startManualRecording
-            )
-                .disabled(!model.canStartWork)
+    private func items(_ section: MenuSection) -> some View {
+        ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
+            MenuRow(item: item, perform: model.perform)
         }
+    }
+}
 
-        Button("Import Meeting…", systemImage: "square.and.arrow.down", action: model.presentImportPanel)
-            .disabled(!model.canStartWork)
+private struct MenuRow: View {
+    let item: MenuItem
+    let perform: (MenuCommand) -> Void
 
-        Divider()
+    var body: some View {
+        control
+            .badge(item.badge.map { Text($0) })
+            .disabled(!item.isEnabled)
+    }
 
-        Button("Meeting Library…", systemImage: "text.document") {
-            openWindow(id: "transcripts")
-            NSApp.activate(ignoringOtherApps: true)
+    @ViewBuilder
+    private var control: some View {
+        switch item.command {
+        case .record:
+            // Through the intent, so macOS lets a Live Activity begin while
+            // another app is in front.
+            MeetingActivityButton(title: item.title, action: .record) { perform(.record) }
+        case .start:
+            MeetingActivityButton(title: item.title, action: .start) { perform(.start) }
+        case .settings:
+            Button(item.title) { perform(.settings) }
+                .keyboardShortcut(",")
+        case .quit:
+            Button(item.title) { perform(.quit) }
+                .keyboardShortcut("q")
+        case let command?:
+            if let isOn = item.isOn {
+                Toggle(isOn: Binding(get: { isOn }, set: { _ in perform(command) })) { label }
+            } else {
+                Button { perform(command) } label: { label }
+            }
+        case nil:
+            Button {} label: { label }
         }
+    }
 
-        Divider()
-
-        // Opened from a menu bar app, Settings has to bring the app forward
-        // or it lands behind the frontmost window.
-        Button("Settings…", action: model.openSettings)
-            .keyboardShortcut(",")
-        Button("Help", systemImage: "questionmark.circle") {
-            NSWorkspace.shared.open(AppLinks.help)
-        }
-        Button("About Meeting Recorder", systemImage: "info.circle") {
-            NSApp.activate(ignoringOtherApps: true)
-            NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "Meeting Recorder"])
-        }
-        Button("Quit Meeting Recorder") {
-            NSApp.terminate(nil)
-        }
-        .keyboardShortcut("q")
+    // A menu item draws a second Text as its quieter second line.
+    @ViewBuilder
+    private var label: some View {
+        Text(item.title)
+        if let detail = item.detail { Text(detail) }
     }
 }

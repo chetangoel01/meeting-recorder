@@ -93,6 +93,29 @@ final class TranscriptStoreTests: XCTestCase {
         XCTAssertNil(loaded.first?.folder)
     }
 
+    func testTickingATaskKeepsTheRestOfTheFile() throws {
+        let saved = try store.save(
+            makeNote(analysis: "## Action items\n- [ ] Update the spec\n- [ ] Call Ana"),
+            folder: nil
+        )
+        // Written into the file in Obsidian, where the app doesn't look.
+        let file = try String(contentsOf: saved.markdownURL, encoding: .utf8)
+            .replacingOccurrences(of: "source:", with: "tags: [work]\nsource:")
+        try file.write(to: saved.markdownURL, atomically: true, encoding: .utf8)
+        let task = NotesDocument.Task(text: "Call Ana", isDone: false, occurrence: 0)
+
+        let ticked = try store.setTask(task, done: true, in: saved)
+
+        XCTAssertEqual(ticked.analysis, "## Action items\n- [ ] Update the spec\n- [x] Call Ana")
+        XCTAssertEqual(ticked.id, saved.id)
+        XCTAssertEqual(ticked.text, saved.text)
+        XCTAssertEqual(
+            try String(contentsOf: saved.markdownURL, encoding: .utf8),
+            file.replacingOccurrences(of: "[ ] Call Ana", with: "[x] Call Ana")
+        )
+        XCTAssertThrowsError(try store.setTask(.init(text: "Gone", isDone: false, occurrence: 0), done: true, in: saved))
+    }
+
     func testParsesLegacyNoteWithInlineTranscript() throws {
         try store.prepareDirectories()
         let legacy = """

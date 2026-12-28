@@ -2,82 +2,92 @@ import XCTest
 @testable import MeetingRecorder
 
 final class LiveActivityContentTests: XCTestCase {
-    private let browserCall = MeetingCandidate(
+    private let call = MeetingCandidate(
         id: "browser:arc",
-        appName: "Google Meet in Arc",
+        appName: "Arc",
         bundleIdentifier: nil,
         processIdentifier: nil,
-        trigger: .browser
+        trigger: .browser,
+        event: MatchedCalendarEvent(title: "Weekly Product Sync", attendees: [], calendarName: nil)
     )
+    private lazy var session = RecordingSession(candidate: call, startedAt: Date(timeIntervalSince1970: 1_000))
 
-    private func content(
-        _ phase: RecorderPhase,
-        microphone: Bool = true,
-        warning: String? = nil
-    ) -> MeetingActivityContent? {
-        MeetingActivityContent.make(
-            phase: phase,
-            microphoneIncluded: microphone,
-            recordingWarning: warning,
-            capturingSourceName: "Zoom",
-            runningJobTitle: "Standup"
-        )
+    func testNothingShowsWithoutALiveMoment() {
+        XCTAssertNil(MeetingActivityContent(nil))
     }
 
-    func testIdleShowsNothing() {
-        XCTAssertNil(content(.idle))
-    }
-
-    func testPromptNamesTheServiceNotTheBrowser() throws {
-        let state = try XCTUnwrap(content(.prompt(browserCall)))
-        XCTAssertEqual(state.stage, .prompt)
-        XCTAssertEqual(state.title, "Google Meet")
+    func testTheQuestionNamesTheMeeting() throws {
+        let state = try XCTUnwrap(MeetingActivityContent(.question(call)))
+        XCTAssertEqual(state.stage, .question)
+        XCTAssertEqual(state.title, "Weekly Product Sync")
+        XCTAssertEqual(state.detail, "Record this meeting?")
         XCTAssertTrue(state.fromBrowser)
     }
 
     func testRecordingCarriesItsStartSoTheSystemRunsTheTimer() throws {
-        let start = Date(timeIntervalSince1970: 1_000)
-        let session = RecordingSession(candidate: browserCall, startedAt: start)
-        let state = try XCTUnwrap(content(.recording(session), microphone: false, warning: "No system audio"))
-        XCTAssertEqual(state.stage, .recording)
-        XCTAssertEqual(state.startedAt, start)
-        XCTAssertFalse(state.microphoneOn)
-        XCTAssertTrue(state.hasWarning)
-        XCTAssertEqual(state.detail, "No system audio")
+        let state = try recording()
+        XCTAssertEqual(state.startedAt, session.startedAt)
+        XCTAssertEqual(state.microphone, .on)
+        XCTAssertEqual(state.callAudio, .on)
+        XCTAssertEqual(state.detail, "")
     }
 
-    // Progress moves in whole percents, so a long transcription sends at
-    // most a hundred updates rather than one per callback.
-    func testTranscribingProgressIsWholePercents() throws {
-        let a = try XCTUnwrap(content(.transcribing(progress: 0.421)))
-        let b = try XCTUnwrap(content(.transcribing(progress: 0.428)))
-        XCTAssertEqual(a, b)
-        XCTAssertEqual(a.detail, "42%")
-        XCTAssertEqual(a.progress ?? 0, 0.42, accuracy: 0.0001)
+    private func recording(
+        _ microphone: MicrophoneState = .on,
+        _ callAudio: CallAudioState = .on
+    ) throws -> MeetingActivityContent {
+        let sides = CallSides(microphone: microphone, callAudio: callAudio)
+        return try XCTUnwrap(MeetingActivityContent(.recording(session, sides)))
     }
 
-    func testFailureOffersTheSameActionsAsTheOverlay() throws {
-        let audio = URL(filePath: "/tmp/a.m4a")
-        let retryable = try XCTUnwrap(content(.failed(message: "Server error. Try later.", audioURL: audio)))
-        XCTAssertTrue(retryable.canRetry)
-        XCTAssertFalse(retryable.needsSettings)
-
-        let key = try XCTUnwrap(content(.failed(message: "HTTP 401 Unauthorized", audioURL: audio)))
-        XCTAssertFalse(key.canRetry)
-        XCTAssertTrue(key.needsSettings)
-        XCTAssertEqual(key.title, "API key rejected")
+    func testTheMicrophoneSaysWhetherItIsOffOrMissing() throws {
+        let off = try recording(.off)
+        XCTAssertEqual(off.microphone, .off)
+        XCTAssertEqual(off.detail, "Your voice isn’t being recorded")
+        let lost = try recording(.disconnected)
+        XCTAssertEqual(lost.microphone, .problem)
+        XCTAssertEqual(lost.detail, "Disconnected, only call audio is recorded")
+        XCTAssertEqual(try recording(.fallback).microphone, .on)
     }
 
+    func testTheCallSaysWhetherItIsOffOrSilent() throws {
+        let off = try recording(.on, .off)
+        XCTAssertEqual(off.callAudio, .off)
+        XCTAssertEqual(off.microphone, .on)
+        XCTAssertEqual(off.detail, "Call audio isn’t being recorded")
+        XCTAssertFalse(off.offersSystemAudio)
+        let silent = try recording(.on, .silent)
+        XCTAssertEqual(silent.callAudio, .problem)
+        XCTAssertTrue(silent.offersSystemAudio)
+        let lost = try recording(.on, .lost)
+        XCTAssertEqual(lost.callAudio, .problem)
+        XCTAssertFalse(lost.offersSystemAudio, "nothing in System Settings would help")
+        XCTAssertEqual(try recording(.on, .reconnecting).callAudio, .on)
+        // Without the call, a missing microphone leaves nothing at all.
+        XCTAssertEqual(try recording(.off, .off).detail, "Nothing is being recorded")
+        XCTAssertEqual(try recording(.disconnected, .silent).detail, "Nothing is being recorded")
+    }
+
+    func testTheRecordingKeepsItsTimeAfterTheCall() throws {
+        let state = try XCTUnwrap(MeetingActivityContent(.callEnded(session)))
+        XCTAssertEqual(state.title, "Call ended")
+        XCTAssertEqual(state.startedAt, session.startedAt)
+    }
+
+    func testOnlyMissingSystemAudioCanBeAllowedFromHere() throws {
+        XCTAssertTrue(try XCTUnwrap(MeetingActivityContent(.cannotRecord(.systemAudioOff))).offersSystemAudio)
+        XCTAssertFalse(try XCTUnwrap(MeetingActivityContent(.cannotRecord(.noCallAudio))).offersSystemAudio)
+    }
+
+    // ActivityKit refuses more than 4 KB, and a calendar title or an error
+    // can have any length.
     func testStateFitsTheLiveActivityPayloadLimit() throws {
-        let long = String(repeating: "x", count: 300)
-        let state = try XCTUnwrap(content(.failed(message: long, audioURL: nil)))
-        let size = try JSONEncoder().encode(state).count
-        XCTAssertLessThan(size, 4096)
-    }
-
-    @MainActor
-    func testLiveActivityIsOnByDefault() {
-        let defaults = UserDefaults(suiteName: "LiveActivityContentTests-\(UUID())")!
-        XCTAssertTrue(AppSettings(defaults: defaults, hasCameraHousing: false).usesSystemLiveActivity)
+        let long = String(repeating: "Ü", count: 5_000)
+        var endless = call
+        endless.event = MatchedCalendarEvent(title: long, attendees: [], calendarName: nil)
+        for moment: LiveMoment in [.question(endless), .cannotRecord(.other(long))] {
+            let state = try XCTUnwrap(MeetingActivityContent(moment))
+            XCTAssertLessThan(try JSONEncoder().encode(state).count, 4_096)
+        }
     }
 }

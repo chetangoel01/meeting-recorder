@@ -2,7 +2,9 @@ import Foundation
 import Security
 
 enum KeychainStore {
-    private static let service = "com.chetangoel.MeetingRecorder"
+    // The app's own identifier, so a test build under another one can't touch
+    // the user's key.
+    private static let service = Bundle.main.bundleIdentifier ?? "com.chetangoel.MeetingRecorder"
     private static let account = "openrouter-api-key"
 
     static func loadAPIKey() -> String? {

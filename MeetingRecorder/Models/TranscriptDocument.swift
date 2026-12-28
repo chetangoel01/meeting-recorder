@@ -1,0 +1,58 @@
+import Foundation
+
+// A transcript as the library shows, copies and shares it: who spoke, when,
+// and what they said.
+struct TranscriptDocument: Equatable, Sendable {
+    struct Block: Equatable, Sendable {
+        let speaker: String?
+        let timestamp: String?
+        let text: String
+    }
+
+    let blocks: [Block]
+
+    // "**Speaker** [0:00]" on its own line, or "**Speaker:** text" with the
+    // utterance on the same line: anything after the name and an optional
+    // [m:ss] is the start of the text.
+    init(markdown: String) {
+        blocks = markdown.components(separatedBy: "\n\n").map { paragraph in
+            let lines = paragraph.components(separatedBy: "\n")
+            guard let header = lines.first,
+                  header.hasPrefix("**"),
+                  let nameEnd = header.range(of: "**", range: header.index(header.startIndex, offsetBy: 2)..<header.endIndex)
+            else {
+                return Block(speaker: nil, timestamp: nil, text: paragraph)
+            }
+            var speaker = String(header[header.index(header.startIndex, offsetBy: 2)..<nameEnd.lowerBound])
+                .trimmingCharacters(in: .whitespaces)
+            if speaker.hasSuffix(":") { speaker.removeLast() }
+            var remainder = header[nameEnd.upperBound...].trimmingCharacters(in: .whitespaces)
+            if remainder.hasPrefix(":") { remainder = String(remainder.dropFirst()).trimmingCharacters(in: .whitespaces) }
+            var timestamp: String?
+            if remainder.hasPrefix("["), let close = remainder.firstIndex(of: "]") {
+                timestamp = String(remainder[remainder.index(after: remainder.startIndex)..<close])
+                remainder = String(remainder[remainder.index(after: close)...]).trimmingCharacters(in: .whitespaces)
+            }
+            let text = ([remainder].filter { !$0.isEmpty } + lines.dropFirst()).joined(separator: "\n")
+            return Block(speaker: speaker, timestamp: timestamp, text: text)
+        }
+    }
+
+    var plainText: String {
+        blocks.map { block in
+            let header = [block.speaker, block.timestamp.map { "[\($0)]" }].compactMap { $0 }.joined(separator: " ")
+            return header.isEmpty ? block.text : "\(header)\n\(block.text)"
+        }
+        .joined(separator: "\n\n")
+    }
+
+    var html: String {
+        blocks.map { block in
+            let text = InlineMarkdown.escaped(block.text).replacingOccurrences(of: "\n", with: "<br>")
+            guard let speaker = block.speaker else { return "<p>\(text)</p>" }
+            let time = block.timestamp.map { " [\(InlineMarkdown.escaped($0))]" } ?? ""
+            return "<p><strong>\(InlineMarkdown.escaped(speaker))</strong>\(time)<br>\(text)</p>"
+        }
+        .joined()
+    }
+}
