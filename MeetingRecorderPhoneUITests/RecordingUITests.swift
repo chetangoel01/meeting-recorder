@@ -1,0 +1,95 @@
+import XCTest
+
+// From the red button to the notes, with a made-up OpenRouter (see Demo).
+@MainActor
+final class RecordingUITests: XCTestCase {
+    private let app = XCUIApplication()
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+    }
+
+    private func launch(_ arguments: String...) {
+        app.launchArguments = ["--demo"] + arguments
+        app.launch()
+    }
+
+    // The microphone is allowed before the tests, but notifications can't be.
+    private func answerQuestions() {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let allow = springboard.buttons["Allow"]
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
+    }
+
+    private var elapsed: String { app.buttons["elapsed"].value as? String ?? "" }
+
+    func testARecordingBecomesNotes() {
+        launch("--demo-empty")
+        XCTAssertTrue(app.staticTexts["No Meetings Yet"].waitForExistence(timeout: 20))
+        app.buttons["Start Recording"].tap()
+
+        let pause = app.buttons["Pause"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 20))
+        sleep(4)
+        pause.tap()
+        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["elapsed"].label, "Paused")
+        let paused = elapsed
+        XCTAssertNotEqual(paused, "0:00")
+        sleep(3)
+        XCTAssertEqual(elapsed, paused)
+        app.buttons["Resume"].tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+
+        app.buttons["elapsed"].tap()
+        let page = app.textViews["My notes"]
+        XCTAssertTrue(page.waitForExistence(timeout: 5))
+        page.tap()
+        page.typeText("Ask Tom about the copy")
+        app.buttons["Stop"].firstMatch.tap()
+        answerQuestions()
+
+        let meeting = app.staticTexts["Onboarding Test Results"]
+        XCTAssertTrue(meeting.waitForExistence(timeout: 60))
+        meeting.tap()
+        XCTAssertTrue(app.staticTexts["Summary"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Open questions"].exists)
+        XCTAssertFalse(app.staticTexts["Action items"].exists)
+        XCTAssertTrue(app.staticTexts["Ask Tom about the copy"].exists)
+        app.buttons["Transcript"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'start with onboarding'")).firstMatch.waitForExistence(timeout: 5))
+    }
+
+    func testARecordingSurvivesTheEndOfTheApp() {
+        launch("--demo-empty")
+        app.buttons["Start Recording"].tap()
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 20))
+        sleep(5)
+        app.terminate()
+        launch("--demo-keep")
+        XCTAssertTrue(app.staticTexts["Onboarding Test Results"].waitForExistence(timeout: 60))
+    }
+
+    func testSettingsAndFolders() {
+        launch()
+        XCTAssertTrue(app.staticTexts["Weekly Product Sync"].waitForExistence(timeout: 20))
+        app.buttons["Folders"].tap()
+        app.buttons["Hiring"].tap()
+        XCTAssertTrue(app.staticTexts["Interview Debrief"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Weekly Product Sync"].exists)
+        app.buttons["More"].tap()
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.staticTexts["Signed In"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.switches["Keep Notes in iCloud Drive"].exists || app.swipeUpTo("Keep Notes in iCloud Drive"))
+    }
+}
+
+private extension XCUIApplication {
+    func swipeUpTo(_ toggle: String) -> Bool {
+        for _ in 0..<4 {
+            swipeUp()
+            if switches[toggle].exists { return true }
+        }
+        return false
+    }
+}

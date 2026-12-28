@@ -7,6 +7,7 @@ struct AnalysisContext: Sendable {
     let duration: TimeInterval
     let calendarEvent: MatchedCalendarEvent?
     let existingFolders: [String]
+    var ownNotes: String?
 }
 
 struct AnalysisOutcome: Equatable, Sendable {
@@ -205,6 +206,19 @@ struct AnalysisClient: Sendable {
                 ? "Existing folders: none yet"
                 : "Existing folders: \(context.existingFolders.joined(separator: ", "))"
         )
+
+        if let ownNotes = context.ownNotes {
+            details.append("""
+
+            Notes the person typed during the meeting. They show what matters to them: cover \
+            those points well, and trust their spelling of names over the transcript's. The app \
+            shows these notes below yours, so don't repeat them as a section of their own.
+
+            \(ownNotes)
+
+            End of the typed notes.
+            """)
+        }
 
         return """
         \(details.joined(separator: "\n"))

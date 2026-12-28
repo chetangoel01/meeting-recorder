@@ -3,12 +3,16 @@ options:
   bundleIdPrefix: com.chetangoel
   deploymentTarget:
     macOS: "15.0"
+    iOS: "26.0"
 settings:
   base:
     SWIFT_VERSION: "6.0"
     DEVELOPMENT_TEAM: P48VDW72LU
     CODE_SIGN_STYLE: Automatic
     CODE_SIGN_IDENTITY: Apple Development
+    # Another identifier and name make a second iPhone app beside the first.
+    PHONE_APP_ID: com.chetangoel.MeetingRecorder.iOS
+    PHONE_APP_NAME: Meeting Recorder
 targets:
   MeetingRecorder:
     type: application
@@ -68,4 +72,99 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.chetangoel.MeetingRecorderTests
+        GENERATE_INFOPLIST_FILE: YES
+  MeetingRecorderPhone:
+    type: application
+    platform: iOS
+    sources:
+      - path: MeetingRecorderPhone
+      - path: Shared/RecordingControl.swift
+      # What the iPhone shares with the Mac.
+      - path: MeetingRecorder/Models/MeetingModels.swift
+      - path: MeetingRecorder/Models/NotesDocument.swift
+      - path: MeetingRecorder/Models/TranscriptDocument.swift
+      - path: MeetingRecorder/Models/MeetingList.swift
+      - path: MeetingRecorder/Models/MeetingFailure.swift
+      - path: MeetingRecorder/Models/UnfinishedMeeting.swift
+      - path: MeetingRecorder/Models/OpenRouterKey.swift
+      - path: MeetingRecorder/Models/ElapsedTime.swift
+      - path: MeetingRecorder/Models/MeetingState.swift
+      - path: MeetingRecorder/Models/RecordingArtifacts.swift
+      - path: MeetingRecorder/Models/AppSettings.swift
+      - path: MeetingRecorder/Models/CallPresence.swift
+      - path: MeetingRecorder/Services/AACEncodingSettings.swift
+      - path: MeetingRecorder/Services/LibraryFiles.swift
+      - path: MeetingRecorder/Services/LibraryMerge.swift
+      - path: MeetingRecorder/Services/CloudLibrary.swift
+      - path: MeetingRecorder/Services/TranscriptStore.swift
+      - path: MeetingRecorder/Services/TranscriptionClient.swift
+      - path: MeetingRecorder/Services/AnalysisClient.swift
+      - path: MeetingRecorder/Services/ModelCatalog.swift
+      - path: MeetingRecorder/Services/OpenRouterClient.swift
+      - path: MeetingRecorder/Services/OpenRouterAccount.swift
+      - path: MeetingRecorder/Services/SignInServer.swift
+      - path: MeetingRecorder/Services/KeychainStore.swift
+      - path: MeetingRecorder/Services/TrackTranscriptBuilder.swift
+      - path: MeetingRecorder/Services/TranscriptHallucinationFilter.swift
+      - path: MeetingRecorder/Services/CalendarMeetingMonitor.swift
+    dependencies:
+      - target: MeetingRecorderPhoneActivity
+        embed: true
+        codeSign: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(PHONE_APP_ID)
+        PRODUCT_NAME: MeetingRecorderPhone
+        INFOPLIST_FILE: MeetingRecorderPhone/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: MeetingRecorderPhone/Resources/MeetingRecorderPhone.entitlements
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    scheme:
+      testTargets:
+        - MeetingRecorderPhoneTests
+        - MeetingRecorderPhoneUITests
+  MeetingRecorderPhoneActivity:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: MeetingRecorderPhoneActivity
+      - path: MeetingRecorderPhone/Activity
+      - path: MeetingRecorderLiveActivity/RecordMeetingControl.swift
+      - path: Shared/RecordingControl.swift
+      - path: MeetingRecorder/Models/ElapsedTime.swift
+    dependencies:
+      - sdk: SwiftUI.framework
+      - sdk: WidgetKit.framework
+      - sdk: ActivityKit.framework
+    settings:
+      base:
+        # The end of the identifier tells RecordingStatus whose extension it is.
+        PRODUCT_BUNDLE_IDENTIFIER: $(PHONE_APP_ID).LiveActivity
+        PRODUCT_NAME: MeetingRecorderPhoneActivity
+        INFOPLIST_FILE: MeetingRecorderPhoneActivity/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+  MeetingRecorderPhoneTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: MeetingRecorderPhoneTests
+    dependencies:
+      - target: MeetingRecorderPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.chetangoel.MeetingRecorder.iOS.Tests
+        GENERATE_INFOPLIST_FILE: YES
+  MeetingRecorderPhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: MeetingRecorderPhoneUITests
+    dependencies:
+      - target: MeetingRecorderPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.chetangoel.MeetingRecorder.iOS.UITests
         GENERATE_INFOPLIST_FILE: YES

@@ -94,4 +94,9 @@ final class MeetingFailureTests: XCTestCase {
         // The sound broke off before there was any of it.
         XCTAssertEqual(CaptureProblem(stopError: URLError(.unknown)), .nothingRecorded)
     }
+
+    func testNotesThatFailedOnTheIPhoneAreUnderstoodOnTheMac() {
+        XCTAssertEqual(MeetingFailure(message: "This iPhone is offline").kind, .offline)
+        XCTAssertEqual(MeetingFailure(message: "This Mac is offline").kind, .offline)
+    }
 }

@@ -13,6 +13,10 @@ struct MeetingNote: Sendable {
     var transcriptMarkdown: String
     var transcriptFilename: String?
     var attendees: [String] = []
+    // What the person typed during the meeting, word for word.
+    var ownNotes: String?
+
+    static let ownNotesHeading = "## My notes"
 
     // The note file carries frontmatter, the title, and the analysis; the
     // transcript lives in a sibling file referenced by `transcript:` so notes
@@ -40,10 +44,18 @@ struct MeetingNote: Sendable {
         if let transcriptFilename {
             frontmatter.append("transcript: \(Self.yamlQuoted(transcriptFilename))")
         }
+        // Says that the heading below is ours, and not one a model wrote.
+        if ownNotes != nil { frontmatter.append("own_notes: true") }
 
         var body = "# \(Self.singleLine(title))\n"
         if let analysisMarkdown, !analysisMarkdown.isEmpty {
             body += "\n\(analysisMarkdown.trimmingCharacters(in: .whitespacesAndNewlines))\n"
+        }
+        if let ownNotes {
+            let lines = ownNotes.components(separatedBy: "\n").map { line in
+                line.trimmingCharacters(in: .whitespaces) == Self.ownNotesHeading ? "My notes" : line
+            }
+            body += "\n\(Self.ownNotesHeading)\n\n\(lines.joined(separator: "\n"))\n"
         }
         if let transcriptFilename {
             body += "\n[Transcript](\(transcriptFilename))\n"
@@ -92,6 +104,7 @@ struct MeetingNote: Sendable {
             ?? body.split(separator: "\n").first { $0.hasPrefix("# ") }.map { String($0.dropFirst(2)) }
             ?? fileURL.deletingPathExtension().lastPathComponent
 
+        let ownNotes = fields["own_notes"] == "true" ? takeOwnNotes(from: &body) : nil
         let (analysis, inlineTranscript) = splitBody(body, hasTranscriptSibling: fields["transcript"] != nil)
 
         return MeetingNote(
@@ -105,8 +118,22 @@ struct MeetingNote: Sendable {
             analysisMarkdown: analysis,
             transcriptMarkdown: inlineTranscript,
             transcriptFilename: fields["transcript"],
-            attendees: attendees
+            attendees: attendees,
+            ownNotes: ownNotes
         )
+    }
+
+    // They stand between the analysis and the link to the transcript.
+    private static func takeOwnNotes(from body: inout String) -> String? {
+        var lines = body.components(separatedBy: "\n")
+        guard let start = lines.lastIndex(where: { $0.trimmingCharacters(in: .whitespaces) == ownNotesHeading }) else {
+            return nil
+        }
+        let end = lines.lastIndex { $0.hasPrefix("[Transcript](") }.flatMap { $0 > start ? $0 : nil } ?? lines.endIndex
+        let text = lines[(start + 1)..<end].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        lines.removeSubrange(start..<end)
+        body = lines.joined(separator: "\n")
+        return text.isEmpty ? nil : text
     }
 
     // YAML double-quoted scalar. Newlines become spaces: a title is one line.
@@ -204,26 +231,41 @@ struct MeetingNote: Sendable {
 struct TranscriptStore: Sendable {
     static let transcriptSuffix = ".transcript.md"
 
+    // Recordings and the queue always stay on this device.
     let rootURL: URL
+    // The notes, in the same place or in iCloud Drive.
+    let transcriptsURL: URL
+    private let files: LibraryFiles
 
-    init(rootURL: URL? = nil) {
+    init(rootURL: URL? = nil, cloudURL: URL? = nil) {
+        let root: URL
         if let rootURL {
-            self.rootURL = rootURL
+            root = rootURL
         } else {
             let applicationSupport = FileManager.default.urls(
                 for: .applicationSupportDirectory,
                 in: .userDomainMask
             ).first!
-            self.rootURL = applicationSupport.appending(path: "Meeting Recorder", directoryHint: .isDirectory)
+            root = applicationSupport.appending(path: "Meeting Recorder", directoryHint: .isDirectory)
         }
+        self.rootURL = root
+        transcriptsURL = cloudURL ?? Self.localTranscriptsURL(in: root)
+        files = LibraryFiles(isInCloud: cloudURL != nil)
+    }
+
+    static func localTranscriptsURL(in root: URL) -> URL {
+        root.appending(path: "Transcripts", directoryHint: .isDirectory)
+    }
+
+    var isInCloud: Bool { files.isInCloud }
+
+    // The same meetings with their notes somewhere else.
+    func keepingNotes(in cloudURL: URL?) -> TranscriptStore {
+        TranscriptStore(rootURL: rootURL, cloudURL: cloudURL)
     }
 
     var recordingsURL: URL {
         rootURL.appending(path: "Recordings", directoryHint: .isDirectory)
-    }
-
-    var transcriptsURL: URL {
-        rootURL.appending(path: "Transcripts", directoryHint: .isDirectory)
     }
 
     var processingQueueURL: URL {
@@ -290,12 +332,9 @@ struct TranscriptStore: Sendable {
         }
         let destination = destinationDirectory.appending(path: record.markdownURL.lastPathComponent)
         guard destination != record.markdownURL else { return destination }
-        try FileManager.default.moveItem(at: record.markdownURL, to: destination)
+        try files.move(record.markdownURL, to: destination)
         if let sibling = Self.existingTranscriptURL(forNoteAt: record.markdownURL) {
-            try? FileManager.default.moveItem(
-                at: sibling,
-                to: destinationDirectory.appending(path: sibling.lastPathComponent)
-            )
+            try? files.move(sibling, to: destinationDirectory.appending(path: sibling.lastPathComponent))
         }
         return destination
     }
@@ -312,7 +351,7 @@ struct TranscriptStore: Sendable {
         guard caseOnlyRename || !FileManager.default.fileExists(atPath: destination.path) else {
             throw CocoaError(.fileWriteFileExists)
         }
-        try FileManager.default.moveItem(at: source, to: destination)
+        try files.move(source, to: destination)
         return cleaned
     }
 
@@ -337,16 +376,19 @@ struct TranscriptStore: Sendable {
                 let base = String(filename.dropLast(suffix.count))
                 destination = transcriptsURL.appending(path: "\(base)-\(Self.safeFolderName(name))\(suffix)")
             }
-            try FileManager.default.moveItem(at: item, to: destination)
+            try files.move(item, to: destination)
         }
-        try FileManager.default.removeItem(at: source)
+        // A meeting that is still on its way from iCloud is a hidden file.
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: source.path)) ?? []
+        guard !left.contains(where: { $0.hasSuffix(".icloud") }) else { throw CocoaError(.ubiquitousFileUnavailable) }
+        try files.remove(source)
     }
 
     func trash(_ record: TranscriptRecord) throws {
         let sibling = Self.existingTranscriptURL(forNoteAt: record.markdownURL)
-        try FileManager.default.trashItem(at: record.markdownURL, resultingItemURL: nil)
+        try files.trash(record.markdownURL)
         if let sibling {
-            try? FileManager.default.trashItem(at: sibling, resultingItemURL: nil)
+            try? files.trash(sibling)
         }
     }
 
@@ -372,12 +414,8 @@ struct TranscriptStore: Sendable {
         savedNote.transcriptFilename = baseName + Self.transcriptSuffix
 
         let markdownURL = directory.appending(path: "\(baseName).md")
-        try savedNote.renderedTranscript().write(
-            to: directory.appending(path: savedNote.transcriptFilename!),
-            atomically: true,
-            encoding: .utf8
-        )
-        try savedNote.renderedNote().write(to: markdownURL, atomically: true, encoding: .utf8)
+        try files.write(savedNote.renderedTranscript(), to: directory.appending(path: savedNote.transcriptFilename!))
+        try files.write(savedNote.renderedNote(), to: markdownURL)
         return record(for: savedNote, at: markdownURL, folder: cleanedFolder)
     }
 
@@ -407,25 +445,21 @@ struct TranscriptStore: Sendable {
         let directory = record.markdownURL.deletingLastPathComponent()
         if updatedNote.transcriptFilename == nil {
             let filename = record.markdownURL.deletingPathExtension().lastPathComponent + Self.transcriptSuffix
-            try updatedNote.renderedTranscript().write(
-                to: directory.appending(path: filename),
-                atomically: true,
-                encoding: .utf8
-            )
+            try files.write(updatedNote.renderedTranscript(), to: directory.appending(path: filename))
             updatedNote.transcriptFilename = filename
         }
-        try updatedNote.renderedNote().write(to: record.markdownURL, atomically: true, encoding: .utf8)
+        try files.write(updatedNote.renderedNote(), to: record.markdownURL)
         return self.record(for: updatedNote, at: record.markdownURL, folder: record.folder)
     }
 
     // Re-reads the note from disk (with its transcript sibling) so callers can
     // modify one field and rewrite without guessing at unrendered state.
     func note(for record: TranscriptRecord) -> MeetingNote? {
-        guard let text = try? String(contentsOf: record.markdownURL, encoding: .utf8) else { return nil }
+        guard let text = try? files.read(record.markdownURL) else { return nil }
         var note = MeetingNote.parse(text, fileURL: record.markdownURL, fallbackDate: record.startedAt)
         if let transcriptFilename = note.transcriptFilename {
             let siblingURL = record.markdownURL.deletingLastPathComponent().appending(path: transcriptFilename)
-            if let transcript = try? String(contentsOf: siblingURL, encoding: .utf8) {
+            if let transcript = try? files.read(siblingURL) {
                 note.transcriptMarkdown = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
@@ -435,11 +469,11 @@ struct TranscriptStore: Sendable {
     // Ticks one task and leaves the rest of the file as it is, whatever else
     // has been written into it.
     func setTask(_ task: NotesDocument.Task, done: Bool, in record: TranscriptRecord) throws -> TranscriptRecord {
-        let text = try String(contentsOf: record.markdownURL, encoding: .utf8)
+        let text = try files.read(record.markdownURL)
         guard let changed = NotesDocument.setting(task, done: done, in: text) else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        try changed.write(to: record.markdownURL, atomically: true, encoding: .utf8)
+        try files.write(changed, to: record.markdownURL)
         guard let note = note(for: record) else { throw CocoaError(.fileReadCorruptFile) }
         return self.record(for: note, at: record.markdownURL, folder: record.folder)
     }
@@ -475,7 +509,7 @@ struct TranscriptStore: Sendable {
                     && !$0.lastPathComponent.lowercased().hasSuffix(Self.transcriptSuffix)
             }
             .compactMap { url -> TranscriptRecord? in
-                guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+                guard isReadable(url), let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
                 let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])
                 var note = MeetingNote.parse(
                     text,
@@ -484,12 +518,19 @@ struct TranscriptStore: Sendable {
                 )
                 if let transcriptFilename = note.transcriptFilename {
                     let siblingURL = directory.appending(path: transcriptFilename)
-                    if let transcript = try? String(contentsOf: siblingURL, encoding: .utf8) {
+                    if isReadable(siblingURL), let transcript = try? String(contentsOf: siblingURL, encoding: .utf8) {
                         note.transcriptMarkdown = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
                     }
                 }
                 return record(for: note, at: url, folder: folder)
             }
+    }
+
+    // A list of meetings doesn't wait for downloads: what is still in iCloud
+    // appears when it has arrived. Every writer replaces whole files, so there
+    // is no half-written one to see here.
+    private func isReadable(_ url: URL) -> Bool {
+        !files.isInCloud || LibraryFiles.isDownloaded(url)
     }
 
     private func record(for note: MeetingNote, at url: URL, folder: String?) -> TranscriptRecord {
@@ -505,7 +546,8 @@ struct TranscriptStore: Sendable {
             attendees: note.attendees,
             markdownURL: url,
             audioURL: note.audioFilename.map { recordingsURL.appending(path: $0) },
-            folder: folder
+            folder: folder,
+            ownNotes: note.ownNotes
         )
     }
 

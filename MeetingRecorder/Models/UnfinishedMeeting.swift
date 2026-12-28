@@ -13,7 +13,11 @@ struct UnfinishedMeeting: Equatable, Sendable {
     var retryTitle: String?
 
     init(_ job: ProcessingJob, hasAPIKey: Bool = true) {
+#if os(macOS)
         let later = "You can go on working. It appears here when it’s done."
+#else
+        let later = "You can use other apps. It appears here when it’s done."
+#endif
         switch job.state {
         case .queued:
             headline = "Waiting"
@@ -44,7 +48,7 @@ struct UnfinishedMeeting: Equatable, Sendable {
     static func shortStatus(_ job: ProcessingJob) -> String {
         switch job.state {
         case .queued: "Waiting"
-        case let .transcribing(progress): MenuContent.percent(progress)
+        case let .transcribing(progress): Percentage.text(progress)
         case .analyzing: "Writing notes"
         case let .failed(message): MeetingFailure(message: message).reason
         }

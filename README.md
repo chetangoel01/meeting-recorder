@@ -10,6 +10,8 @@ Meeting Recorder is a native macOS utility that notices when a call starts, reco
 
 The app icon uses the same visual language as the overlay: a light blue waveform wrapped around a coral recording dot on a warm, friendly background. The complete macOS icon set lives in the asset catalog.
 
+An iPhone app does the same for meetings in a room: it records with the microphone, transcribes, writes notes, and shares them with the Mac through iCloud Drive. See [On the iPhone](#on-the-iphone).
+
 There is no bot participant, hosted backend, or subscription. The app stores the OpenRouter key in Keychain and keeps meeting audio locally until transcription succeeds. Transcription and notes both run through the user's own OpenRouter account.
 
 ## Install
@@ -74,11 +76,30 @@ The first time you open it, a welcome window explains what the app needs and ask
 
 - Stores each meeting as two Markdown files: the note (frontmatter and notes) and a linked `.transcript.md` sibling, in `~/Library/Application Support/Meeting Recorder/Transcripts` with one subdirectory per folder. Notes created by older versions load unchanged.
 - Optionally links an Obsidian vault: a "Meetings" symlink inside the vault points at the meeting library, so Obsidian's navigation, search, and backlinks work on the real notes, with one source of truth and no exported copies that drift. Linked meetings get an Open in Obsidian action; a pre-existing exported-copies folder is moved aside, never deleted. (Symlinked folders don't sync to Obsidian mobile.)
+- Optionally keeps the notes in iCloud Drive (**Keep Notes in iCloud Drive** in Settings), where the iPhone app reads and writes the same files. The notes that were on the Mac move there, and a copy of each stays in `Before iCloud` next to the recordings. An Obsidian vault that was linked is linked to the new place. Turning it off copies everything back.
 - Retains source audio after any recording or transcription failure.
+
+## On the iPhone
+
+The iPhone app looks and works like the Mac's library, with a red button that records.
+
+- Records with the microphone, also while the iPhone is locked or another app is in front. It can't record phone calls or calls in other apps, because iOS gives no app their sound.
+- Shows a Live Activity while it records, on the Lock Screen and in the Dynamic Island, with the time and buttons to pause and stop.
+- Tapping the running recording, in the app or in the Live Activity, opens a page to write on. What you type is kept word for word under **My notes**, and the summary takes it into account.
+- Pauses and resumes. When a phone call takes the microphone, the recording pauses by itself and goes on afterwards.
+- Starts and stops from Control Center, the Lock Screen, the Action button, Siri, and Shortcuts.
+- Transcribes and writes notes with the same OpenRouter models and instructions as the Mac. It finishes in the background when iOS allows it, and otherwise the next time it is opened.
+- Names recordings after calendar events, once **Use My Calendar** is on.
+- Imports audio, video and transcripts from Files or another app's share sheet.
+- Shows the notes without their action items. They stay in the file for the Mac.
+- Keeps notes in iCloud Drive from the start. Recordings, the queue and the OpenRouter key never leave the iPhone, except for the audio and transcript sent to OpenRouter.
+
+A recording that iOS cuts off, or a crash, loses nothing that was said until then: the next launch finds the file and goes on with it.
 
 ## Requirements
 
 - macOS 15 or later. The Live Activity and the Control Center control need macOS 27.3.
+- iOS 26 or later for the iPhone app.
 - Xcode 27.3 or later to build it, for the macOS 27.3 SDK.
 - An OpenRouter account with credits.
 
@@ -89,9 +110,19 @@ The default transcription model is `openai/whisper-large-v3` and the default mod
 1. Open `MeetingRecorder.xcodeproj` in Xcode.
 2. Select the MeetingRecorder scheme and your Mac as the destination.
 3. The project uses the owner's Apple Development team so macOS privacy grants persist across local updates. Choose your own Development Team under Signing & Capabilities if you build it on another account. A build without a team records like any other, but macOS doesn't run its actions in Spotlight and Shortcuts or its control in Control Center.
-4. Build and run.
-5. Follow the welcome window. A permission that was refused before opens the matching pane in System Settings instead.
-6. Leave **Open at Login** on so meeting detection is always running.
+4. iCloud Drive needs a provisioning profile with the container `iCloud.com.chetangoel.MeetingRecorder`, which Xcode makes for the owner's team. On another account, set **Code Signing Entitlements** of the MeetingRecorder target to `MeetingRecorder/Resources/MeetingRecorder-NoCloud.entitlements`; macOS doesn't open the app otherwise. Everything but the iCloud setting works the same.
+5. Build and run.
+6. Follow the welcome window. A permission that was refused before opens the matching pane in System Settings instead.
+7. Leave **Open at Login** on so meeting detection is always running.
+
+For the iPhone app, select the MeetingRecorderPhone scheme and an iPhone.
+
+To look around with made-up meetings, install a second app beside it. It has no iCloud, needs no OpenRouter account, and its transcripts and notes are always the same made-up ones:
+
+```sh
+xcodebuild -project MeetingRecorder.xcodeproj -scheme MeetingRecorderPhone -configuration Debug -destination 'generic/platform=iOS' -allowProvisioningUpdates \
+  PHONE_APP_ID=com.chetangoel.MeetingRecorder.iOS.samples PHONE_APP_NAME='Sample Meetings' CODE_SIGN_ENTITLEMENTS=
+```
 
 The question appears when a supported native client starts audio activity, when a browser has sustained microphone and output activity, or when a calendar event with a call link begins. **Don't Record** answers it until that call ends.
 
@@ -101,7 +132,7 @@ A browser meeting that begins muted, or before anyone else speaks, is only notic
 
 The app never records automatically. While it records, the menu bar icon is a red waveform, and the overlay or the Live Activity shows a red light, also when it is tucked away. You are responsible for obtaining any consent required in your location and by the meeting participants.
 
-Recordings and notes stay on this Mac, except for the audio sent to OpenRouter for transcription and the transcript sent there for the notes. The audio is deleted once it is transcribed unless **Keep Audio** is on. The OpenRouter key is kept in the Keychain. Signing in uses OpenRouter's own page in your browser, and the key it returns goes straight into the Keychain.
+Recordings and notes stay on this Mac, except for the audio sent to OpenRouter for transcription and the transcript sent there for the notes, along with anything you typed during the meeting on the iPhone. With **Keep Notes in iCloud Drive** on, notes and transcripts are also in your iCloud Drive, which Apple encrypts end to end only with Advanced Data Protection. The audio is deleted once it is transcribed unless **Keep Audio** is on. The OpenRouter key is kept in the Keychain. Signing in uses OpenRouter's own page in your browser, and the key it returns goes straight into the Keychain.
 
 ## Reliability behavior
 
@@ -131,7 +162,15 @@ Run the focused test suite with:
 xcodebuild test -project MeetingRecorder.xcodeproj -scheme MeetingRecorder -destination 'platform=macOS'
 ```
 
-Its recordings use made-up sound. The check on GitHub also runs `scripts/test-sound.py`, which records what another program plays with the built app and measures the files. It changes who may record sound on the Mac it runs on, so it refuses to run anywhere else.
+The iPhone app has its own scheme and runs in a simulator:
+
+```sh
+xcodebuild test -project MeetingRecorder.xcodeproj -scheme MeetingRecorderPhone -destination 'platform=iOS Simulator,name=iPhone 17 Pro' CODE_SIGNING_ALLOWED=NO
+```
+
+Its interface tests start the app with `--demo`, which has made-up meetings and answers in place of OpenRouter, so a recording goes all the way to its notes without a key.
+
+The Mac tests' recordings use made-up sound. The check on GitHub also runs `scripts/test-sound.py`, which records what another program plays with the built app and measures the files. It changes who may record sound on the Mac it runs on, so it refuses to run anywhere else.
 
 ## Releasing
 

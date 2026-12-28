@@ -128,3 +128,16 @@ VoiceOver speaks the moments that need an answer, because the panel never takes 
 - **Settings**: General, Recording, Transcription, Notes. Each pane is as tall as its content, and the window opens on the pane where something needs doing. A permission has a check mark, or the one button that changes it.
 
 See `docs/DESIGN.md` for how the library gains depth without more chrome.
+
+## On the iPhone
+
+The library is the app. There is one list, and everything else opens from it.
+
+- **Record is always the red button at the bottom.** While a recording runs, its panel takes that place on every screen: the time, what the microphone hears, Pause and Stop.
+- **The panel opens a page for your own notes**, with the same panel below it. They are shown after the written notes and never changed by them.
+- **The Live Activity has the same two buttons**, and it is only there while something is recorded. Transcription shows iOS's own progress instead, so the two never compete.
+- **Opened, the Live Activity looks like the Mac app's**, because Macs nearby show it too: waveform and time beside the camera, the buttons below.
+- **An interruption isn't a pause.** Both stop the clock, but one is orange, says that the microphone is in use elsewhere, and ends by itself.
+- **Notes come without their action items.** The section and any check box are left out of what is shown, copied and shared. The file keeps them.
+- **Questions wait for their moment.** The microphone is asked for with the first recording, notifications after it, and the calendar when it is switched on.
+- Words that both apps say come from the same types (`MeetingList`, `UnfinishedMeeting`, `MeetingFailure`, `AccountSummary`).

@@ -53,6 +53,7 @@ xcodebuild test \
   -project MeetingRecorder.xcodeproj \
   -scheme MeetingRecorder \
   -destination 'platform=macOS' \
+  -allowProvisioningUpdates \
   -quiet
 
 rm -rf "$BUILD_DIR"
@@ -82,6 +83,8 @@ cat > "$BUILD_DIR/exportOptions.plist" <<PLIST
     <string>automatic</string>
     <key>destination</key>
     <string>export</string>
+    <key>iCloudContainerEnvironment</key>
+    <string>Production</string>
 </dict>
 </plist>
 PLIST

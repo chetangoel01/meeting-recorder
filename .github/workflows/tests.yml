@@ -1,13 +1,18 @@
 name: Tests
 
+# One run per commit. With every push as a trigger, a branch with a pull
+# request was tested twice, and work in progress reported each failure twice.
+# To test a branch that has no pull request, start the workflow by hand.
 on:
   push:
-  pull_request:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
+# A newer commit replaces the run of an older one, except on main, where
+# merging several pull requests in a row would leave cancelled runs behind.
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -50,3 +55,52 @@ jobs:
       # plays and measures it in the files.
       - name: Record real sound
         run: scripts/test-sound.py "$RUNNER_TEMP/build/Build/Products/Debug/MeetingRecorder.app"
+
+  iphone:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Choose a simulator
+        run: |
+          UDID=$(xcrun simctl list devices available --json | python3 -c '
+          import json, re, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          version = lambda r: [int(n) for n in re.findall(r"[.]iOS-([0-9]+)-([0-9]+)$", r)[0]]
+          newest = max((r for r in runtimes if re.search(r"[.]iOS-[0-9]+-[0-9]+$", r) and runtimes[r]), key=version)
+          phones = [d for d in runtimes[newest] if d["name"].startswith("iPhone")]
+          phone = next((d for d in phones if "Pro" in d["name"]), phones[0])
+          print(newest, phone["name"], file=sys.stderr)
+          print(phone["udid"])')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project MeetingRecorder.xcodeproj \
+            -scheme MeetingRecorderPhone \
+            -destination "id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            | xcbeautify --renderer github-actions
+
+      # The interface tests make a real recording, so the microphone has to be
+      # allowed before them. What the simulator hears is silence.
+      - name: Test
+        run: |
+          set -o pipefail
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$RUNNER_TEMP/build/Build/Products/Debug-iphonesimulator/MeetingRecorderPhone.app"
+          xcrun simctl privacy "$UDID" grant microphone com.chetangoel.MeetingRecorder.iOS
+          xcodebuild test-without-building \
+            -project MeetingRecorder.xcodeproj \
+            -scheme MeetingRecorderPhone \
+            -destination "id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/build" \
+            -parallel-testing-enabled NO \
+            | xcbeautify --renderer github-actions

@@ -90,8 +90,8 @@ extension AppModel {
     // Copies formatted text, for documents and mail, and the same words as
     // plain text for everything else.
     func copyNotes(_ record: TranscriptRecord) {
-        guard record.notesState == .written, let analysis = record.analysis else { return copyTranscript(record) }
-        let notes = NotesDocument(markdown: analysis)
+        guard !record.readableNotes.isEmpty else { return copyTranscript(record) }
+        let notes = NotesDocument(markdown: record.readableNotes)
         copy(notes.plainText, html: notes.html)
     }
 

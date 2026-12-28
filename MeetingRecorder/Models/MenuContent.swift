@@ -184,7 +184,7 @@ struct MenuContent {
         guard let running = queue.running else { return nil }
         var items: [MenuItem] = []
         if case let .transcribing(progress) = running.state {
-            items.append(MenuItem(title: label(running), detail: "Transcribing", badge: Self.percent(progress)))
+            items.append(MenuItem(title: label(running), detail: "Transcribing", badge: Percentage.text(progress)))
         } else {
             items.append(MenuItem(title: label(running), detail: "Writing notes"))
         }
@@ -268,10 +268,6 @@ struct MenuContent {
         return title.prefix(length - 1).trimmingCharacters(in: .whitespaces) + "…"
     }
 
-    static func percent(_ progress: Double) -> String {
-        "\(Int(min(max(progress, 0), 1) * 100))%"
-    }
-
     // Only the name is shortened, never the time that tells it apart.
     private func label(_ job: ProcessingJob) -> String {
         let full = job.session.label(now: now, calendar: calendar, locale: locale)
@@ -297,12 +293,5 @@ struct MenuContent {
             )
         }
         return [day, MeetingLength.text(meeting.duration)].compactMap { $0 }.joined(separator: " · ")
-    }
-}
-
-extension ProcessingJob {
-    var failure: MeetingFailure? {
-        guard case let .failed(message) = state else { return nil }
-        return MeetingFailure(message: message)
     }
 }

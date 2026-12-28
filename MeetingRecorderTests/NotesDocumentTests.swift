@@ -159,4 +159,22 @@ final class TranscriptDocumentTests: XCTestCase {
             "<p><strong>Me</strong> [0:05]<br>Hello &lt;there&gt;</p><p><strong>Them</strong> [0:07]<br>Hi</p>"
         )
     }
+
+    // MARK: - Without things to do
+
+    func testActionItemsCanBeLeftOut() {
+        let notes = NotesDocument(markdown: """
+            ## Summary
+            All fine.
+            ## **Action Items:**
+            - [ ] Write the copy
+            - Ask Tom
+            ## Open questions
+            - [x] Done already
+            - Who pays?
+            """)
+        XCTAssertEqual(notes.withoutActionItems.blocks, [
+            .heading("Summary"), .paragraph("All fine."), .heading("Open questions"), .bullet("Who pays?", level: 0),
+        ])
+    }
 }
