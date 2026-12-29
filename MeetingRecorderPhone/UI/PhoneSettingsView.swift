@@ -7,6 +7,7 @@ struct PhoneSettingsView: View {
     @ObservedObject private var catalog: ModelCatalog
     @ObservedObject private var cloud: CloudLibrary
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isEnteringKey = false
     @State private var isSigningOut = false
 
@@ -144,7 +145,7 @@ struct PhoneSettingsView: View {
 
     private var notes: some View {
         Section {
-            Toggle("Write Notes", isOn: $settings.analysisEnabled)
+            Toggle("Write Notes", isOn: $settings.analysisEnabled.animation(reduceMotion ? .easeOut(duration: 0.2) : .smooth(duration: 0.3)))
             if settings.analysisEnabled {
                 ModelLink(
                     selection: $settings.analysisModel,

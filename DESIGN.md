@@ -133,7 +133,7 @@ See `docs/DESIGN.md` for how the library gains depth without more chrome.
 
 The library is the app. There is one list, and everything else opens from it.
 
-- **Record is always the big red button at the bottom, in the middle**, like the camera's. Search is a small round button beside it, and its field takes the place of both while someone searches. While a recording runs, its panel takes that place on every screen: the time, what the microphone hears, Pause and Stop. A search ends when a recording starts. The keyboard and the bar above it always move together, also when the search ends by itself.
+- **Record is always the big red button at the bottom, in the middle**, like the camera's. Search is a small round button beside it that grows into its field, and the red button is gone while someone searches. While a recording runs, its panel takes that place on every screen: the time, what the microphone hears, Pause and Stop. A search ends when a recording starts. The keyboard and the bar above it always move together, also when the search ends by itself.
 - **The red button becomes the panel, and the panel the button.** One piece of glass grows and shrinks in 0.35 s without bounce. With Reduce Motion it fades in place. The panel looks the same while it starts, records and saves, and only its words change.
 - **Nothing slow happens on the main thread while something moves.** Meetings are read and the queue is saved beside it, too. iOS needs a few tenths of a second to turn the microphone on or off, and the panel opens or closes at that moment. The app also asks for 120 frames per second, which an iPhone otherwise keeps from it.
 - **Haptics follow what happened**: a recording that runs, a pause, a recording that is saved, something copied.

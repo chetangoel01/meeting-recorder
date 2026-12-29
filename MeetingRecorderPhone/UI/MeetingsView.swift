@@ -229,6 +229,8 @@ private struct NoMeetings: View {
                 ? "Record a meeting, and its transcript and notes appear here."
                 : "The transcript and notes of this recording appear here after it ends.")
                 + (model.hasAPIKey ? "" : " For those, sign in to OpenRouter."))
+                .contentTransition(.opacity)
+                .animation(.easeOut(duration: 0.2), value: model.recorderState == .idle)
         } actions: {
             if !model.hasAPIKey {
                 Button(MeetingFailure.Fix.signIn.title) { model.fix(.signIn) }
@@ -316,6 +318,7 @@ private struct UnfinishedRow: View {
                         .accessibilityHidden(true)
                 } else if case let .transcribing(progress) = job.state {
                     ProgressView(value: progress)
+                        .animation(.easeOut(duration: 0.3), value: progress)
                         .frame(width: 60)
                         .accessibilityHidden(true)
                 } else if job.state.isRunning {

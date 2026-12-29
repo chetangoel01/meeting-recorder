@@ -63,11 +63,11 @@ private struct RecordingPanelBar: ViewModifier {
                             // Always there. A field that is taken away takes
                             // its keyboard with it in one frame.
                             SearchBar(search: search, isOpen: isSearching)
-                                .modifier(Fade(amount: isSearching ? 1 : 0))
-                                .allowsHitTesting(isSearching)
-                                .accessibilityHidden(!isSearching)
+                                .modifier(Fade(amount: isOpen ? 0 : 1))
+                                .allowsHitTesting(shown == .idle)
+                                .accessibilityHidden(shown != .idle)
                             if !isSearching {
-                                startBar(search)
+                                startButton
                                     .transition(.opacity)
                             }
                         }
@@ -103,27 +103,18 @@ private struct RecordingPanelBar: ViewModifier {
             }
     }
 
-    private func startBar(_ search: ListSearch) -> some View {
-        ZStack {
-            GlassButton(title: "Search", symbol: "magnifyingglass") {
-                withAnimation(.recording(reduceMotion: reduceMotion)) { search.isOpen = true }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 28)
-            .opacity(isOpen || replacesSearch ? 0 : 1)
-
-            Button(action: model.recordTapped) {
-                RecordCircle()
-                    .frame(width: RecordCircle.side, height: RecordCircle.side)
-                    .background { RecordCircle.glass }
-                    .contentShape(.circle)
-            }
-            .buttonStyle(PressedStyle())
-            .accessibilityLabel("Start Recording")
-            .accessibilityShowsLargeContentViewer { Label("Record", systemImage: "record.circle") }
-            // The panel looks the same from its first moment on.
-            .opacity(shown == .idle || (reduceMotion && !isOpen) ? 1 : 0)
+    private var startButton: some View {
+        Button(action: model.recordTapped) {
+            RecordCircle()
+                .frame(width: RecordCircle.side, height: RecordCircle.side)
+                .background { RecordCircle.glass }
+                .contentShape(.circle)
         }
+        .buttonStyle(PressedStyle())
+        .accessibilityLabel("Start Recording")
+        .accessibilityShowsLargeContentViewer { Label("Record", systemImage: "record.circle") }
+        // The panel looks the same from its first moment on.
+        .opacity(shown == .idle || (reduceMotion && !isOpen) ? 1 : 0)
         .offset(y: RecordCircle.drop)
         .padding(.bottom, 4)
         .allowsHitTesting(shown == .idle)
@@ -158,7 +149,8 @@ private struct Fade: ViewModifier, Animatable {
 }
 
 // Ours and not the system's field: that one needs a bar of its own at the
-// bottom, or it moves up under the title while it isn't used.
+// bottom, or it moves up under the title while it isn't used. Closed, it is the
+// round search button.
 private struct SearchBar: View {
     let search: ListSearch
     let isOpen: Bool
@@ -166,35 +158,100 @@ private struct SearchBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                TextField("Search", text: search.$text)
-                    .focused($isFocused)
-                    .autocorrectionDisabled()
-                    .submitLabel(.search)
-                    .accessibilityAddTraits(.isSearchField)
-                    .accessibilityIdentifier("searchField")
+        ZStack(alignment: .leading) {
+            Group {
+                if reduceMotion {
+                    FieldGlass(width: 0).modifier(Fade(amount: isOpen ? 0 : 1))
+                    FieldGlass(width: 1).modifier(Fade(amount: isOpen ? 1 : 0))
+                } else {
+                    FieldGlass(width: isOpen ? 1 : 0)
+                }
             }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 48)
-            .contentShape(.rect)
-            .onTapGesture { isFocused = true }
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
-            GlassButton(title: "Close", symbol: "xmark") {
-                search.close(reduceMotion: reduceMotion)
-            }
+            .padding(.trailing, 58)
+            // One flat piece, apart from the glass that grows, and never quite
+            // gone. Or the text and the button slide in from the side when
+            // the field closes, or opens again soon after.
+            fieldAndClose
+                .compositingGroup()
+                .modifier(Fade(amount: isOpen ? 1 : 0.002))
+                .allowsHitTesting(isOpen)
+                .accessibilityHidden(!isOpen)
+            magnifier
         }
+        .frame(height: 48)
         // As high as the red button's bar, so the list stays where it is.
         .frame(minHeight: RecordCircle.side)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
         .offset(y: RecordCircle.drop)
         .padding(.bottom, 4)
         // The keyboard comes and goes with the field, and carries the bar.
         .onChange(of: isOpen) { isFocused = isOpen }
     }
+
+    private var fieldAndClose: some View {
+        HStack(spacing: 10) {
+            field
+            GlassButton(title: "Close", symbol: "xmark") {
+                search.close(reduceMotion: reduceMotion)
+            }
+        }
+    }
+
+    private var field: some View {
+        TextField("Search", text: search.$text)
+            .focused($isFocused)
+            .autocorrectionDisabled()
+            .submitLabel(.search)
+            .accessibilityAddTraits(.isSearchField)
+            .accessibilityIdentifier("searchField")
+            .padding(.leading, 48)
+            .padding(.trailing, 16)
+            .frame(minHeight: 48)
+            .contentShape(.rect)
+            .onTapGesture { isFocused = true }
+    }
+
+    private var magnifier: some View {
+        Button { isOpen ? isFocused = true : open() } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(isOpen ? .secondary : .primary)
+                .scaleEffect(isOpen && !reduceMotion ? 0.85 : 1)
+                .frame(width: 48, height: 48)
+                .contentShape(.circle)
+        }
+        .buttonStyle(PressedStyle())
+        .accessibilityLabel("Search")
+        .accessibilityShowsLargeContentViewer { Label("Search", systemImage: "magnifyingglass") }
+        .accessibilityHidden(isOpen)
+    }
+
+    private func open() {
+        withAnimation(.recording(reduceMotion: reduceMotion)) { search.isOpen = true }
+    }
+}
+
+// Round behind the symbol, and as wide as the field while it's open. Its size
+// is worked out in every frame, so it keeps up with what fades above it.
+private struct FieldGlass: View, Animatable {
+    // From the round button, 0, to the whole field, 1.
+    nonisolated var width: Double
+
+    nonisolated var animatableData: Double {
+        get { width }
+        set { width = newValue }
+    }
+
+    var body: some View {
+        GeometryReader { field in
+            Color.clear
+                .glassEffect(.regular, in: .rect(cornerRadius: 24))
+                .frame(width: size(field.size.width), height: size(field.size.height))
+                .frame(maxHeight: .infinity)
+        }
+    }
+
+    private func size(_ whole: CGFloat) -> CGFloat { 48 + (whole - 48) * width }
 }
 
 private struct GlassButton: View {

@@ -170,6 +170,7 @@ struct MeetingView: View {
                     .font(.headline)
                 if let progress = status.progress {
                     ProgressView(value: progress)
+                        .animation(.easeOut(duration: 0.3), value: progress)
                         .accessibilityLabel(status.headline)
                 }
                 Text(status.explanation)
