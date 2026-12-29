@@ -76,11 +76,21 @@ struct RecordingPartsTests {
         return url
     }
 
-    private func samples(_ url: URL) throws -> [Int16] {
+    // The sound as "value×count", so a failure says where it went wrong.
+    private func sound(in url: URL) throws -> [String] {
         let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: true)
-        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
-        try file.read(into: buffer)
-        return Array(UnsafeBufferPointer(start: buffer.int16ChannelData![0], count: Int(buffer.frameLength)))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096))
+        var runs: [(value: Int16, count: Int)] = []
+        // One read may bring less than the buffer holds.
+        while file.framePosition < file.length {
+            try file.read(into: buffer)
+            guard buffer.frameLength > 0 else { break }
+            for index in 0..<Int(buffer.frameLength) {
+                let value = buffer.int16ChannelData![0][index]
+                if runs.last?.value == value { runs[runs.count - 1].count += 1 } else { runs.append((value, 1)) }
+            }
+        }
+        return runs.map { "\($0.value)×\($0.count)" }
     }
 
     private var names: [String] {
@@ -101,11 +111,7 @@ struct RecordingPartsTests {
         let saved = await RecordingParts.join([first, second, third])
         #expect(saved.count == 1)
         #expect(saved.first?.duration == 11)
-        let sound = try samples(try #require(saved.first).url)
-        var spoken = [Int16](repeating: 100, count: 96_000)
-        spoken += [Int16](repeating: 200, count: 48_000)
-        spoken += [Int16](repeating: 300, count: 32_000)
-        #expect(sound == spoken)
+        #expect(try sound(in: #require(saved.first).url) == ["100×96000", "200×48000", "300×32000"])
         // Nothing goes before the queue is saved.
         #expect(names.count == 4)
         RecordingParts.removeLeftovers(of: [first, second, third], keeping: saved)
