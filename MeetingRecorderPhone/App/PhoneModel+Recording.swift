@@ -184,12 +184,13 @@ extension PhoneModel {
             job.ownNotes = Self.trimmed(ownNotes)
             enqueue(job)
         }
-        // The queue has them now.
-        try? FileManager.default.removeItem(at: Self.ownNotesURL(for: recording.url))
         // Together with the new row, so the list and the panel move as one.
         recorderState = .idle
         if hasRecorded { ownNotes = "" } else { show(RecordingProblem.nothingRecorded) }
         announceStatus(isRecording: false)
+        // Not before the queue that has them is on the disk.
+        await savingQueue?.value
+        try? FileManager.default.removeItem(at: Self.ownNotesURL(for: recording.url))
         await shown
         await activity.end()
         await recorder.release()

@@ -10,45 +10,15 @@ struct MeetingsView: View {
     @State private var isSearching = false
     @State private var isImporting = false
     @State private var naming: Naming?
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let list = MeetingList(records: model.transcripts, queue: model.queue, scope: scope, search: search)
-
         NavigationStack(path: $path) {
-            List {
-                if !list.needsAttention.isEmpty {
-                    Section("Needs Attention") { unfinished(list.needsAttention) }
-                }
-                if !list.inProgress.isEmpty {
-                    Section("In Progress") { unfinished(list.inProgress) }
-                }
-                ForEach(list.groups) { group in
-                    Section(group.title) { finished(group.records) }
-                }
-            }
-            .listStyle(.plain)
-            // Meetings that come, move and go, but not what a search leaves.
-            .animation(.recording(reduceMotion: reduceMotion), value: Arrangement(model))
-            .overlay {
-                if list.isEmpty, typeSize.isAccessibilitySize {
-                    ScrollView { nothing }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .scrollDisabled(false)
-                } else if list.isEmpty {
-                    // In the middle of the screen, so it stays where it is
-                    // whatever is at the bottom.
-                    nothing.ignoresSafeArea(.container, edges: .bottom)
-                }
-            }
-            // Pulled down, the title would leave the words in the middle behind.
-            .scrollDisabled(list.isEmpty)
-            .recordingPanel(of: model, search: ListSearch(text: $search, isOpen: $isSearching))
-            .scrollDismissesKeyboard(.immediately)
-            .navigationTitle(scope == .all ? "Meetings" : scope.title)
-            .navigationDestination(for: UUID.self) { MeetingView(model: model, id: $0, naming: $naming) }
-            .toolbar { toolbar }
+            MeetingRows(model: model, scope: scope, search: search, naming: $naming)
+                .recordingPanel(of: model, search: ListSearch(text: $search, isOpen: $isSearching))
+                .scrollDismissesKeyboard(.immediately)
+                .navigationTitle(scope == .all ? "Meetings" : scope.title)
+                .navigationDestination(for: UUID.self) { MeetingView(model: model, id: $0, naming: $naming) }
+                .toolbar { toolbar }
         }
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
@@ -76,31 +46,6 @@ struct MeetingsView: View {
             if case let .folder(name) = scope, !model.folders.contains(name) { scope = .all }
         }
         .modifier(RecordingResponses(model: model, search: ListSearch(text: $search, isOpen: $isSearching)))
-    }
-
-    // MARK: - Rows
-
-    private func finished(_ records: [TranscriptRecord]) -> some View {
-        ForEach(records) { record in
-            NavigationLink(value: record.id) {
-                MeetingRow(
-                    record: record,
-                    detail: model.copied == record.id ? "Copied" : MeetingList.detail(of: record, showsFolder: scope == .all),
-                    isNew: model.newMeetings.contains(record.id)
-                )
-            }
-            .swipeActions { DeleteButton { model.delete(record) } }
-            .contextMenu { MeetingActions(model: model, record: record, naming: $naming) }
-        }
-    }
-
-    private func unfinished(_ jobs: [ProcessingJob]) -> some View {
-        ForEach(jobs) { job in
-            NavigationLink(value: job.id) { UnfinishedRow(job: job) }
-                .swipeActions {
-                    if model.queue.canRemove(job.id) { DeleteButton { model.delete(job) } }
-                }
-        }
     }
 
     // MARK: - Toolbar
@@ -152,6 +97,74 @@ struct MeetingsView: View {
             if let record { model.move(record, toFolder: folder) } else { scope = .folder(folder) }
         case let .folder(old):
             if let folder = model.renameFolder(old, to: name) { scope = .folder(folder) }
+        }
+    }
+}
+
+// The list itself. A view of its own, so that it is only worked out again when
+// a meeting, the folder or the search changes, and not for every sheet.
+private struct MeetingRows: View {
+    let model: PhoneModel
+    let scope: LibraryScope
+    let search: String
+    @Binding var naming: Naming?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let list = MeetingList(records: model.transcripts, queue: model.queue, scope: scope, search: search)
+
+        List {
+            if !list.needsAttention.isEmpty {
+                Section("Needs Attention") { unfinished(list.needsAttention) }
+            }
+            if !list.inProgress.isEmpty {
+                Section("In Progress") { unfinished(list.inProgress) }
+            }
+            ForEach(list.groups) { group in
+                Section(group.title) { finished(group.records) }
+            }
+        }
+        .listStyle(.plain)
+        // Meetings that come, move and go, but not what a search leaves.
+        .animation(.recording(reduceMotion: reduceMotion), value: Arrangement(model))
+        .overlay {
+            if list.isEmpty, typeSize.isAccessibilitySize {
+                ScrollView { nothing }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollDisabled(false)
+            } else if list.isEmpty {
+                // In the middle of the screen, so it stays where it is
+                // whatever is at the bottom.
+                nothing.ignoresSafeArea(.container, edges: .bottom)
+            }
+        }
+        // Pulled down, the title would leave the words in the middle behind.
+        .scrollDisabled(list.isEmpty)
+    }
+
+    // MARK: - Rows
+
+    private func finished(_ records: [TranscriptRecord]) -> some View {
+        ForEach(records) { record in
+            NavigationLink(value: record.id) {
+                MeetingRow(
+                    record: record,
+                    detail: model.copied == record.id ? "Copied" : MeetingList.detail(of: record, showsFolder: scope == .all),
+                    isNew: model.newMeetings.contains(record.id)
+                )
+            }
+            .swipeActions { DeleteButton { model.delete(record) } }
+            .contextMenu { MeetingActions(model: model, record: record, naming: $naming) }
+        }
+    }
+
+    private func unfinished(_ jobs: [ProcessingJob]) -> some View {
+        ForEach(jobs) { job in
+            NavigationLink(value: job.id) { UnfinishedRow(job: job) }
+                .swipeActions {
+                    if model.queue.canRemove(job.id) { DeleteButton { model.delete(job) } }
+                }
         }
     }
 

@@ -4,9 +4,38 @@ import UniformTypeIdentifiers
 
 // What people do with their meetings.
 extension PhoneModel {
+    // Right after something the person did, so the list answers at once.
     func reload() {
+        reloads += 1
         transcripts = store.loadTranscripts()
         folders = store.folders()
+    }
+
+    // For everything that happens by itself. Reading many meetings takes
+    // longer than a frame, and something may be moving.
+    func reloadInBackground() async {
+        let earlier = reloading
+        let task = Task {
+            // One after the other, so an older list never replaces a newer one.
+            await earlier?.value
+            var count: Int
+            repeat {
+                count = reloads
+                let library = await Self.library(in: store)
+                guard count == reloads else { continue }
+                transcripts = library.transcripts
+                folders = library.folders
+            } while count != reloads
+        }
+        reloading = task
+        await task.value
+    }
+
+    @concurrent
+    private nonisolated static func library(
+        in store: TranscriptStore
+    ) async -> (transcripts: [TranscriptRecord], folders: [String]) {
+        (store.loadTranscripts(), store.folders())
     }
 
     func markSeen(_ id: UUID) {
@@ -43,7 +72,7 @@ extension PhoneModel {
     ) {
         isMovingNotes = true
         cloudProblem = nil
-        cloud.changed = { [weak self] in self?.reload() }
+        cloud.changed = { [weak self] in Task { await self?.reloadInBackground() } }
         Task {
             do {
                 store = try await move()
@@ -52,8 +81,8 @@ extension PhoneModel {
                 cloudProblem = error.localizedDescription
                 failed()
             }
+            await reloadInBackground()
             isMovingNotes = false
-            reload()
             runQueue()
         }
     }
