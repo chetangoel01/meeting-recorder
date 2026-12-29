@@ -86,7 +86,7 @@ The iPhone app looks and works like the Mac's library, with a red button that re
 - Records with the microphone, also while the iPhone is locked or another app is in front. It can't record phone calls or calls in other apps, because iOS gives no app their sound.
 - Shows a Live Activity while it records, on the Lock Screen and in the Dynamic Island, with the time and buttons to pause and stop.
 - Tapping the running recording, in the app or in the Live Activity, opens a page to write on. What you type is kept word for word under **My notes**, and the summary takes it into account.
-- Pauses and resumes. When a phone call takes the microphone, the recording pauses by itself and goes on afterwards.
+- Pauses and resumes. When a phone call, or another app that plays something, takes the microphone, the recording pauses by itself and sends a notification. It goes on afterwards, sometimes only once the app is opened again. Each part is a file of its own until the end, so what is already recorded stays.
 - Starts and stops from Control Center, the Lock Screen, the Action button, Siri, and Shortcuts.
 - Transcribes and writes notes with the same OpenRouter models and instructions as the Mac. It finishes in the background when iOS allows it, and otherwise the next time it is opened.
 - Names recordings after calendar events, once **Use My Calendar** is on.
