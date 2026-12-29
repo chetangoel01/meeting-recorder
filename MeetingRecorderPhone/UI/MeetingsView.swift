@@ -75,7 +75,7 @@ struct MeetingsView: View {
         .onChange(of: model.folders) {
             if case let .folder(name) = scope, !model.folders.contains(name) { scope = .all }
         }
-        .modifier(RecordingResponses(model: model, search: $search, isSearching: $isSearching))
+        .modifier(RecordingResponses(model: model, search: ListSearch(text: $search, isOpen: $isSearching)))
     }
 
     // MARK: - Rows
@@ -183,16 +183,14 @@ struct MeetingsView: View {
 // whole list would otherwise be worked out again each time, while it moves.
 private struct RecordingResponses: ViewModifier {
     let model: PhoneModel
-    @Binding var search: String
-    @Binding var isSearching: Bool
+    let search: ListSearch
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
             .onChange(of: model.recorderState == .idle) { _, isIdle in
                 // Without its field, a search couldn't be ended.
-                guard !isIdle else { return }
-                isSearching = false
-                search = ""
+                if !isIdle, search.isOpen { search.close(reduceMotion: reduceMotion) }
             }
             .sensoryFeedback(trigger: model.recorderState) { old, new in
                 switch (old, new) {

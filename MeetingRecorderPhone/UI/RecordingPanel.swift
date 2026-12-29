@@ -17,6 +17,12 @@ extension View {
 struct ListSearch {
     @Binding var text: String
     @Binding var isOpen: Bool
+
+    func close(reduceMotion: Bool) {
+        // Not animated: the rows it left out are just there again.
+        text = ""
+        withAnimation(.recording(reduceMotion: reduceMotion)) { isOpen = false }
+    }
 }
 
 extension Animation {
@@ -35,6 +41,8 @@ private struct RecordingPanelBar: ViewModifier {
     // Nil until something changes on this screen.
     @State private var changed: RecorderState?
     @State private var opened: Bool?
+    // Started from outside the app, while someone searched here.
+    @State private var replacesSearch = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // Read here and not in an initializer, or the screen around it would be
@@ -42,18 +50,23 @@ private struct RecordingPanelBar: ViewModifier {
     private var shown: RecorderState { changed ?? model.recorderState }
     private var isOpen: Bool { opened ?? (shown != .idle) }
     // Whether the panel grows out of the button. It fades in otherwise.
-    private var grows: Bool { search != nil && !reduceMotion }
+    private var grows: Bool { search != nil && !reduceMotion && !replacesSearch }
 
     func body(content: Content) -> some View {
+        let isSearching = search?.isOpen == true
+
         content
             .safeAreaBar(edge: .bottom) {
                 if shown != .idle || search != nil {
                     ZStack(alignment: .bottom) {
                         if let search {
-                            if search.isOpen, shown == .idle {
-                                SearchBar(search: search)
-                                    .transition(.opacity)
-                            } else {
+                            // Always there. A field that is taken away takes
+                            // its keyboard with it in one frame.
+                            SearchBar(search: search, isOpen: isSearching)
+                                .modifier(Fade(amount: isSearching ? 1 : 0))
+                                .allowsHitTesting(isSearching)
+                                .accessibilityHidden(!isSearching)
+                            if !isSearching {
                                 startBar(search)
                                     .transition(.opacity)
                             }
@@ -74,9 +87,11 @@ private struct RecordingPanelBar: ViewModifier {
                     if shown != .idle, !isOpen {
                         withAnimation(.recording(reduceMotion: reduceMotion)) { opened = true }
                     }
+                    if shown == .idle { replacesSearch = isSearching }
                     changed = state
                     return
                 }
+                replacesSearch = false
                 // Not when the spring rests, which takes another second.
                 withAnimation(.recording(reduceMotion: reduceMotion), completionCriteria: .logicallyComplete) {
                     opened = false
@@ -95,7 +110,7 @@ private struct RecordingPanelBar: ViewModifier {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 28)
-            .opacity(isOpen ? 0 : 1)
+            .opacity(isOpen || replacesSearch ? 0 : 1)
 
             Button(action: model.recordTapped) {
                 RecordCircle()
@@ -127,11 +142,26 @@ private struct RecordingPanelBar: ViewModifier {
     }
 }
 
+// Works its opacity out in every frame. Handed over to Core Animation, the
+// field's glass and the red button's mixed up which one comes and which goes.
+private struct Fade: ViewModifier, Animatable {
+    nonisolated var amount: Double
+
+    nonisolated var animatableData: Double {
+        get { amount }
+        set { amount = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.opacity(amount)
+    }
+}
+
 // Ours and not the system's field: that one needs a bar of its own at the
 // bottom, or it moves up under the title while it isn't used.
 private struct SearchBar: View {
     let search: ListSearch
-    @State private var hasOpened = false
+    let isOpen: Bool
     @FocusState private var isFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -154,9 +184,7 @@ private struct SearchBar: View {
             .onTapGesture { isFocused = true }
             .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
             GlassButton(title: "Close", symbol: "xmark") {
-                isFocused = false
-                search.text = ""
-                withAnimation(.recording(reduceMotion: reduceMotion)) { search.isOpen = false }
+                search.close(reduceMotion: reduceMotion)
             }
         }
         // As high as the red button's bar, so the list stays where it is.
@@ -164,11 +192,8 @@ private struct SearchBar: View {
         .padding(.horizontal, 16)
         .offset(y: RecordCircle.drop)
         .padding(.bottom, 4)
-        // Not again when someone comes back from a meeting.
-        .onAppear {
-            if !hasOpened { isFocused = true }
-            hasOpened = true
-        }
+        // The keyboard comes and goes with the field, and carries the bar.
+        .onChange(of: isOpen) { isFocused = isOpen }
     }
 }
 

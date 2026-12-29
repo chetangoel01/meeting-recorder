@@ -3,15 +3,20 @@ import SwiftUI
 // The running recording, opened: a page to write on, above the same panel.
 struct RecordingView: View {
     @Bindable var model: PhoneModel
+    // What the page showed last. It keeps that while it slides away, although
+    // the recording and its notes have already gone into the list.
+    @State private var last = (name: String?.none, notes: "")
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let isOver = model.recorderState == .idle
+
         NavigationStack {
-            OwnNotesEditor(text: $model.ownNotes)
+            OwnNotesEditor(text: isOver ? .constant(last.notes) : $model.ownNotes)
                 // What is typed after Stop would reach nobody.
                 .disabled(model.activeRecording == nil)
                 .recordingPanel(of: model, opensNotes: false)
-                .navigationTitle(model.activeRecording?.name ?? "Recording")
+                .navigationTitle(model.activeRecording?.name ?? last.name ?? "Recording")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -20,8 +25,12 @@ struct RecordingView: View {
                 }
         }
         .phoneAlert(of: model, isActive: model.recorderState != .idle)
-        .onChange(of: model.recorderState == .idle, initial: true) { _, isOver in
-            if isOver { dismiss() }
+        .onChange(of: isOver, initial: true) { if isOver { dismiss() } }
+        .onChange(of: model.ownNotes, initial: true) {
+            if model.recorderState != .idle { last.notes = model.ownNotes }
+        }
+        .onChange(of: model.activeRecording?.name, initial: true) {
+            if let name = model.activeRecording?.name { last.name = name }
         }
     }
 }
