@@ -22,17 +22,15 @@ private struct RecordingPanelBar: ViewModifier {
     let model: PhoneModel
     let opensNotes: Bool
     let replacesButton: Bool
-    @State private var shown: RecorderState
-    @State private var isOpen: Bool
+    // Nil until something changes on this screen.
+    @State private var changed: RecorderState?
+    @State private var opened: Bool?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(model: PhoneModel, opensNotes: Bool, replacesButton: Bool) {
-        self.model = model
-        self.opensNotes = opensNotes
-        self.replacesButton = replacesButton
-        _shown = State(initialValue: model.recorderState)
-        _isOpen = State(initialValue: model.recorderState != .idle)
-    }
+    // Read here and not in an initializer, or the screen around it would be
+    // drawn again with every change.
+    private var shown: RecorderState { changed ?? model.recorderState }
+    private var isOpen: Bool { opened ?? true }
 
     func body(content: Content) -> some View {
         content
@@ -45,26 +43,32 @@ private struct RecordingPanelBar: ViewModifier {
                         isRedButton: !isOpen && replacesButton && !reduceMotion
                     )
                     .opacity(isOpen || (replacesButton && !reduceMotion) ? 1 : 0)
-                    .onAppear { withAnimation(.recording(reduceMotion: reduceMotion)) { isOpen = true } }
+                    .onAppear { withAnimation(.recording(reduceMotion: reduceMotion)) { opened = true } }
                 }
             }
             .toolbar(shown == .idle ? .automatic : .hidden, for: .bottomBar)
+            .onAppear {
+                if changed == nil {
+                    changed = model.recorderState
+                    opened = model.recorderState != .idle
+                }
+            }
             .onChange(of: model.recorderState) { _, state in
                 guard state == .idle else {
                     // A new panel opens when it appears. This one is still closing.
                     if shown != .idle, !isOpen {
-                        withAnimation(.recording(reduceMotion: reduceMotion)) { isOpen = true }
+                        withAnimation(.recording(reduceMotion: reduceMotion)) { opened = true }
                     }
-                    shown = state
+                    changed = state
                     return
                 }
                 // Not when the spring rests, which takes another second.
                 withAnimation(.recording(reduceMotion: reduceMotion), completionCriteria: .logicallyComplete) {
-                    isOpen = false
+                    opened = false
                 } completion: {
                     // Not animated: the list would lose its last rows for a
                     // moment, and the button looks the same.
-                    if model.recorderState == .idle { shown = .idle }
+                    if model.recorderState == .idle { changed = .idle }
                 }
             }
     }
@@ -232,35 +236,82 @@ private struct RoundButton: View {
 // The last moments of sound, so it shows that the microphone hears something.
 // When nothing is recorded it is a flat, grey line.
 private struct LevelMeter: View {
-    let level: () -> Float
+    let level: @MainActor () async -> Float
     let isOn: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .title2) private var unit = 1
     @State private var levels = Self.silence
 
-    private static let silence = [Float](repeating: 0, count: 14)
+    private static let silence = Levels(values: .init(repeating: 0, count: 14))
+
+    // Beside large digits there is only room for the latest half.
+    private var count: Int { typeSize.isAccessibilitySize ? 7 : 14 }
 
     var body: some View {
-        // Beside large digits there is only room for the latest half.
-        let shown = levels.suffix(typeSize.isAccessibilitySize ? 7 : 14)
-        HStack(spacing: 2.5 * unit) {
-            ForEach(shown.indices, id: \.self) { index in
-                Capsule()
-                    .fill(isOn ? AnyShapeStyle(.red) : AnyShapeStyle(.tertiary))
-                    .frame(width: 3 * unit, height: (3 + CGFloat(shown[index]) * 21) * unit)
+        LevelBars(levels: levels, count: count, unit: unit)
+            .fill(isOn ? AnyShapeStyle(.red) : AnyShapeStyle(.tertiary))
+            .frame(width: (CGFloat(count) * 5.5 - 2.5) * unit, height: 24 * unit)
+            .animation(isOn ? .linear(duration: 0.1) : .smooth(duration: 0.3), value: levels)
+            .accessibilityHidden(true)
+            .task(id: isOn && scenePhase == .active) {
+                guard isOn else { return levels = Self.silence }
+                // A long recording mostly runs with the screen off.
+                while scenePhase == .active, !Task.isCancelled {
+                    let latest = await level()
+                    levels.values = Array(levels.values.dropFirst()) + [latest]
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
             }
+    }
+}
+
+// One shape for all bars. It moves the whole time, and as a view for each bar
+// the panel would be laid out again in every frame.
+private struct LevelBars: Shape {
+    var levels: Levels
+    let count: Int
+    let unit: CGFloat
+
+    var animatableData: Levels {
+        get { levels }
+        set { levels = newValue }
+    }
+
+    nonisolated func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for (index, level) in levels.values.suffix(count).enumerated() {
+            let height = (3 + CGFloat(level) * 21) * unit
+            let bar = CGRect(x: CGFloat(index) * 5.5 * unit, y: rect.midY - height / 2, width: 3 * unit, height: height)
+            path.addRoundedRect(in: bar, cornerSize: CGSize(width: 1.5 * unit, height: 1.5 * unit))
         }
-        .frame(height: 24 * unit)
-        .animation(isOn ? .linear(duration: 0.1) : .smooth(duration: 0.3), value: levels)
-        .accessibilityHidden(true)
-        .task(id: isOn && scenePhase == .active) {
-            guard isOn else { return levels = Self.silence }
-            // A long recording mostly runs with the screen off.
-            while scenePhase == .active, !Task.isCancelled {
-                levels = Array(levels.dropFirst()) + [level()]
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-        }
+        return path
+    }
+}
+
+private struct Levels: VectorArithmetic {
+    var values: [Float]
+
+    static let zero = Levels(values: [])
+
+    // Zero has no bars, so the longer one decides.
+    private static func combine(_ a: Levels, _ b: Levels, _ operation: (Float, Float) -> Float) -> Levels {
+        Levels(values: (0..<max(a.values.count, b.values.count)).map { index in
+            operation(
+                index < a.values.count ? a.values[index] : 0,
+                index < b.values.count ? b.values[index] : 0
+            )
+        })
+    }
+
+    static func + (a: Levels, b: Levels) -> Levels { combine(a, b, +) }
+    static func - (a: Levels, b: Levels) -> Levels { combine(a, b, -) }
+
+    mutating func scale(by factor: Double) {
+        values = values.map { $0 * Float(factor) }
+    }
+
+    var magnitudeSquared: Double {
+        values.reduce(0) { $0 + Double($1 * $1) }
     }
 }

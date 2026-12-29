@@ -75,22 +75,7 @@ struct MeetingsView: View {
         .onChange(of: model.folders) {
             if case let .folder(name) = scope, !model.folders.contains(name) { scope = .all }
         }
-        .onChange(of: model.recorderState == .idle) { _, isIdle in
-            // Without its field, a search couldn't be ended.
-            guard !isIdle else { return }
-            isSearching = false
-            search = ""
-        }
-        .sensoryFeedback(trigger: model.recorderState) { old, new in
-            switch (old, new) {
-            case (.starting, .recording): .impact(weight: .medium)
-            case let (.recording(old), .recording(new)): old.pause == new.pause ? nil : .impact(weight: .light)
-            case (.saving, .idle): model.alert == nil ? .success : .error
-            case (.starting, .idle): .error
-            default: nil
-            }
-        }
-        .sensoryFeedback(.success, trigger: model.copied) { $1 != nil }
+        .modifier(RecordingResponses(model: model, search: $search, isSearching: $isSearching))
     }
 
     // MARK: - Rows
@@ -196,18 +181,54 @@ struct MeetingsView: View {
                 Button("Try Again", action: model.connectToCloud)
             }
         } else {
-            ContentUnavailableView {
-                Label("No Meetings Yet", systemImage: "waveform")
-            } description: {
-                Text((model.recorderState == .idle
-                    ? "Record a meeting, and its transcript and notes appear here."
-                    : "The transcript and notes of this recording appear here after it ends.")
-                    + (model.hasAPIKey ? "" : " For those, sign in to OpenRouter."))
-            } actions: {
-                if !model.hasAPIKey {
-                    Button(MeetingFailure.Fix.signIn.title) { model.fix(.signIn) }
-                        .buttonStyle(.borderedProminent)
+            NoMeetings(model: model)
+        }
+    }
+}
+
+// What a recording does besides its panel. In a view of its own, because the
+// whole list would otherwise be worked out again each time, while it moves.
+private struct RecordingResponses: ViewModifier {
+    let model: PhoneModel
+    @Binding var search: String
+    @Binding var isSearching: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: model.recorderState == .idle) { _, isIdle in
+                // Without its field, a search couldn't be ended.
+                guard !isIdle else { return }
+                isSearching = false
+                search = ""
+            }
+            .sensoryFeedback(trigger: model.recorderState) { old, new in
+                switch (old, new) {
+                case (.starting, .recording): .impact(weight: .medium)
+                case let (.recording(old), .recording(new)): old.pause == new.pause ? nil : .impact(weight: .light)
+                case (.saving, .idle): model.alert == nil ? .success : .error
+                case (.starting, .idle): .error
+                default: nil
                 }
+            }
+            .sensoryFeedback(.success, trigger: model.copied) { $1 != nil }
+    }
+}
+
+private struct NoMeetings: View {
+    let model: PhoneModel
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("No Meetings Yet", systemImage: "waveform")
+        } description: {
+            Text((model.recorderState == .idle
+                ? "Record a meeting, and its transcript and notes appear here."
+                : "The transcript and notes of this recording appear here after it ends.")
+                + (model.hasAPIKey ? "" : " For those, sign in to OpenRouter."))
+        } actions: {
+            if !model.hasAPIKey {
+                Button(MeetingFailure.Fix.signIn.title) { model.fix(.signIn) }
+                    .buttonStyle(.borderedProminent)
             }
         }
     }

@@ -117,11 +117,11 @@ The default transcription model is `openai/whisper-large-v3` and the default mod
 
 For the iPhone app, select the MeetingRecorderPhone scheme and an iPhone.
 
-To look around with made-up meetings, install a second app beside it. It has no iCloud, needs no OpenRouter account, and its transcripts and notes are always the same made-up ones:
+To look around with made-up meetings, install a second app beside it. It has no iCloud, needs no OpenRouter account, and its transcripts and notes are always the same made-up ones. The made-up part is only compiled with `DEBUG`, and `Release` makes it as smooth as the real app:
 
 ```sh
-xcodebuild -project MeetingRecorder.xcodeproj -scheme MeetingRecorderPhone -configuration Debug -destination 'generic/platform=iOS' -allowProvisioningUpdates \
-  PHONE_APP_ID=com.chetangoel.MeetingRecorder.iOS.samples PHONE_APP_NAME='Sample Meetings' CODE_SIGN_ENTITLEMENTS=
+xcodebuild -project MeetingRecorder.xcodeproj -scheme MeetingRecorderPhone -configuration Release -destination 'generic/platform=iOS' -allowProvisioningUpdates \
+  SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG PHONE_APP_ID=com.chetangoel.MeetingRecorder.iOS.samples PHONE_APP_NAME='Sample Meetings' CODE_SIGN_ENTITLEMENTS=
 ```
 
 The question appears when a supported native client starts audio activity, when a browser has sustained microphone and output activity, or when a calendar event with a call link begins. **Don't Record** answers it until that call ends.

@@ -56,7 +56,7 @@ struct PhoneRecorderTests {
         buffer.frameLength = 16_000
         for _ in 0..<5 { try file.write(from: buffer) }
         try FileManager.default.copyItem(at: open, to: copy)
-        #expect(PhoneModel.duration(of: copy) >= 4)
+        #expect(PhoneRecorder.length(of: copy) >= 4)
         withExtendedLifetime(file) {}
     }
 }

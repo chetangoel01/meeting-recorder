@@ -8,8 +8,16 @@ final class RecordingActivityPresenter {
 
     static var isAllowed: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
-    func start(_ state: RecordingActivityAttributes.ContentState) throws {
-        activity = try Activity.request(
+    func start(_ state: RecordingActivityAttributes.ContentState) async throws {
+        activity = try await Self.request(state)
+    }
+
+    // It waits for the system, so not on the main thread.
+    @concurrent
+    private nonisolated static func request(
+        _ state: RecordingActivityAttributes.ContentState
+    ) async throws -> Activity<RecordingActivityAttributes> {
+        try Activity.request(
             attributes: RecordingActivityAttributes(),
             content: ActivityContent(state: state, staleDate: nil),
             pushType: nil
