@@ -1,12 +1,22 @@
 import SwiftUI
 
 extension View {
-    // The running recording, at the bottom of a screen. Where there is a red
-    // button, it takes the place of the whole bar. Every screen of the stack
-    // adds it itself: around the whole stack it would cover those bars.
-    func recordingPanel(of model: PhoneModel, opensNotes: Bool = true, replacesButton: Bool = false) -> some View {
-        modifier(RecordingPanelBar(model: model, opensNotes: opensNotes, replacesButton: replacesButton))
+    // The running recording, at the bottom of a screen. Every screen of the
+    // stack adds it itself: around the whole stack it would cover their bars.
+    func recordingPanel(of model: PhoneModel, opensNotes: Bool = true) -> some View {
+        modifier(RecordingPanelBar(model: model, opensNotes: opensNotes, search: nil))
     }
+
+    // On the list, the red button and search are there until something is
+    // recorded. The search field takes their place while someone searches.
+    func recordingPanel(of model: PhoneModel, search: ListSearch) -> some View {
+        modifier(RecordingPanelBar(model: model, opensNotes: true, search: search))
+    }
+}
+
+struct ListSearch {
+    @Binding var text: String
+    @Binding var isOpen: Bool
 }
 
 extension Animation {
@@ -17,11 +27,11 @@ extension Animation {
 }
 
 // The panel is there a little longer than the recording, until it has gone
-// back into the red button. The bar with the real button waits for that.
+// back into the red button. The real button waits for that.
 private struct RecordingPanelBar: ViewModifier {
     let model: PhoneModel
     let opensNotes: Bool
-    let replacesButton: Bool
+    let search: ListSearch?
     // Nil until something changes on this screen.
     @State private var changed: RecorderState?
     @State private var opened: Bool?
@@ -30,23 +40,28 @@ private struct RecordingPanelBar: ViewModifier {
     // Read here and not in an initializer, or the screen around it would be
     // drawn again with every change.
     private var shown: RecorderState { changed ?? model.recorderState }
-    private var isOpen: Bool { opened ?? true }
+    private var isOpen: Bool { opened ?? (shown != .idle) }
+    // Whether the panel grows out of the button. It fades in otherwise.
+    private var grows: Bool { search != nil && !reduceMotion }
 
     func body(content: Content) -> some View {
         content
             .safeAreaBar(edge: .bottom) {
-                if shown != .idle {
-                    RecordingPanel(
-                        model: model,
-                        state: shown,
-                        opensNotes: opensNotes,
-                        isRedButton: !isOpen && replacesButton && !reduceMotion
-                    )
-                    .opacity(isOpen || (replacesButton && !reduceMotion) ? 1 : 0)
-                    .onAppear { withAnimation(.recording(reduceMotion: reduceMotion)) { opened = true } }
+                if shown != .idle || search != nil {
+                    ZStack(alignment: .bottom) {
+                        if let search {
+                            if search.isOpen, shown == .idle {
+                                SearchBar(search: search)
+                                    .transition(.opacity)
+                            } else {
+                                startBar(search)
+                                    .transition(.opacity)
+                            }
+                        }
+                        if shown != .idle { panel }
+                    }
                 }
             }
-            .toolbar(shown == .idle ? .automatic : .hidden, for: .bottomBar)
             .onAppear {
                 if changed == nil {
                     changed = model.recorderState
@@ -71,6 +86,138 @@ private struct RecordingPanelBar: ViewModifier {
                     if model.recorderState == .idle { changed = .idle }
                 }
             }
+    }
+
+    private func startBar(_ search: ListSearch) -> some View {
+        ZStack {
+            GlassButton(title: "Search", symbol: "magnifyingglass") {
+                withAnimation(.recording(reduceMotion: reduceMotion)) { search.isOpen = true }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 28)
+            .opacity(isOpen ? 0 : 1)
+
+            Button(action: model.recordTapped) {
+                RecordCircle()
+                    .frame(width: RecordCircle.side, height: RecordCircle.side)
+                    .background { RecordCircle.glass }
+                    .contentShape(.circle)
+            }
+            .buttonStyle(PressedStyle())
+            .accessibilityLabel("Start Recording")
+            .accessibilityShowsLargeContentViewer { Label("Record", systemImage: "record.circle") }
+            // The panel looks the same from its first moment on.
+            .opacity(shown == .idle || (reduceMotion && !isOpen) ? 1 : 0)
+        }
+        .offset(y: RecordCircle.drop)
+        .padding(.bottom, 4)
+        .allowsHitTesting(shown == .idle)
+        .accessibilityHidden(shown != .idle)
+    }
+
+    private var panel: some View {
+        RecordingPanel(
+            model: model,
+            state: shown,
+            opensNotes: opensNotes,
+            isRedButton: !isOpen && grows
+        )
+        .opacity(isOpen || grows ? 1 : 0)
+        .onAppear { withAnimation(.recording(reduceMotion: reduceMotion)) { opened = true } }
+    }
+}
+
+// Ours and not the system's field: that one needs a bar of its own at the
+// bottom, or it moves up under the title while it isn't used.
+private struct SearchBar: View {
+    let search: ListSearch
+    @State private var hasOpened = false
+    @FocusState private var isFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("Search", text: search.$text)
+                    .focused($isFocused)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .accessibilityAddTraits(.isSearchField)
+                    .accessibilityIdentifier("searchField")
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 48)
+            .contentShape(.rect)
+            .onTapGesture { isFocused = true }
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
+            GlassButton(title: "Close", symbol: "xmark") {
+                isFocused = false
+                search.text = ""
+                withAnimation(.recording(reduceMotion: reduceMotion)) { search.isOpen = false }
+            }
+        }
+        // As high as the red button's bar, so the list stays where it is.
+        .frame(minHeight: RecordCircle.side)
+        .padding(.horizontal, 16)
+        .offset(y: RecordCircle.drop)
+        .padding(.bottom, 4)
+        // Not again when someone comes back from a meeting.
+        .onAppear {
+            if !hasOpened { isFocused = true }
+            hasOpened = true
+        }
+    }
+}
+
+private struct GlassButton: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .medium))
+                .frame(width: 48, height: 48)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
+    }
+}
+
+// The red button: the camera's, because everybody knows what that one does.
+private struct RecordCircle: View {
+    static let side: CGFloat = 76
+    // A little lower than the panel, so it covers less of the list.
+    static let drop: CGFloat = 6
+
+    // Behind the red, because on glass red turns pink in the dark.
+    static var glass: some View {
+        Color.clear.glassEffect(.regular, in: .rect(cornerRadius: side / 2))
+    }
+
+    var body: some View {
+        // The panel's glass is the same shape, only wider.
+        let shape = RoundedRectangle(cornerRadius: Self.side / 2)
+        shape.strokeBorder(.red, lineWidth: 3)
+            .overlay { shape.inset(by: 7).fill(.red) }
+    }
+}
+
+private struct PressedStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .opacity(configuration.isPressed && reduceMotion ? 0.7 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 }
 
@@ -119,20 +266,17 @@ private struct RecordingPanel: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .opacity(isRedButton ? 0 : 1)
-        .background(alignment: .bottomTrailing) {
-            Color.clear
-                .glassEffect(isRedButton ? .regular.tint(.red) : .regular, in: .rect(cornerRadius: 28))
-                .overlay {
-                    Image(systemName: "record.circle")
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(.white)
-                        .opacity(isRedButton ? 1 : 0)
-                        .accessibilityHidden(true)
-                }
-                .frame(maxWidth: isRedButton ? 48 : .infinity, maxHeight: isRedButton ? 48 : .infinity)
-                // The bar keeps more distance from the sides, and less from
-                // the bottom.
-                .offset(x: isRedButton ? -16 : 0, y: isRedButton ? 10 : 0)
+        .background(alignment: .bottom) {
+            RecordCircle()
+                .opacity(isRedButton ? 1 : 0)
+                .background { RecordCircle.glass }
+                // The button is a little higher than most panels.
+                .frame(
+                    maxWidth: isRedButton ? RecordCircle.side : .infinity,
+                    minHeight: isRedButton ? RecordCircle.side : 0,
+                    maxHeight: isRedButton ? RecordCircle.side : .infinity
+                )
+                .offset(y: isRedButton ? RecordCircle.drop : 0)
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 4)

@@ -32,7 +32,7 @@ final class RecordingUITests: XCTestCase {
         XCTAssertTrue(pause.waitForExistence(timeout: 20))
         sleep(4)
         // The panel has taken the place of the search field and the button.
-        XCTAssertFalse(app.searchFields.firstMatch.isHittable)
+        XCTAssertFalse(app.buttons["Search"].isHittable)
         XCTAssertFalse(app.buttons["Start Recording"].isHittable)
         pause.tap()
         XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
@@ -55,7 +55,7 @@ final class RecordingUITests: XCTestCase {
         let meeting = app.staticTexts["Onboarding Test Results"]
         XCTAssertTrue(meeting.waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["Start Recording"].isHittable)
-        XCTAssertTrue(app.searchFields.firstMatch.isHittable)
+        XCTAssertTrue(app.buttons["Search"].isHittable)
         meeting.tap()
         XCTAssertTrue(app.staticTexts["Summary"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Open questions"].exists)
@@ -90,6 +90,20 @@ final class RecordingUITests: XCTestCase {
         app.buttons["Save"].tap()
         XCTAssertTrue(app.staticTexts["Signed In"].waitForExistence(timeout: 10))
         XCTAssertFalse(field.exists)
+    }
+
+    // The field takes the place of the red button, which has to come back.
+    func testSearching() {
+        launch()
+        XCTAssertTrue(app.staticTexts["Weekly Product Sync"].waitForExistence(timeout: 20))
+        app.buttons["Search"].tap()
+        // Nothing is typed: the simulator's keyboard sometimes stays away.
+        XCTAssertTrue(app.descendants(matching: .any)["searchField"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Start Recording"].exists)
+        app.buttons["Close"].tap()
+        XCTAssertTrue(app.buttons["Start Recording"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Start Recording"].isHittable)
+        XCTAssertTrue(app.staticTexts["Weekly Product Sync"].exists)
     }
 
     func testSettingsAndFolders() {

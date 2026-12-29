@@ -44,10 +44,10 @@ struct MeetingsView: View {
             }
             // Pulled down, the title would leave the words in the middle behind.
             .scrollDisabled(list.isEmpty)
-            .recordingPanel(of: model, replacesButton: true)
+            .recordingPanel(of: model, search: ListSearch(text: $search, isOpen: $isSearching))
+            .scrollDismissesKeyboard(.immediately)
             .navigationTitle(scope == .all ? "Meetings" : scope.title)
             .navigationDestination(for: UUID.self) { MeetingView(model: model, id: $0, naming: $naming) }
-            .searchable(text: $search, isPresented: $isSearching, prompt: "Search")
             .toolbar { toolbar }
         }
         .sheet(item: $model.sheet) { sheet in
@@ -132,13 +132,6 @@ struct MeetingsView: View {
                 Button("Settings", systemImage: "gear") { model.sheet = .settings }
                 Button("Import…", systemImage: "square.and.arrow.down") { isImporting = true }
             }
-        }
-        DefaultToolbarItem(kind: .search, placement: .bottomBar)
-        ToolbarSpacer(.fixed, placement: .bottomBar)
-        ToolbarItem(placement: .bottomBar) {
-            Button("Start Recording", systemImage: "record.circle", action: model.recordTapped)
-                .buttonStyle(.glassProminent)
-                .tint(.red)
         }
     }
 
