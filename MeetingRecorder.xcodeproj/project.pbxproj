@@ -75,6 +75,7 @@
 		580838C5823C545C475AEFD8 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1EE352ACB9F0245B6CBABE5B /* PrivacyInfo.xcprivacy */; };
 		58967495C2E6155EA40FCA9E /* SystemNoticeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3592EB69FEDF3419AC49A1B /* SystemNoticeTests.swift */; };
 		59BC197486AC50493550EBB6 /* UnfinishedMeetingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B4096CE4381A3E9ADD49CCF /* UnfinishedMeetingTests.swift */; };
+		5C325AD03D50466761A8F8ED /* RecordingParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A4503103A01D73759F193D0 /* RecordingParts.swift */; };
 		5C798C06691109F93C73B7F7 /* MeetingAudioRecorderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 615DA1ADEFC9824C158D6605 /* MeetingAudioRecorderTests.swift */; };
 		5E60AD5AF2B35B306140B32F /* CalendarMeetingMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3493FF682761B9751B8C7BC /* CalendarMeetingMonitor.swift */; };
 		5F760E8F3D14BBBBFB0BACC5 /* PhoneRecordingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDF9435AE5FB2C7A9AC9EA9D /* PhoneRecordingTests.swift */; };
@@ -314,6 +315,7 @@
 		7263A88BFA454E095EF340C7 /* AnalysisOutcomeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalysisOutcomeTests.swift; sourceTree = "<group>"; };
 		737E260569B4AD3448940CB1 /* MeetingListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingListView.swift; sourceTree = "<group>"; };
 		77497611B7004DB08F0FEA62 /* NotchLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchLayoutTests.swift; sourceTree = "<group>"; };
+		7A4503103A01D73759F193D0 /* RecordingParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingParts.swift; sourceTree = "<group>"; };
 		7A8C2FD9CF489EA720896DFB /* AudioFormatCompatibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioFormatCompatibilityTests.swift; sourceTree = "<group>"; };
 		7CCF8605C1F6C2682BEDC4E1 /* CallSidesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSidesTests.swift; sourceTree = "<group>"; };
 		806ABE5FE48B1DD57FEBD351 /* CaptureStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureStatus.swift; sourceTree = "<group>"; };
@@ -464,6 +466,7 @@
 				1666F83B7A33E63975CA3AF3 /* PhoneNotifier.swift */,
 				F2993EF792C27C7EF4FB5657 /* PhoneRecorder.swift */,
 				2033FB1FAC21C912B9F7F330 /* RecordingActivityPresenter.swift */,
+				7A4503103A01D73759F193D0 /* RecordingParts.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -1193,6 +1196,7 @@
 				F7DF694EE8B32B41F44AF285 /* RecordingArtifacts.swift in Sources */,
 				C6DE32A78A668C9A2288E8DA /* RecordingControl.swift in Sources */,
 				88094EB92272BDC459BCB66C /* RecordingPanel.swift in Sources */,
+				5C325AD03D50466761A8F8ED /* RecordingParts.swift in Sources */,
 				291533BC14428467811BA9CE /* RecordingView.swift in Sources */,
 				F3A4CB6E4DEADF59257AA7B1 /* SignInServer.swift in Sources */,
 				A3E3ABC4F0DBB6F1A2640C88 /* TrackTranscriptBuilder.swift in Sources */,

@@ -94,15 +94,17 @@ extension PhoneModel {
 
     func pauseRecording() async {
         guard activeRecording?.pause == nil else { return }
-        async let paused: Void = recorder.pause()
+        pausing = Task { await recorder.pause() }
         await change { recording in
             recording.clock.pause()
             recording.pause = .byUser
         }
-        await paused
+        await pausing?.value
     }
 
     func resumeRecording() async {
+        // Its file has to be closed before the next one begins.
+        await pausing?.value
         guard activeRecording?.pause != nil else { return }
         do {
             try await recorder.resume()
@@ -130,11 +132,14 @@ extension PhoneModel {
         switch event {
         case .interrupted:
             guard recording.pause == nil else { return }
+            let pausing = Task { await recorder.pause() }
+            self.pausing = pausing
             Task {
                 await change { recording in
                     recording.clock.pause()
                     recording.pause = .interrupted
                 }
+                await pausing.value
                 if UIApplication.shared.applicationState != .active { notifier.paused() }
             }
         case .interruptionEnded:
@@ -147,8 +152,9 @@ extension PhoneModel {
     // iOS doesn't always say when an interruption is over, so coming back to
     // the app counts too. A pause the user made is theirs to end.
     func recorderBecameReachable() {
-        guard activeRecording?.pause == .interrupted else { return }
         Task {
+            await pausing?.value
+            guard activeRecording?.pause == .interrupted else { return }
             guard (try? await recorder.resume()) != nil, activeRecording?.pause == .interrupted else { return }
             notifier.withdrawPaused()
             await change { recording in
@@ -167,21 +173,27 @@ extension PhoneModel {
         let saving = RecordingActivityAttributes.ContentState(name: recording.name, phase: .saving)
         async let shown: Void = activity.update(saving)
         let expected = recording.clock.elapsed()
-        await recorder.stop()
+        // iOS gives an app that isn't in front only moments once the microphone
+        // is off, and joining the parts takes one.
+        let time = UIApplication.shared.beginBackgroundTask(withName: "Save")
+        defer { UIApplication.shared.endBackgroundTask(time) }
+        let parts = await recorder.stop()
         notifier.withdrawPaused()
 
         savingOwnNotes?.cancel()
-        let actual = await PhoneRecorder.duration(of: recording.url)
-        let hasRecorded = actual >= 1
-        if !hasRecorded {
-            try? FileManager.default.removeItem(at: recording.url)
-        } else {
-            let artifacts = RecordingArtifacts(combinedURL: recording.url, microphoneURL: nil, systemURL: nil)
-            var job = ProcessingJob(session: recording.session, source: .recording(artifacts))
-            if !RecordingDurationValidator.isComplete(expected: expected, actual: actual) {
-                job.state = .failed(message: MeetingFailure(.partialRecording).message)
-            }
-            job.ownNotes = Self.trimmed(ownNotes)
+        let saved = await RecordingParts.join(parts)
+        let hasRecorded = !saved.isEmpty
+        let typed = Self.trimmed(ownNotes)
+        for (index, file) in saved.enumerated() {
+            // More than one only if they couldn't be joined.
+            let session = index == 0
+                ? recording.session
+                : RecordingSession(candidate: recording.session.candidate, startedAt: file.startedAt)
+            var job = Self.job(for: file, in: session)
+            let isComplete = saved.count > 1
+                || RecordingDurationValidator.isComplete(expected: expected, actual: file.duration ?? 0)
+            if !isComplete { job.state = .failed(message: MeetingFailure(.partialRecording).message) }
+            if index == 0 { job.ownNotes = typed }
             enqueue(job)
         }
         // Together with the new row, so the list and the panel move as one.
@@ -190,12 +202,22 @@ extension PhoneModel {
         announceStatus(isRecording: false)
         // Not before the queue that has them is on the disk.
         await savingQueue?.value
+        RecordingParts.removeLeftovers(of: parts, keeping: saved)
         try? FileManager.default.removeItem(at: Self.ownNotesURL(for: recording.url))
         await shown
         await activity.end()
         await recorder.release()
         // Now there is something to be told about.
         if UIApplication.shared.applicationState == .active, notificationAccess == .notAsked { askForNotifications() }
+    }
+
+    // One that can't be read stays where it is and says so, because nobody can
+    // tell what is in it.
+    private static func job(for file: RecordingParts.File, in session: RecordingSession) -> ProcessingJob {
+        let artifacts = RecordingArtifacts(combinedURL: file.url, microphoneURL: nil, systemURL: nil)
+        var job = ProcessingJob(session: session, source: .recording(artifacts))
+        if file.duration == nil { job.state = .failed(message: MeetingFailure(.partialRecording).message) }
+        return job
     }
 
     // MARK: - Notes typed meanwhile
@@ -260,45 +282,48 @@ extension PhoneModel {
 
     // MARK: - After a crash
 
-    static let recordingSuffix = "recording"
+    static let recordingSuffix = RecordingParts.suffix
 
     // A recording nobody finished: iOS ended the app, or it crashed. All that
-    // was recorded until then is in the file.
+    // was recorded until then is in its files.
     func recoverRecordings() {
         let known = Set(queue.jobs.flatMap(\.audioURLs).map(\.lastPathComponent))
         let files = (try? FileManager.default.contentsOfDirectory(
             at: store.recordingsURL,
             includingPropertiesForKeys: [.creationDateKey]
         )) ?? []
-        for url in files where Self.isUnfinishedRecording(url) && !known.contains(url.lastPathComponent) {
-            guard PhoneRecorder.length(of: url) >= 1 else {
-                try? FileManager.default.removeItem(at: url)
-                continue
-            }
+        // Read now, because the next recording may begin before the last of
+        // these is joined.
+        let unfinished = RecordingParts.unfinished(in: files, known: known).map { parts in
+            (parts, try? String(contentsOf: Self.ownNotesURL(for: RecordingParts.first(of: parts[0])), encoding: .utf8))
+        }
+        let done = Set(unfinished.map { Self.ownNotesURL(for: RecordingParts.first(of: $0.0[0])) }.map(\.lastPathComponent))
+        for url in files where url.lastPathComponent.hasSuffix(".notes.txt") && !done.contains(url.lastPathComponent) {
+            try? FileManager.default.removeItem(at: url)
+        }
+        saveQueue()
+        guard !unfinished.isEmpty else { return }
+        Task {
+            for (parts, typed) in unfinished { await recover(parts, typed: typed) }
+        }
+    }
+
+    private func recover(_ parts: [URL], typed: String?) async {
+        let saved = await RecordingParts.join(parts)
+        for (index, file) in saved.enumerated() {
             let candidate = MeetingCandidate(
-                id: MeetingCandidate.recoveredPrefix + url.lastPathComponent,
+                id: MeetingCandidate.recoveredPrefix + file.url.lastPathComponent,
                 appName: "iPhone",
                 bundleIdentifier: nil,
                 processIdentifier: nil,
                 trigger: .manual
             )
-            let start = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .now
-            let artifacts = RecordingArtifacts(combinedURL: url, microphoneURL: nil, systemURL: nil)
-            var job = ProcessingJob(
-                session: RecordingSession(candidate: candidate, startedAt: start),
-                source: .recording(artifacts)
-            )
-            let typed = try? String(contentsOf: Self.ownNotesURL(for: url), encoding: .utf8)
-            job.ownNotes = typed.flatMap(Self.trimmed)
-            queue.add(job)
+            var job = Self.job(for: file, in: RecordingSession(candidate: candidate, startedAt: file.startedAt))
+            if index == 0 { job.ownNotes = typed.flatMap(Self.trimmed) }
+            enqueue(job)
         }
-        saveQueue()
-        for url in files where url.lastPathComponent.hasSuffix(".notes.txt") {
-            try? FileManager.default.removeItem(at: url)
-        }
-    }
-
-    static func isUnfinishedRecording(_ url: URL) -> Bool {
-        url.lastPathComponent.hasSuffix("-\(recordingSuffix).\(PhoneRecorder.fileExtension)")
+        await savingQueue?.value
+        RecordingParts.removeLeftovers(of: parts, keeping: saved)
+        try? FileManager.default.removeItem(at: Self.ownNotesURL(for: RecordingParts.first(of: parts[0])))
     }
 }

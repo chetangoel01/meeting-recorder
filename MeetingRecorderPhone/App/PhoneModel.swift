@@ -66,6 +66,8 @@ final class PhoneModel {
     @ObservationIgnored let background = BackgroundTime()
     @ObservationIgnored let notifier = PhoneNotifier()
     @ObservationIgnored lazy var calendar = CalendarMeetingMonitor(handler: { _ in })
+    // Closes the file of the part that just ended.
+    @ObservationIgnored var pausing: Task<Void, Never>?
     @ObservationIgnored var savingOwnNotes: Task<Void, Never>?
     @ObservationIgnored var savingQueue: Task<Void, Never>?
     @ObservationIgnored var reloading: Task<Void, Never>?

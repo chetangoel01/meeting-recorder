@@ -1,9 +1,9 @@
 import AVFoundation
 
-// The microphone, into one file. The sound is saved uncompressed in the
-// 16 kHz that transcription uses: a file like that can be read up to its last
-// moment, however the app ended, and an hour takes about 115 MB until it is
-// transcribed.
+// The microphone, into a file for each stretch between two pauses. The sound
+// is saved uncompressed in the 16 kHz that transcription uses: a file like that
+// can be read up to its last moment, however the app ended, and an hour takes
+// about 115 MB until it is transcribed.
 @MainActor
 final class PhoneRecorder {
     nonisolated static let fileExtension = "caf"
@@ -46,13 +46,14 @@ final class PhoneRecorder {
         try await microphone.resume()
     }
 
-    // The file is complete once this returns. The microphone stays reserved
-    // until release(), because without it iOS may suspend an app that isn't in
-    // front before the recording is in the queue.
-    func stop() async {
+    // The files are complete once this returns them, in the order they were
+    // recorded. The microphone stays reserved until release(), because without
+    // it iOS may suspend an app that isn't in front before the recording is in
+    // the queue.
+    func stop() async -> [URL] {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
-        await microphone.stop()
+        return await microphone.stop()
     }
 
     func release() async {
@@ -67,16 +68,6 @@ final class PhoneRecorder {
     // Quiet rooms are around -50 dB, and speech close by reaches -15.
     nonisolated static func level(ofDecibels power: Float) -> Float {
         min(max((power + 50) / 40, 0), 1)
-    }
-
-    @concurrent
-    nonisolated static func duration(of url: URL) async -> TimeInterval {
-        length(of: url)
-    }
-
-    nonisolated static func length(of url: URL) -> TimeInterval {
-        guard let file = try? AVAudioFile(forReading: url) else { return 0 }
-        return Double(file.length) / file.fileFormat.sampleRate
     }
 
     private func observe() {
@@ -101,11 +92,21 @@ private actor Microphone {
     private let queue = DispatchSerialQueue(label: "Microphone", qos: .userInitiated)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
+    // Only while it records.
     private var recorder: AVAudioRecorder?
     // The recorder doesn't keep it.
     private var ending: Ending?
+    private var failed: @Sendable () -> Void = {}
+    // None when nothing is being recorded, paused or not.
+    private var parts: [URL] = []
 
     func start(to url: URL, failed: @escaping @Sendable () -> Void) throws {
+        self.failed = failed
+        try record(to: url)
+        parts = [url]
+    }
+
+    private func record(to url: URL) throws {
         try activateSession()
         do {
             let recorder = try AVAudioRecorder(url: url, settings: PhoneRecorder.settings)
@@ -121,27 +122,41 @@ private actor Microphone {
         }
     }
 
+    // Closes the file, so nothing that happens later can harm it.
     func pause() {
-        recorder?.pause()
-    }
-
-    func resume() throws {
-        // Stopped in the meantime.
-        guard let recorder else { throw RecordingProblem.microphoneInUse }
-        try activateSession()
-        guard recorder.record() else { throw RecordingProblem.microphoneInUse }
-    }
-
-    func stop() {
         recorder?.delegate = nil
         recorder?.stop()
         recorder = nil
         ending = nil
     }
 
+    // Always into a new file. After an interruption, a recorder that is told to
+    // record again starts its file over, and all it had recorded is gone.
+    func resume() throws {
+        // Stopped in the meantime.
+        guard let first = parts.first else { throw RecordingProblem.microphoneInUse }
+        // Coming back to the app and the end of a call can both ask for it.
+        guard recorder == nil else { return }
+        let url = RecordingParts.next(after: first)
+        do {
+            try record(to: url)
+        } catch {
+            // It was new, and nothing got into it.
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+        parts.append(url)
+    }
+
+    func stop() -> [URL] {
+        pause()
+        defer { parts = [] }
+        return parts
+    }
+
     func release() {
         // The next recording may already need it.
-        if recorder == nil { deactivateSession() }
+        if parts.isEmpty { deactivateSession() }
     }
 
     func level() -> Float {
