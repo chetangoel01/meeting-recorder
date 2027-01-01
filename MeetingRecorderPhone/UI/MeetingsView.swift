@@ -23,7 +23,7 @@ struct MeetingsView: View {
         NavigationStack(path: $path) {
             // Both stay, so the list is where it was scrolled to.
             ZStack {
-                MeetingRows(model: model, scope: $scope, search: search, naming: $naming) { path.append($0) }
+                MeetingRows(model: model, scope: scope, search: search, naming: $naming)
                     .opacity(tab == .meetings ? 1 : 0)
                     .allowsHitTesting(tab == .meetings)
                     .accessibilityHidden(tab != .meetings)
@@ -79,17 +79,15 @@ struct MeetingsView: View {
         return scope == .all ? "Meetings" : scope.title
     }
 
-    // The title says which folder the list shows, and opens the others.
+    // Everything has no title: the first day is in its place (see MeetingRows).
+    // A folder has one, which opens the others.
     @ViewBuilder
     private var heading: some View {
-        if tab == .meetings, !model.folders.isEmpty {
-            Menu {
-                Picker("Folder", selection: $scope) {
-                    ForEach([.all] + model.folders.map(LibraryScope.folder) + [.unfiled], id: \.self) { scope in
-                        Text(scope.title).tag(scope)
-                    }
-                }
-            } label: {
+        if tab == .days {
+            ScreenTitle(title)
+                .accessibilityAddTraits(.isHeader)
+        } else if scope != .all {
+            Menu { folderPicker } label: {
                 HStack(spacing: 7) {
                     ScreenTitle(title)
                     Image(systemName: "chevron.down")
@@ -102,11 +100,15 @@ struct MeetingsView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(title)
             .accessibilityHint("Shows the folders")
-            .accessibilityIdentifier("folders")
             .accessibilityAddTraits(.isHeader)
-        } else {
-            ScreenTitle(title)
-                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var folderPicker: some View {
+        Picker("Folder", selection: $scope) {
+            ForEach([.all] + model.folders.map(LibraryScope.folder) + [.unfiled], id: \.self) { scope in
+                Text(scope.title).tag(scope)
+            }
         }
     }
 
@@ -139,6 +141,9 @@ struct MeetingsView: View {
                 Button("Import…", systemImage: "square.and.arrow.down") { isImporting = true }
             }
             Section {
+                if !model.folders.isEmpty {
+                    Menu("Folders", systemImage: "folder") { folderPicker.pickerStyle(.inline).labelsHidden() }
+                }
                 Button("New Folder…", systemImage: "folder.badge.plus") { naming = .newFolder(for: nil) }
                 if case let .folder(name) = scope {
                     Button("Rename “\(name)”…", systemImage: "pencil") { naming = .folder(name) }
@@ -211,35 +216,40 @@ private struct AtMost: Layout {
 // a meeting, the folder or the search changes, and not for every sheet.
 private struct MeetingRows: View {
     let model: PhoneModel
-    @Binding var scope: LibraryScope
+    let scope: LibraryScope
     let search: String
     @Binding var naming: Naming?
-    let open: (UUID) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let list = MeetingList(records: model.transcripts, queue: model.queue, scope: scope, search: search)
-        let feed = MeetingFeed(list.groups.flatMap(\.records), singlesOutLatest: false)
+        // The first heading stands beside the buttons, where a title would be,
+        // and scrolls away with its meetings.
+        let replacesTitle = scope == .all
 
-        List {
-            if !list.needsAttention.isEmpty {
-                Section { unfinished(list.needsAttention) } header: { GroupHeader(title: "Needs Attention") }
-                    .listSectionSeparator(.hidden)
+        GeometryReader { screen in
+            List {
+                if !list.needsAttention.isEmpty {
+                    Section { unfinished(list.needsAttention) } header: { GroupHeader(title: "Needs Attention") }
+                }
+                if !list.inProgress.isEmpty {
+                    Section { unfinished(list.inProgress) } header: { GroupHeader(title: "In Progress") }
+                }
+                ForEach(list.groups) { group in
+                    Section { finished(group.records) } header: { GroupHeader(title: group.title) }
+                }
             }
-            if !list.inProgress.isEmpty {
-                Section { unfinished(list.inProgress) } header: { GroupHeader(title: "In Progress") }
-                    .listSectionSeparator(.hidden)
-            }
-            ForEach(feed.groups) { group in
-                Section { finished(group.records) } header: { GroupHeader(title: group.title) }
-                    .listSectionSeparator(.hidden)
-            }
+            // Unlike in a plain list, the headings scroll along.
+            .listStyle(.grouped)
+            .listSectionSpacing(0)
+            .contentMargins(
+                .top,
+                replacesTitle ? max(screen.safeAreaInsets.top - GroupHeader.barHeight - GroupHeader.space, 0) : 0,
+                for: .scrollContent
+            )
+            .ignoresSafeArea(.container, edges: replacesTitle ? .top : [])
         }
-        // Unlike in a plain list, the headings scroll along.
-        .listStyle(.grouped)
-        .listSectionSpacing(0)
-        .contentMargins(.top, 0, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(Color.page.ignoresSafeArea())
         // Meetings that come, move and go, but not what a search leaves.
@@ -271,7 +281,7 @@ private struct MeetingRows: View {
                 )
             }
             .navigationLinkIndicatorVisibility(.hidden)
-            .modifier(PlainRow())
+            .modifier(CardRow())
             .swipeActions { DeleteButton { model.delete(record) } }
             .contextMenu { MeetingActions(model: model, record: record, naming: $naming) }
         }
@@ -281,7 +291,7 @@ private struct MeetingRows: View {
         ForEach(jobs) { job in
             NavigationLink(value: job.id) { UnfinishedRow(job: job) }
                 .navigationLinkIndicatorVisibility(.hidden)
-                .modifier(PlainRow())
+                .modifier(CardRow())
                 .swipeActions {
                     if model.queue.canRemove(job.id) { DeleteButton { model.delete(job) } }
                 }
@@ -376,34 +386,44 @@ private struct Arrangement: Equatable {
 
 // MARK: - Rows
 
-// One kind of row, on the page itself, with a fine line to the next one.
-private struct PlainRow: ViewModifier {
+// One kind of row: a card.
+private struct CardRow: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .listRowInsets(EdgeInsets(top: 13, leading: 20, bottom: 14, trailing: 20))
-            .listRowBackground(Color.clear)
-            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-            .alignmentGuide(.listRowSeparatorTrailing) { $0.width }
+            .listRowInsets(EdgeInsets(top: 22, leading: 32, bottom: 22, trailing: 32))
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color.card)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 5)
+            )
+            .listRowSeparator(.hidden)
     }
 }
 
 private struct GroupHeader: View {
+    // As high as the bar with the buttons, with the words as high as they are.
+    static let barHeight: CGFloat = 54
+    // To the meetings above.
+    static let space: CGFloat = 14
+
     let title: String
 
     var body: some View {
         Text(title)
-            .font(.subheadline.weight(.semibold))
-            // A header is grey already, and .secondary would halve that.
-            .foregroundStyle(Color(.secondaryLabel))
+            .font(.title2.weight(.semibold))
+            .tracking(-0.5)
+            .foregroundStyle(Color(.label))
             .textCase(nil)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 4, trailing: 20))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .listRowInsets(EdgeInsets(top: Self.space, leading: 20, bottom: 5, trailing: 20))
             .accessibilityAddTraits(.isHeader)
     }
 }
 
-// What it was, when, and two lines of what came out of it. The rest is one tap
-// away.
+// What it was, when, and for how long. What came out of it is one tap away.
 private struct MeetingRow: View {
     let record: TranscriptRecord
     let isNew: Bool
@@ -411,31 +431,15 @@ private struct MeetingRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let isLarge = typeSize.isAccessibilitySize
-        let heading = isLarge
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-
-        VStack(alignment: .leading, spacing: 4) {
-            heading {
-                Text(record.title)
-                    .font(.headline)
-                    .tracking(-0.2)
-                    .lineLimit(isLarge ? nil : 1)
-                    .fixedSize(horizontal: false, vertical: isLarge)
-                    .frame(maxWidth: isLarge ? nil : .infinity, alignment: .leading)
-                Text(isCopied ? "Copied" : when)
-                    .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: !isLarge, vertical: false)
-            }
-            if let about {
-                Text(about)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary.opacity(0.7))
-                    .lineLimit(isLarge ? 3 : 2)
-            }
+        VStack(alignment: .leading, spacing: 3) {
+            Text(record.title)
+                .font(.headline)
+                .tracking(-0.2)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+            Text(isCopied ? "Copied" : detail)
+                .font(.subheadline)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
         }
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -443,13 +447,16 @@ private struct MeetingRow: View {
         .accessibilityValue(isNew ? "New" : "")
     }
 
-    private var when: String {
-        [MeetingFeed.day(record.startedAt), MeetingLength.text(record.duration)].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    private var about: String? {
-        if case let .failed(failure) = record.notesState { return "No notes yet. \(failure.reason)" }
-        return record.gist
+    private var detail: String {
+        let isLastWeek = Date.now.timeIntervalSince(record.startedAt) < 7 * 24 * 3600
+        // Further back, the year is only said when it isn't clear.
+        let when = isLastWeek ? MeetingList.when(record) : MeetingFeed.day(record.startedAt)
+        // Why, and what to do about it, is inside.
+        let problem: String? = if case .failed = record.notesState { "No notes" } else { nil }
+        return [when, MeetingList.extent(of: record, showsFolder: false), problem]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
     }
 }
 
@@ -458,7 +465,7 @@ private struct UnfinishedRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(job.title)
                 .font(.headline)
                 .tracking(-0.2)
