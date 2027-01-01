@@ -98,7 +98,8 @@ struct MeetingsView: View {
                 }
                 .contentShape(.rect)
             }
-            .tint(.primary)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .accessibilityLabel(title)
             .accessibilityHint("Shows the folders")
             .accessibilityIdentifier("folders")
@@ -173,20 +174,36 @@ struct MeetingsView: View {
     }
 }
 
-// Beside the buttons, and as large as the bar allows.
 private struct ScreenTitle: View {
     let text: String
 
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text)
-            .font(.title.bold())
-            .tracking(-0.8)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .frame(maxWidth: 220, alignment: .leading)
-            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        AtMost(width: 220) {
+            Text(text)
+                .font(.title.bold())
+                .tracking(-0.8)
+                .lineLimit(1)
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+}
+
+// The bar offers its items less room than there is, and a title would be cut
+// off. So this takes what its content needs, up to a width that leaves room
+// for the buttons.
+private struct AtMost: Layout {
+    let width: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let ideal = content.sizeThatFits(.unspecified)
+        return CGSize(width: min(ideal.width, width), height: ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -405,6 +422,7 @@ private struct MeetingRow: View {
                     .font(.headline)
                     .tracking(-0.2)
                     .lineLimit(isLarge ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: isLarge)
                     .frame(maxWidth: isLarge ? nil : .infinity, alignment: .leading)
                 Text(isCopied ? "Copied" : when)
                     .font(.footnote)
