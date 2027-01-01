@@ -32,8 +32,9 @@ struct PhoneSettingsView: View {
             // Not on the section: a form hands its modifiers to every row, and
             // each of them would present the page.
             .navigationDestination(isPresented: $isEnteringKey) { KeyEntryView(account: account) }
+            .settingsPage()
             .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done", role: .close) { dismiss() } }
             }
@@ -228,6 +229,7 @@ private struct InstructionsView: View {
         TextEditor(text: $settings.analysisPrompt)
             .font(.callout.monospaced())
             .padding(.horizontal, 12)
+            .settingsPage()
             .navigationTitle("Instructions")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -263,6 +265,7 @@ private struct KeyEntryView: View {
                 }
             }
         }
+        .settingsPage()
         .navigationTitle("API Key")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -336,6 +339,7 @@ private struct ModelList: View {
         .searchable(text: $search, prompt: "Name or model ID")
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
+        .settingsPage()
         .navigationTitle("Model")
         .navigationBarTitleDisplayMode(.inline)
     }

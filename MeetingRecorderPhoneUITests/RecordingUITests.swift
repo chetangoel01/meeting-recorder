@@ -21,6 +21,17 @@ final class RecordingUITests: XCTestCase {
         if allow.waitForExistence(timeout: 5) { allow.tap() }
     }
 
+    // A row reads out its name and then what it was about.
+    private func meeting(_ name: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+    }
+
+    // The list below the page has the same buttons.
+    private func inFront(_ button: String) -> XCUIElement {
+        let all = app.buttons.matching(identifier: button)
+        return all.allElementsBoundByIndex.first { $0.isHittable } ?? all.firstMatch
+    }
+
     private var elapsed: String { app.buttons["elapsed"].value as? String ?? "" }
 
     func testARecordingBecomesNotes() {
@@ -49,14 +60,21 @@ final class RecordingUITests: XCTestCase {
         XCTAssertTrue(page.waitForExistence(timeout: 5))
         page.tap()
         page.typeText("Ask Tom about the copy")
-        app.buttons["Stop"].firstMatch.tap()
+        // Without the keyboard, the drawer has room for words on its buttons.
+        app.buttons["Hide Keyboard"].tap()
+        sleep(1)
+        inFront("Pause").tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'Paused'")).firstMatch.waitForExistence(timeout: 5))
+        inFront("Resume").tap()
+        sleep(1)
+        inFront("Stop").tap()
         answerQuestions()
 
-        let meeting = app.staticTexts["Onboarding Test Results"]
-        XCTAssertTrue(meeting.waitForExistence(timeout: 60))
+        let row = self.meeting("Onboarding Test Results")
+        XCTAssertTrue(row.waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["Start Recording"].isHittable)
         XCTAssertTrue(app.buttons["Search"].isHittable)
-        meeting.tap()
+        row.tap()
         XCTAssertTrue(app.staticTexts["Summary"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Open questions"].exists)
         XCTAssertFalse(app.staticTexts["Action items"].exists)
@@ -72,7 +90,7 @@ final class RecordingUITests: XCTestCase {
         sleep(5)
         app.terminate()
         launch("--demo-keep")
-        XCTAssertTrue(app.staticTexts["Onboarding Test Results"].waitForExistence(timeout: 60))
+        XCTAssertTrue(meeting("Onboarding Test Results").waitForExistence(timeout: 60))
     }
 
     // The page once closed itself together with Settings.
@@ -95,7 +113,7 @@ final class RecordingUITests: XCTestCase {
     // The field takes the place of the red button, which has to come back.
     func testSearching() {
         launch()
-        XCTAssertTrue(app.staticTexts["Weekly Product Sync"].waitForExistence(timeout: 20))
+        XCTAssertTrue(meeting("Weekly Product Sync").waitForExistence(timeout: 20))
         app.buttons["Search"].tap()
         // Nothing is typed: the simulator's keyboard sometimes stays away.
         XCTAssertTrue(app.descendants(matching: .any)["searchField"].firstMatch.waitForExistence(timeout: 10))
@@ -103,16 +121,16 @@ final class RecordingUITests: XCTestCase {
         app.buttons["Close"].tap()
         XCTAssertTrue(app.buttons["Start Recording"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Start Recording"].isHittable)
-        XCTAssertTrue(app.staticTexts["Weekly Product Sync"].exists)
+        XCTAssertTrue(meeting("Weekly Product Sync").exists)
     }
 
     func testSettingsAndFolders() {
         launch()
-        XCTAssertTrue(app.staticTexts["Weekly Product Sync"].waitForExistence(timeout: 20))
+        XCTAssertTrue(meeting("Weekly Product Sync").waitForExistence(timeout: 20))
         app.buttons["Folders"].tap()
         app.buttons["Hiring"].tap()
-        XCTAssertTrue(app.staticTexts["Interview Debrief"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Weekly Product Sync"].exists)
+        XCTAssertTrue(meeting("Interview Debrief").waitForExistence(timeout: 5))
+        XCTAssertFalse(meeting("Weekly Product Sync").exists)
         app.buttons["More"].tap()
         app.buttons["Settings"].tap()
         XCTAssertTrue(app.staticTexts["Signed In"].waitForExistence(timeout: 10))

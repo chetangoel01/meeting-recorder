@@ -21,6 +21,7 @@ final class MeetingListTests: XCTestCase {
         duration: TimeInterval = 1_920,
         text: String = "",
         attendees: [String] = [],
+        analysis: String? = "## Summary\n\nNotes.",
         id: UUID = UUID()
     ) -> TranscriptRecord {
         TranscriptRecord(
@@ -30,7 +31,7 @@ final class MeetingListTests: XCTestCase {
             startedAt: date,
             duration: duration,
             text: text,
-            analysis: "## Summary\n\nNotes.",
+            analysis: analysis,
             cost: nil,
             attendees: attendees,
             markdownURL: URL(filePath: "/tmp/\(title).md"),
@@ -107,6 +108,18 @@ final class MeetingListTests: XCTestCase {
         // An imported transcript has no length.
         XCTAssertEqual(detail(record("Text", at: date(12, 3), duration: 0)), "Dec 3 · Zoom")
         XCTAssertEqual(detail(record("Text", at: date(12, 3), folder: "Old", duration: 0)), "Dec 3 · Old")
+    }
+
+    // The line below a name in the list.
+    func testTheGistIsHowTheNotesBegin() {
+        func gist(_ notes: String?) -> String? {
+            record("Sync", at: date(12, 23), analysis: notes).gist
+        }
+
+        XCTAssertEqual(gist("## Summary\n\nSetup takes **4 minutes**.\nIt took nine.\n\nMore."), "Setup takes 4 minutes. It took nine.")
+        XCTAssertEqual(gist("## Action items\n\n- [ ] Write the copy\n\n## Decisions\n\n- Keep `v1`"), "Keep v1")
+        XCTAssertNil(gist("## Summary"))
+        XCTAssertNil(gist(nil))
     }
 
     func testUnfinishedMeetingsComeFirst() {

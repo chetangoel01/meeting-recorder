@@ -13,7 +13,7 @@ struct MeetingsView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            MeetingRows(model: model, scope: scope, search: search, naming: $naming)
+            MeetingRows(model: model, scope: scope, search: search, naming: $naming) { path.append($0) }
                 .recordingPanel(of: model, search: ListSearch(text: $search, isOpen: $isSearching))
                 .scrollDismissesKeyboard(.immediately)
                 .navigationTitle(scope == .all ? "Meetings" : scope.title)
@@ -108,21 +108,24 @@ private struct MeetingRows: View {
     let scope: LibraryScope
     let search: String
     @Binding var naming: Naming?
+    let open: (UUID) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let list = MeetingList(records: model.transcripts, queue: model.queue, scope: scope, search: search)
+        // What a search finds is all worth the same.
+        let latest = search.isEmpty ? list.groups.first?.records.first?.id : nil
 
         List {
             if !list.needsAttention.isEmpty {
-                Section("Needs Attention") { unfinished(list.needsAttention) }
+                Section { unfinished(list.needsAttention) } header: { header("Needs Attention") }
             }
             if !list.inProgress.isEmpty {
-                Section("In Progress") { unfinished(list.inProgress) }
+                Section { unfinished(list.inProgress) } header: { header("In Progress") }
             }
             ForEach(list.groups) { group in
-                Section(group.title) { finished(group.records) }
+                Section { finished(group.records, latest: latest) } header: { header(group.title) }
             }
         }
         .listStyle(.plain)
@@ -145,15 +148,37 @@ private struct MeetingRows: View {
 
     // MARK: - Rows
 
-    private func finished(_ records: [TranscriptRecord]) -> some View {
+    private func header(_ title: String) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.medium))
+            // A header is grey already, and .secondary would halve that.
+            .foregroundStyle(Color(.secondaryLabel))
+    }
+
+    private func finished(_ records: [TranscriptRecord], latest: UUID?) -> some View {
         ForEach(records) { record in
-            NavigationLink(value: record.id) {
-                MeetingRow(
-                    record: record,
-                    detail: model.copied == record.id ? "Copied" : MeetingList.detail(of: record, showsFolder: scope == .all),
-                    isNew: model.newMeetings.contains(record.id)
-                )
+            let isLatest = record.id == latest
+            let row = MeetingRow(
+                record: record,
+                when: MeetingList.when(record),
+                extent: MeetingList.extent(of: record, showsFolder: scope == .all),
+                isNew: model.newMeetings.contains(record.id),
+                isCopied: model.copied == record.id,
+                isLatest: isLatest
+            )
+            Group {
+                if isLatest {
+                    // A link would turn the whole width grey behind the card.
+                    Button { open(record.id) } label: { row }
+                        .buttonStyle(PressedStyle(scale: 0.98))
+                        .listRowInsets(.vertical, 6)
+                } else {
+                    NavigationLink(value: record.id) { row }
+                        .navigationLinkIndicatorVisibility(.hidden)
+                        .listRowInsets(.vertical, 10)
+                }
             }
+            .listRowSeparator(.hidden)
             .swipeActions { DeleteButton { model.delete(record) } }
             .contextMenu { MeetingActions(model: model, record: record, naming: $naming) }
         }
@@ -162,6 +187,9 @@ private struct MeetingRows: View {
     private func unfinished(_ jobs: [ProcessingJob]) -> some View {
         ForEach(jobs) { job in
             NavigationLink(value: job.id) { UnfinishedRow(job: job) }
+                .navigationLinkIndicatorVisibility(.hidden)
+                .listRowInsets(.vertical, 10)
+                .listRowSeparator(.hidden)
                 .swipeActions {
                     if model.queue.canRemove(job.id) { DeleteButton { model.delete(job) } }
                 }
@@ -234,7 +262,7 @@ private struct NoMeetings: View {
         } actions: {
             if !model.hasAPIKey {
                 Button(MeetingFailure.Fix.signIn.title) { model.fix(.signIn) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(PillStyle())
             }
         }
     }
@@ -266,39 +294,82 @@ private extension LibraryScope {
 
 // MARK: - Rows
 
+// The name and what it was about. The latest meeting is on a card and says more.
 private struct MeetingRow: View {
     let record: TranscriptRecord
-    let detail: String
+    let when: String
+    let extent: String
     let isNew: Bool
+    let isCopied: Bool
+    let isLatest: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .headline) private var dot = 9
+    @ScaledMetric(relativeTo: .subheadline) private var dot = 8
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if isNew {
-                    Image(systemName: "circle.fill")
-                        .font(.system(size: dot))
-                        .foregroundStyle(.tint)
-                        .accessibilityLabel("New")
-                }
+        let isLarge = typeSize.isAccessibilitySize
+        let heading = isLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+
+        VStack(alignment: .leading, spacing: isLatest ? 8 : 3) {
+            heading {
                 Text(record.title)
-                    .font(.headline)
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                if case .failed = record.notesState {
-                    Spacer(minLength: 4)
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                        .accessibilityLabel("No notes yet")
+                    .font(isLatest ? .title3.weight(.semibold) : .headline)
+                    .tracking(isLatest ? -0.4 : -0.2)
+                    .lineLimit(isLarge ? nil : 2)
+                    .frame(maxWidth: isLarge ? nil : .infinity, alignment: .leading)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if isNew {
+                        Image(systemName: "circle.fill")
+                            .font(.system(size: dot))
+                            .foregroundStyle(.tint)
+                            .accessibilityLabel("New")
+                    }
+                    Text(when)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
             }
-            Text(detail)
+            about
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                .lineSpacing(isLatest ? 2 : 0)
+                // Only a taste of the notes, so the next meeting stays in
+                // sight with large text, too. Nothing else is cut off.
+                .lineLimit(isLatest ? (isLarge ? 4 : 3) : rowLines)
+            if isLatest, !extent.isEmpty, hasMoreThanExtent {
+                Text(extent)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .padding(.vertical, 2)
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(isLatest ? 18 : 0)
+        .background {
+            if isLatest { RaisedSurface(outline: .rect(cornerRadius: 22, style: .continuous)) }
+        }
+    }
+
+    private var hasMoreThanExtent: Bool { isCopied || isMissingNotes || record.gist != nil }
+
+    private var rowLines: Int? {
+        guard typeSize.isAccessibilitySize else { return 1 }
+        return isMissingNotes ? nil : 2
+    }
+
+    private var isMissingNotes: Bool {
+        if case .failed = record.notesState { true } else { false }
+    }
+
+    private var about: Text {
+        if isCopied { return Text("Copied").foregroundStyle(.secondary) }
+        if case let .failed(failure) = record.notesState {
+            let reason = Text(" · \(failure.reason)").foregroundStyle(.secondary)
+            return Text("\(Text("No notes yet").foregroundStyle(.orange))\(reason)")
+        }
+        // Without notes, at least how long it was.
+        return Text(record.gist ?? extent)
+            .foregroundStyle(isLatest && record.gist != nil ? .primary : .secondary)
     }
 }
 
@@ -310,6 +381,7 @@ private struct UnfinishedRow: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(job.title)
                 .font(.headline)
+                .tracking(-0.2)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
             HStack(alignment: typeSize.isAccessibilitySize ? .firstTextBaseline : .center, spacing: 6) {
                 if job.failure != nil {
@@ -318,6 +390,7 @@ private struct UnfinishedRow: View {
                         .accessibilityHidden(true)
                 } else if case let .transcribing(progress) = job.state {
                     ProgressView(value: progress)
+                        .tint(.primary)
                         .animation(.easeOut(duration: 0.3), value: progress)
                         .frame(width: 60)
                         .accessibilityHidden(true)
@@ -331,6 +404,5 @@ private struct UnfinishedRow: View {
             }
             .font(.subheadline)
         }
-        .padding(.vertical, 2)
     }
 }

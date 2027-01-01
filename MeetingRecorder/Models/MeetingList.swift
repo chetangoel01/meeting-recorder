@@ -166,23 +166,57 @@ struct MeetingList {
         calendar: Calendar = .current,
         locale: Locale = .current
     ) -> String {
+        let when = when(record, now: now, calendar: calendar, locale: locale)
+        return [when, extent(of: record, showsFolder: showsFolder)].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    // "2:25 PM", "Thursday" or "Dec 3".
+    static func when(
+        _ record: TranscriptRecord,
+        now: Date = .now,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
         let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
-        let when: String
         switch Age(record.startedAt, now: now, calendar: calendar) {
         case .today, .yesterday:
-            when = record.startedAt.formatted(style.hour().minute())
+            return record.startedAt.formatted(style.hour().minute())
         case .thisWeek:
-            when = record.startedAt.formatted(style.weekday(.wide))
+            return record.startedAt.formatted(style.weekday(.wide))
         case .older:
             let day = style.month(.abbreviated).day()
-            when = record.startedAt.formatted(
+            return record.startedAt.formatted(
                 calendar.isDate(record.startedAt, equalTo: now, toGranularity: .year) ? day : day.year()
             )
         }
+    }
+
+    // "32 min · Product".
+    static func extent(of record: TranscriptRecord, showsFolder: Bool) -> String {
         let folder = showsFolder ? record.folder : nil
         // An imported transcript has no length, so it says what it is.
         let source = record.duration > 0 || folder != nil ? nil : record.sourceApplication
-        return [when, MeetingLength.text(record.duration), folder, source].compactMap { $0 }.joined(separator: " · ")
+        return [MeetingLength.text(record.duration), folder, source].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+extension TranscriptRecord {
+    // What the meeting was about, for a line or two in a list: how its notes
+    // begin. Nil when there is nothing to read yet.
+    var gist: String? {
+        let blocks = NotesDocument(markdown: readableNotes).withoutActionItems.blocks
+        var point: String?
+        for block in blocks {
+            switch block {
+            case let .paragraph(text):
+                return InlineMarkdown.plain(text).replacingOccurrences(of: "\n", with: " ")
+            case let .bullet(text, _), let .numbered(text, _, _):
+                if point == nil { point = InlineMarkdown.plain(text) }
+            case .heading, .task, .quote, .table:
+                continue
+            }
+        }
+        return point
     }
 }
 

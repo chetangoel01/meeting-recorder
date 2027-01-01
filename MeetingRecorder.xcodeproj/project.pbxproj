@@ -125,6 +125,7 @@
 		A3E3ABC4F0DBB6F1A2640C88 /* TrackTranscriptBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB324C805AD70077ABEFA189 /* TrackTranscriptBuilder.swift */; };
 		A3EA445473A55BE444ED25E9 /* MeetingActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B5EA561ED8F7AB91855B56 /* MeetingActivity.swift */; };
 		A4B44B36192C995E81E7B8CA /* Dialogs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 161373AA0B928EED2CF4AFBC /* Dialogs.swift */; };
+		A4B44B36192C995E81E7B8CB /* Look.swift in Sources */ = {isa = PBXBuildFile; fileRef = 161373AA0B928EED2CF4AFBD /* Look.swift */; };
 		A58DE644A9413A980B3CEE57 /* RecordingActivityPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2033FB1FAC21C912B9F7F330 /* RecordingActivityPresenter.swift */; };
 		A961086EA3B3EB28D96E1FB8 /* LibraryFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F05DEDFE1F01E3953C7E00E /* LibraryFiles.swift */; };
 		AA535E3F3C10FF324CDB1E6C /* AppModel+Intents.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA6EE0BD5610F70CB42759DD /* AppModel+Intents.swift */; };
@@ -255,6 +256,7 @@
 		03D080B157BD2B4C9CF0BB8F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		0B1C4694C433938E4575F8FD /* SignInServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInServer.swift; sourceTree = "<group>"; };
 		161373AA0B928EED2CF4AFBC /* Dialogs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Dialogs.swift; sourceTree = "<group>"; };
+		161373AA0B928EED2CF4AFBD /* Look.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Look.swift; sourceTree = "<group>"; };
 		1666F83B7A33E63975CA3AF3 /* PhoneNotifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneNotifier.swift; sourceTree = "<group>"; };
 		178335DA8BF8770C95B73DF4 /* AACEncodingSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AACEncodingSettings.swift; sourceTree = "<group>"; };
 		1CE0B053F636C8564079FA27 /* MeetingRecorder.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MeetingRecorder.entitlements; sourceTree = "<group>"; };
@@ -511,6 +513,7 @@
 			isa = PBXGroup;
 			children = (
 				161373AA0B928EED2CF4AFBC /* Dialogs.swift */,
+				161373AA0B928EED2CF4AFBD /* Look.swift */,
 				5D97CF9E41B66EB2E2CF740E /* MeetingsView.swift */,
 				BC717358E2718EFA50DBC52C /* MeetingView.swift */,
 				8C488F377C139C8366B44414 /* PhoneSettingsView.swift */,
@@ -1163,6 +1166,7 @@
 				9116E73D0C15841B634F77C3 /* CloudLibrary.swift in Sources */,
 				1F133643F7C7BB7ABE11DDA4 /* Demo.swift in Sources */,
 				A4B44B36192C995E81E7B8CA /* Dialogs.swift in Sources */,
+				A4B44B36192C995E81E7B8CB /* Look.swift in Sources */,
 				2B9C8374573877716ACACA7F /* ElapsedTime.swift in Sources */,
 				EDFCFA971B152C02F9796767 /* KeychainStore.swift in Sources */,
 				BAD4D0C402277C155C9DB684 /* LibraryFiles.swift in Sources */,

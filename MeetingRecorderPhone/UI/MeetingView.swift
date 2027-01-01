@@ -28,7 +28,7 @@ struct MeetingView: View {
                 page(record, job, isShown: tabInFront == .notes) {
                     if let record {
                         notes(record)
-                        if let text = record.ownNotes { OwnNotes(text: text) }
+                        if let text = record.ownNotes { OwnNotes(text: text, isFirst: record.notesState == .none && !model.isWritingNotes(for: id)) }
                     } else if let job {
                         unfinished(job)
                     }
@@ -149,10 +149,10 @@ struct MeetingView: View {
                 ButtonRow {
                     if let fix = failure.fix {
                         Button(fix.title) { model.fix(fix) }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(PillStyle())
                     }
                     Button("Try Again") { model.rewriteNotes(for: record) }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(PillStyle(kind: .quiet))
                 }
             }
         } else if record.notesState == .written {
@@ -170,6 +170,7 @@ struct MeetingView: View {
                     .font(.headline)
                 if let progress = status.progress {
                     ProgressView(value: progress)
+                        .tint(.primary)
                         .animation(.easeOut(duration: 0.3), value: progress)
                         .accessibilityLabel(status.headline)
                 }
@@ -178,11 +179,11 @@ struct MeetingView: View {
                 ButtonRow {
                     if let fix = status.fix {
                         Button(fix.title) { model.fix(fix) }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(PillStyle())
                     }
                     if let retryTitle = status.retryTitle {
                         Button(retryTitle) { model.retry(job.id) }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(PillStyle(kind: .quiet))
                     }
                 }
             }
@@ -193,12 +194,11 @@ struct MeetingView: View {
     }
 
     private func heading(_ title: String, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.title.bold())
+                .pageTitle()
                 .contentTransition(.opacity)
                 .textSelection(.enabled)
-                .accessibilityAddTraits(.isHeader)
             Text(detail)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -240,9 +240,24 @@ private struct StatusCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) { content }
-            .padding(16)
+            .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.fill.tertiary, in: .rect(cornerRadius: 20))
+            .raised()
+    }
+}
+
+// Below the card, a fine line separates what belongs together.
+private struct PlainSection<Content: View>: View {
+    var hasLine = true
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, hasLine ? 18 : 0)
+            .overlay(alignment: .top) {
+                if hasLine { Divider() }
+            }
     }
 }
 
@@ -252,23 +267,51 @@ private struct PhoneNotesView: View {
     let markdown: String
 
     var body: some View {
-        let blocks = NotesDocument(markdown: markdown).withoutActionItems.blocks
+        let sections = Self.sections(of: NotesDocument(markdown: markdown).withoutActionItems.blocks)
 
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                row(block, isFirst: index == 0)
+        VStack(alignment: .leading, spacing: 18) {
+            ForEach(Array(sections.enumerated()), id: \.offset) { index, blocks in
+                // The first one is the summary, and often all that is read.
+                if index == 0 {
+                    rows(blocks, isSummary: true)
+                        .padding(18)
+                        .raised()
+                } else {
+                    PlainSection(hasLine: index > 1) { rows(blocks, isSummary: false) }
+                }
             }
         }
         .textSelection(.enabled)
     }
 
+    // Each starts with its heading.
+    private static func sections(of blocks: [NotesDocument.Block]) -> [[NotesDocument.Block]] {
+        blocks.reduce(into: []) { sections, block in
+            if case .heading = block {
+                sections.append([block])
+            } else if sections.isEmpty {
+                sections.append([block])
+            } else {
+                sections[sections.count - 1].append(block)
+            }
+        }
+    }
+
+    private func rows(_ blocks: [NotesDocument.Block], isSummary: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                row(block, isSummary: isSummary)
+            }
+        }
+    }
+
     @ViewBuilder
-    private func row(_ block: NotesDocument.Block, isFirst: Bool) -> some View {
+    private func row(_ block: NotesDocument.Block, isSummary: Bool) -> some View {
         switch block {
         case let .heading(text):
             Text(inline(text))
-                .font(.title3.weight(.semibold))
-                .padding(.top, isFirst ? 0 : 12)
+                .font(isSummary ? .subheadline.weight(.medium) : .headline)
+                .foregroundStyle(isSummary ? .secondary : .primary)
                 .accessibilityAddTraits(.isHeader)
         case let .paragraph(text):
             line(text)
@@ -344,18 +387,18 @@ private struct PhoneNotesView: View {
 // As they were typed.
 private struct OwnNotes: View {
     let text: String
+    let isFirst: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        PlainSection(hasLine: !isFirst) {
             Text("My notes")
-                .font(.title3.weight(.semibold))
+                .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             Text(text)
                 .lineSpacing(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
         }
-        .padding(.top, 2)
     }
 }
 
@@ -373,7 +416,7 @@ private struct PhoneTranscriptView: View {
                         HStack(spacing: 6) {
                             Text(speaker)
                                 .fontWeight(.semibold)
-                                .foregroundStyle(speaker == "Me" ? Color.accentColor : .secondary)
+                                .foregroundStyle(speaker == "Me" ? .primary : .secondary)
                             if let timestamp = block.timestamp {
                                 Text(timestamp)
                                     .monospacedDigit()

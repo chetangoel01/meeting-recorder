@@ -292,17 +292,6 @@ private struct RecordCircle: View {
     }
 }
 
-private struct PressedStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
-            .opacity(configuration.isPressed && reduceMotion ? 0.7 : 1)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
-    }
-}
-
 private struct RecordingPanel: View {
     let model: PhoneModel
     let state: RecorderState
@@ -366,19 +355,9 @@ private struct RecordingPanel: View {
         .accessibilityLabel("Recording")
     }
 
-    // Also when it is over and being saved.
-    private var recording: ActiveRecording? {
-        switch state {
-        case let .recording(recording), let .saving(recording): recording
-        case .idle, .starting: nil
-        }
-    }
-
+    private var recording: ActiveRecording? { state.shownRecording }
     private var pause: ActiveRecording.Pause? { recording?.pause }
-
-    private var isRunning: Bool {
-        if case .recording = state { true } else { false }
-    }
+    private var isRunning: Bool { state.isRunning }
 
     private func status(_ elapsed: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -438,6 +417,138 @@ private struct RecordingPanel: View {
     }
 }
 
+private extension RecorderState {
+    // Also when it is over and being saved.
+    var shownRecording: ActiveRecording? {
+        switch self {
+        case let .recording(recording), let .saving(recording): recording
+        case .idle, .starting: nil
+        }
+    }
+
+    var isRunning: Bool {
+        if case .recording = self { true } else { false }
+    }
+}
+
+// Below the page with the notes: the same recording with room for words. The
+// keyboard takes that room, and the buttons move beside the time.
+struct RecordingDrawer: View {
+    let model: PhoneModel
+    let isCompact: Bool
+    // The page slides away with what it showed last.
+    @State private var last = RecorderState.starting
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var state: RecorderState { model.recorderState == .idle ? last : model.recorderState }
+    private var recording: ActiveRecording? { state.shownRecording }
+    private var isOn: Bool { state.isRunning && recording?.pause == nil }
+
+    var body: some View {
+        VStack(spacing: 18) {
+            HStack(spacing: 14) {
+                time
+                Spacer(minLength: 0)
+                LevelMeter(level: model.recorder.level, isOn: isOn, bars: 24)
+                    .frame(width: isCompact ? 74.5 : 129.5, alignment: .trailing)
+                    .clipped()
+                if isCompact {
+                    HStack(spacing: 10) {
+                        RoundButton(title: pauseTitle, symbol: pauseSymbol, action: pauseOrResume)
+                            .buttonStyle(.bordered)
+                            .tint(.primary)
+                        RoundButton(title: "Stop", symbol: "stop.fill", action: model.stopRecording)
+                            .buttonStyle(.borderedProminent)
+                            .tint(.red)
+                    }
+                    .transition(.opacity)
+                }
+            }
+            if !isCompact {
+                HStack(spacing: 10) {
+                    Button { Task { await pauseOrResume() } } label: {
+                        Label(pauseTitle, systemImage: pauseSymbol)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .buttonStyle(PillStyle(kind: .quiet, fillsWidth: true))
+                    Button { Task { await model.stopRecording() } } label: {
+                        Label("Stop", systemImage: "stop.fill")
+                    }
+                    .buttonStyle(PillStyle(kind: .stop, fillsWidth: true))
+                }
+                .transition(.opacity)
+            }
+        }
+        // Starting and saving take a moment. Greyed out, the buttons would
+        // only flicker.
+        .allowsHitTesting(state.isRunning)
+        .animation(.smooth(duration: 0.25), value: recording?.pause)
+        .animation(.recording(reduceMotion: reduceMotion), value: isCompact)
+        .padding(.horizontal, 20)
+        .padding(.top, 18)
+        .padding(.bottom, isCompact ? 12 : 8)
+        .background {
+            RaisedSurface(outline: .rect(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous))
+                // Its lower edge is never seen, also not above the keyboard.
+                .padding(.horizontal, -1)
+                .padding(.bottom, -2)
+                .ignoresSafeArea(edges: .bottom)
+        }
+        .onChange(of: model.recorderState, initial: true) { _, state in
+            if state != .idle { last = state }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Recording")
+    }
+
+    private var time: some View {
+        TimelineView(.periodic(from: recording?.clock.timerStart ?? .now, by: 1)) { context in
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ElapsedTime.text(recording?.clock.elapsed(at: context.date) ?? 0))
+                    .font(.largeTitle.bold().monospacedDigit())
+                    .tracking(-0.9)
+                    .foregroundStyle(isOn ? .primary : .secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    if recording?.pause == .interrupted {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                            .accessibilityHidden(true)
+                    }
+                    Text(detail)
+                        .foregroundStyle(recording?.pause == .interrupted ? .primary : .secondary)
+                        .lineLimit(2)
+                        .contentTransition(.opacity)
+                }
+                .font(.subheadline)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var detail: String {
+        switch state {
+        case .idle: ""
+        case .starting: "Starting…"
+        case .saving: "Saving…"
+        case let .recording(recording):
+            switch recording.pause {
+            case .byUser: "Paused"
+            case .interrupted: "The microphone is in use elsewhere"
+            case nil: "Recording"
+            }
+        }
+    }
+
+    private var pauseTitle: String { recording?.pause == nil ? "Pause" : "Resume" }
+    private var pauseSymbol: String { recording?.pause == nil ? "pause.fill" : "record.circle" }
+
+    private func pauseOrResume() async {
+        recording?.pause == nil ? await model.pauseRecording() : await model.resumeRecording()
+    }
+}
+
 // Every symbol gets the same room, so the button keeps its size when its
 // symbol changes.
 private struct RoundButton: View {
@@ -464,15 +575,16 @@ private struct RoundButton: View {
 private struct LevelMeter: View {
     let level: @MainActor () async -> Float
     let isOn: Bool
+    var bars = 14
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .title2) private var unit = 1
     @State private var levels = Self.silence
 
-    private static let silence = Levels(values: .init(repeating: 0, count: 14))
+    private static let silence = Levels(values: .init(repeating: 0, count: 24))
 
     // Beside large digits there is only room for the latest half.
-    private var count: Int { typeSize.isAccessibilitySize ? 7 : 14 }
+    private var count: Int { typeSize.isAccessibilitySize ? 7 : bars }
 
     var body: some View {
         LevelBars(levels: levels, count: count, unit: unit)

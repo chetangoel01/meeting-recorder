@@ -23,6 +23,7 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        NavigationLook.apply()
         PhoneModel.shared.start()
         return true
     }
