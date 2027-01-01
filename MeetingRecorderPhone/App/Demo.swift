@@ -1,4 +1,5 @@
 #if DEBUG
+import AVFoundation
 import Foundation
 import Synchronization
 
@@ -55,9 +56,27 @@ struct Demo {
         if !isEmpty, !keeps { fill(TranscriptStore(rootURL: root)) }
     }
 
+    // Something to play: a hum that gets louder and quieter like talk does.
+    private func sound(in store: TranscriptStore) -> String? {
+        guard let url = try? store.newRecordingURL(extension: "caf", suffix: "demo"),
+              let file = try? AVAudioFile(forWriting: url, settings: PhoneRecorder.settings),
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16_000)
+        else { return nil }
+        buffer.frameLength = 16_000
+        for second in 0..<45 {
+            for frame in 0..<16_000 {
+                let time = Float(second) + Float(frame) / 16_000
+                let talk = abs(sin(time * 1.9)) * abs(sin(time * 0.37)) * abs(sin(time * 11))
+                buffer.floatChannelData?[0][frame] = sin(time * 2 * .pi * 180) * talk * 0.3
+            }
+            try? file.write(from: buffer)
+        }
+        return url.lastPathComponent
+    }
+
     private func fill(_ store: TranscriptStore) {
         let today = Calendar.current.startOfDay(for: .now)
-        func add(_ title: String, _ folder: String?, daysAgo: Int, hour: Double, minutes: Double, notes: String?, attendees: [String] = [], ownNotes: String? = nil) {
+        func add(_ title: String, _ folder: String?, daysAgo: Int, hour: Double, minutes: Double, notes: String?, attendees: [String] = [], ownNotes: String? = nil, sound: String? = nil) {
             let note = MeetingNote(
                 id: UUID(),
                 title: title,
@@ -65,7 +84,7 @@ struct Demo {
                 startedAt: min(.now, today.addingTimeInterval((hour - Double(daysAgo) * 24) * 3600)),
                 duration: minutes * 60,
                 cost: 0.03,
-                audioFilename: nil,
+                audioFilename: sound,
                 analysisMarkdown: notes,
                 transcriptMarkdown: DemoServer.transcript,
                 transcriptFilename: nil,
@@ -74,7 +93,7 @@ struct Demo {
             )
             _ = try? store.save(note, folder: folder)
         }
-        add("Weekly Product Sync", "Product", daysAgo: 0, hour: 9.5, minutes: 32, notes: DemoServer.notes, attendees: ["Priya Shah", "Tom Becker"], ownNotes: "Ask Priya for the test numbers\nMonday start is fixed!")
+        add("Weekly Product Sync", "Product", daysAgo: 0, hour: 9.5, minutes: 32, notes: DemoServer.notes, attendees: ["Priya Shah", "Tom Becker"], ownNotes: "Ask Priya for the test numbers\nMonday start is fixed!", sound: sound(in: store))
         add("Onboarding Interview with Lena", "Research", daysAgo: 1, hour: 14, minutes: 47, notes: DemoServer.notes)
         add("Pricing Page Review", "Product", daysAgo: 1, hour: 11, minutes: 25, notes: AnalysisPlaceholder.unavailable("OpenRouter is out of credits"))
         add("Quarterly Planning", nil, daysAgo: 4, hour: 10, minutes: 58, notes: DemoServer.planning)

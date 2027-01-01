@@ -140,7 +140,7 @@ extension PhoneModel {
 
     // Formatted text for documents and mail, plain text for everything else.
     func copyNotes(_ record: TranscriptRecord) {
-        let notes = NotesDocument(markdown: record.readableNotes).withoutActionItems
+        let notes = NotesDocument(markdown: record.readableNotes)
         copy(notes.plainText, html: notes.html, of: record)
     }
 
@@ -182,6 +182,19 @@ extension PhoneModel {
             guard var note = store.note(for: record) else { throw CocoaError(.fileReadCorruptFile) }
             note.ownNotes = text
             return try store.update(record, with: note)
+        }
+    }
+
+    // Into the meeting's own file. Only this meeting is read again: a tap on a
+    // box is answered in the same frame.
+    func setTask(_ task: NotesDocument.Task, done: Bool, in record: TranscriptRecord) {
+        do {
+            let changed = try store.setTask(task, done: done, in: record)
+            reloads += 1
+            if let index = transcripts.firstIndex(where: { $0.id == record.id }) { transcripts[index] = changed }
+        } catch {
+            alert = PhoneAlert(title: "That Couldn’t Be Saved", message: error.localizedDescription)
+            reload()
         }
     }
 

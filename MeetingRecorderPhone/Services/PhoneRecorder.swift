@@ -59,6 +59,12 @@ final class PhoneRecorder {
         await microphone.release()
     }
 
+    // For listening to a meeting. On the microphone's own queue, so a recording
+    // that starts right after has the last word.
+    func allowPlaying() async -> Bool {
+        await microphone.allowPlaying()
+    }
+
     // How loud it is right now, from 0 to 1.
     func level() async -> Float {
         await microphone.level()
@@ -142,6 +148,12 @@ private actor Microphone {
     func release() {
         // The next recording may already need it.
         if recorder == nil { deactivateSession() }
+    }
+
+    func allowPlaying() -> Bool {
+        guard recorder == nil else { return false }
+        let session = AVAudioSession.sharedInstance()
+        return (try? session.setCategory(.playback, mode: .spokenAudio)) != nil && (try? session.setActive(true)) != nil
     }
 
     func level() -> Float {

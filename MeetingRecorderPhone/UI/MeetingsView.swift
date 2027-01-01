@@ -1,24 +1,44 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-// The app's one screen: the meetings, with Record at the bottom.
+enum HomeTab {
+    case meetings, days
+}
+
+// The app's one screen: the meetings, with Record at the bottom. Days is the
+// other side of it, for when something was recorded.
 struct MeetingsView: View {
     @Bindable var model: PhoneModel
     @State private var path: [UUID] = []
+    @State private var tab = HomeTab.meetings
+    @State private var day = Calendar.current.startOfDay(for: .now)
     @State private var scope = LibraryScope.all
     @State private var search = ""
     @State private var isSearching = false
     @State private var isImporting = false
     @State private var naming: Naming?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack(path: $path) {
-            MeetingRows(model: model, scope: scope, search: search, naming: $naming) { path.append($0) }
-                .recordingPanel(of: model, search: ListSearch(text: $search, isOpen: $isSearching))
-                .scrollDismissesKeyboard(.immediately)
-                .navigationTitle(scope == .all ? "Meetings" : scope.title)
-                .navigationDestination(for: UUID.self) { MeetingView(model: model, id: $0, naming: $naming) }
-                .toolbar { toolbar }
+            // Both stay, so the list is where it was scrolled to.
+            ZStack {
+                MeetingRows(model: model, scope: $scope, search: search, naming: $naming) { path.append($0) }
+                    .opacity(tab == .meetings ? 1 : 0)
+                    .allowsHitTesting(tab == .meetings)
+                    .accessibilityHidden(tab != .meetings)
+                if tab == .days {
+                    DaysView(model: model, day: $day) { path.append($0) }
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: tab)
+            .recordingPanel(of: model, tab: $tab, search: ListSearch(text: $search, isOpen: $isSearching))
+            .scrollDismissesKeyboard(.immediately)
+            .navigationTitle(tab == .meetings ? "Meetings" : DaysView.title(day))
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .navigationDestination(for: UUID.self) { MeetingView(model: model, id: $0, naming: $naming) }
+            .toolbar { toolbar }
         }
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
@@ -45,6 +65,8 @@ struct MeetingsView: View {
         .onChange(of: model.folders) {
             if case let .folder(name) = scope, !model.folders.contains(name) { scope = .all }
         }
+        // Opened again the next morning, Days begins with that morning.
+        .onChange(of: tab) { if tab == .days { day = Calendar.current.startOfDay(for: .now) } }
         .modifier(RecordingResponses(model: model, search: ListSearch(text: $search, isOpen: $isSearching)))
     }
 
@@ -52,30 +74,41 @@ struct MeetingsView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            Menu("Folders", systemImage: "folder") {
-                Picker("Show", selection: $scope) {
-                    ForEach([.all, .unfiled] + model.folders.map(LibraryScope.folder), id: \.self) { scope in
-                        Label(scope.title, systemImage: scope.symbol).tag(scope)
-                    }
+        if tab == .days {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("Week Before", systemImage: "chevron.left") { day = DaysView.moved(day, byWeeks: -1) }
+                Button("Week After", systemImage: "chevron.right") { day = DaysView.moved(day, byWeeks: 1) }
+                    .disabled(DaysView.isInThisWeek(day))
+            }
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Search", systemImage: "magnifyingglass") {
+                    withAnimation(.recording(reduceMotion: reduceMotion)) { isSearching = true }
                 }
-                .pickerStyle(.inline)
+                // Its field comes where the recording is.
+                .disabled(model.recorderState != .idle || isSearching)
+            }
+            ToolbarItem(placement: .topBarTrailing) { more }
+        }
+    }
+
+    private var more: some View {
+        Menu("More", systemImage: "ellipsis") {
+            Section {
+                Button("Settings", systemImage: "gear") { model.sheet = .settings }
+                Button("Import…", systemImage: "square.and.arrow.down") { isImporting = true }
+            }
+            Section {
                 Button("New Folder…", systemImage: "folder.badge.plus") { naming = .newFolder(for: nil) }
                 if case let .folder(name) = scope {
-                    Button("Rename Folder…", systemImage: "pencil") { naming = .folder(name) }
+                    Button("Rename “\(name)”…", systemImage: "pencil") { naming = .folder(name) }
                     // Asked once more, like for a meeting.
-                    Menu("Delete Folder", systemImage: "trash") {
+                    Menu("Delete “\(name)”", systemImage: "trash") {
                         Section(Self.afterDeleting(meetings: model.transcripts.count { $0.folder == name })) {
                             Button("Delete Folder", systemImage: "trash", role: .destructive) { model.deleteFolder(name) }
                         }
                     }
                 }
-            }
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-            Menu("More", systemImage: "ellipsis") {
-                Button("Settings", systemImage: "gear") { model.sheet = .settings }
-                Button("Import…", systemImage: "square.and.arrow.down") { isImporting = true }
             }
         }
     }
@@ -105,7 +138,7 @@ struct MeetingsView: View {
 // a meeting, the folder or the search changes, and not for every sheet.
 private struct MeetingRows: View {
     let model: PhoneModel
-    let scope: LibraryScope
+    @Binding var scope: LibraryScope
     let search: String
     @Binding var naming: Naming?
     let open: (UUID) -> Void
@@ -114,21 +147,30 @@ private struct MeetingRows: View {
 
     var body: some View {
         let list = MeetingList(records: model.transcripts, queue: model.queue, scope: scope, search: search)
-        // What a search finds is all worth the same.
-        let latest = search.isEmpty ? list.groups.first?.records.first?.id : nil
+        let feed = MeetingFeed(list.groups.flatMap(\.records), singlesOutLatest: search.isEmpty)
 
         List {
             if !list.needsAttention.isEmpty {
-                Section { unfinished(list.needsAttention) } header: { header("Needs Attention") }
+                Section { unfinished(list.needsAttention) } header: { GroupHeader(title: "Needs Attention") }
             }
             if !list.inProgress.isEmpty {
-                Section { unfinished(list.inProgress) } header: { header("In Progress") }
+                Section { unfinished(list.inProgress) } header: { GroupHeader(title: "In Progress") }
             }
-            ForEach(list.groups) { group in
-                Section { finished(group.records, latest: latest) } header: { header(group.title) }
+            if let latest = feed.latest {
+                Section { latestCard(latest) }
+            }
+            ForEach(feed.groups) { group in
+                Section { finished(group.records) } header: { GroupHeader(title: group.title, extent: group.extent) }
             }
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(14)
+        .contentMargins(.top, 4, for: .scrollContent)
+        .scrollContentBackground(.hidden)
+        .background(Color.page.ignoresSafeArea())
+        .safeAreaBar(edge: .top, spacing: 0) {
+            if !model.folders.isEmpty { FolderChips(folders: model.folders, scope: $scope) }
+        }
         // Meetings that come, move and go, but not what a search leaves.
         .animation(.recording(reduceMotion: reduceMotion), value: Arrangement(model))
         .overlay {
@@ -148,37 +190,61 @@ private struct MeetingRows: View {
 
     // MARK: - Rows
 
-    private func header(_ title: String) -> some View {
-        Text(title)
-            .font(.subheadline.weight(.medium))
-            // A header is grey already, and .secondary would halve that.
-            .foregroundStyle(Color(.secondaryLabel))
+    private func look(_ record: TranscriptRecord) -> FolderLook {
+        record.folder.map { FolderLook($0, among: model.folders) } ?? .unfiled
     }
 
-    private func finished(_ records: [TranscriptRecord], latest: UUID?) -> some View {
-        ForEach(records) { record in
-            let isLatest = record.id == latest
-            let row = MeetingRow(
+    // The latest meeting lies open: what it was about, what is to be done and
+    // what nobody knows yet.
+    @ViewBuilder
+    private func latestCard(_ record: TranscriptRecord) -> some View {
+        let digest = MeetingDigest(record)
+        let shownTasks = Array(digest.tasks.prefix(3))
+
+        Button { open(record.id) } label: {
+            LatestMeeting(
                 record: record,
-                when: MeetingList.when(record),
-                extent: MeetingList.extent(of: record, showsFolder: scope == .all),
+                digest: digest,
+                look: look(record),
                 isNew: model.newMeetings.contains(record.id),
-                isCopied: model.copied == record.id,
-                isLatest: isLatest
+                isCopied: model.copied == record.id
             )
-            Group {
-                if isLatest {
-                    // A link would turn the whole width grey behind the card.
-                    Button { open(record.id) } label: { row }
-                        .buttonStyle(PressedStyle(scale: 0.98))
-                        .listRowInsets(.vertical, 6)
-                } else {
-                    NavigationLink(value: record.id) { row }
-                        .navigationLinkIndicatorVisibility(.hidden)
-                        .listRowInsets(.vertical, 10)
-                }
+        }
+        .buttonStyle(.plain)
+        .modifier(CardRow(top: 14, bottom: shownTasks.isEmpty && digest.questions.isEmpty ? 14 : 10))
+        .swipeActions { DeleteButton { model.delete(record) } }
+        .contextMenu { MeetingActions(model: model, record: record, naming: $naming) }
+
+        ForEach(shownTasks, id: \.self) { task in
+            TaskRow(model: model, record: record, task: task)
+                .modifier(CardRow(top: 0, bottom: 0))
+        }
+        if digest.tasks.count > shownTasks.count {
+            Button("\(digest.tasks.count - shownTasks.count) more") { open(record.id) }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .buttonStyle(.plain)
+                .modifier(CardRow(top: 11, bottom: 11))
+        }
+        if let question = digest.questions.first {
+            Button { open(record.id) } label: { QuestionRow(text: question) }
+                .buttonStyle(.plain)
+                .modifier(CardRow(top: 0, bottom: 0))
+        }
+    }
+
+    private func finished(_ records: [TranscriptRecord]) -> some View {
+        ForEach(records) { record in
+            NavigationLink(value: record.id) {
+                MeetingRow(
+                    record: record,
+                    look: look(record),
+                    isNew: model.newMeetings.contains(record.id),
+                    isCopied: model.copied == record.id
+                )
             }
-            .listRowSeparator(.hidden)
+            .navigationLinkIndicatorVisibility(.hidden)
+            .modifier(CardRow(top: 13, bottom: 13))
             .swipeActions { DeleteButton { model.delete(record) } }
             .contextMenu { MeetingActions(model: model, record: record, naming: $naming) }
         }
@@ -188,8 +254,7 @@ private struct MeetingRows: View {
         ForEach(jobs) { job in
             NavigationLink(value: job.id) { UnfinishedRow(job: job) }
                 .navigationLinkIndicatorVisibility(.hidden)
-                .listRowInsets(.vertical, 10)
-                .listRowSeparator(.hidden)
+                .modifier(CardRow(top: 13, bottom: 13))
                 .swipeActions {
                     if model.queue.canRemove(job.id) { DeleteButton { model.delete(job) } }
                 }
@@ -282,94 +347,289 @@ private struct Arrangement: Equatable {
     }
 }
 
-private extension LibraryScope {
-    var symbol: String {
-        switch self {
-        case .all: "tray.full"
-        case .unfiled: "tray"
-        case .folder: "folder"
+// MARK: - Rows
+
+private struct CardRow: ViewModifier {
+    let top: CGFloat
+    let bottom: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .listRowInsets(EdgeInsets(top: top, leading: 16, bottom: bottom, trailing: 16))
+            .listRowBackground(Color.card)
+    }
+}
+
+private struct GroupHeader: View {
+    let title: String
+    var extent: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        layout {
+            Text(title)
+                .font(.title3.weight(.semibold))
+                .tracking(-0.4)
+                .foregroundStyle(Color(.label))
+                .frame(maxWidth: typeSize.isAccessibilitySize ? nil : .infinity, alignment: .leading)
+            if let extent {
+                Text(extent)
+                    .font(.subheadline)
+                    // A header is grey already, and .secondary would halve that.
+                    .foregroundStyle(Color(.secondaryLabel))
+            }
+        }
+        .textCase(nil)
+        .listRowInsets(EdgeInsets(top: 12, leading: 6, bottom: 9, trailing: 6))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+// Which folder the list shows. They scroll sideways and stay at the top.
+private struct FolderChips: View {
+    let folders: [String]
+    @Binding var scope: LibraryScope
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 7) {
+                    chip("All", .all)
+                    ForEach(folders, id: \.self) { chip($0, .folder($0)) }
+                    chip("Unfiled", .unfiled)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+            }
+            .scrollIndicators(.hidden)
+            .onChange(of: scope) {
+                withAnimation(.smooth(duration: 0.3)) { proxy.scrollTo(scope) }
+            }
+        }
+    }
+
+    private func chip(_ title: String, _ scope: LibraryScope) -> some View {
+        let isSelected = self.scope == scope
+        return Button { self.scope = scope } label: {
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(isSelected ? Color(.systemBackground) : .primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .frame(minHeight: 36)
+                .background(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.card), in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(PressedStyle())
+        .animation(.easeOut(duration: 0.15), value: isSelected)
+        .id(scope)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+// What there is to say when the notes aren't there.
+private struct MissingNotes: View {
+    let record: TranscriptRecord
+
+    var body: some View {
+        if case let .failed(failure) = record.notesState {
+            let reason = Text(" · \(failure.reason)").foregroundStyle(.secondary)
+            Text("\(Text("No notes yet").foregroundStyle(.orange))\(reason)")
         }
     }
 }
 
-// MARK: - Rows
+private struct NewDot: View {
+    @ScaledMetric(relativeTo: .subheadline) private var side = 8
 
-// The name and what it was about. The latest meeting is on a card and says more.
-private struct MeetingRow: View {
+    var body: some View {
+        Image(systemName: "circle.fill")
+            .font(.system(size: side))
+            .foregroundStyle(.tint)
+            .accessibilityLabel("New")
+    }
+}
+
+private struct LatestMeeting: View {
     let record: TranscriptRecord
-    let when: String
-    let extent: String
+    let digest: MeetingDigest
+    let look: FolderLook
     let isNew: Bool
     let isCopied: Bool
-    let isLatest: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .subheadline) private var dot = 8
 
     var body: some View {
         let isLarge = typeSize.isAccessibilitySize
-        let heading = isLarge
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
 
-        VStack(alignment: .leading, spacing: isLatest ? 8 : 3) {
-            heading {
-                Text(record.title)
-                    .font(isLatest ? .title3.weight(.semibold) : .headline)
-                    .tracking(isLatest ? -0.4 : -0.2)
-                    .lineLimit(isLarge ? nil : 2)
-                    .frame(maxWidth: isLarge ? nil : .infinity, alignment: .leading)
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if isNew {
-                        Image(systemName: "circle.fill")
-                            .font(.system(size: dot))
-                            .foregroundStyle(.tint)
-                            .accessibilityLabel("New")
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 13) {
+                if !isLarge { FolderTile(look: look) }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Text(record.title)
+                            .font(.title3.weight(.semibold))
+                            .tracking(-0.4)
+                            .lineLimit(isLarge ? nil : 2)
+                        if isNew { NewDot() }
                     }
-                    Text(when)
-                        .font(.subheadline)
+                    Text(isCopied ? "Copied" : when)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
-            about
-                .font(.subheadline)
-                .lineSpacing(isLatest ? 2 : 0)
-                // Only a taste of the notes, so the next meeting stays in
-                // sight with large text, too. Nothing else is cut off.
-                .lineLimit(isLatest ? (isLarge ? 4 : 3) : rowLines)
-            if isLatest, !extent.isEmpty, hasMoreThanExtent {
-                Text(extent)
+            if case .failed = record.notesState {
+                MissingNotes(record: record)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            } else if let gist = digest.gist {
+                Text(gist)
+                    .lineSpacing(2)
+                    // A taste of the notes. All of it is one tap away.
+                    .lineLimit(5)
             }
         }
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(isLatest ? 18 : 0)
-        .background {
-            if isLatest { RaisedSurface(outline: .rect(cornerRadius: 22, style: .continuous)) }
+        .contentShape(.rect)
+    }
+
+    private var when: String {
+        let time = record.startedAt.formatted(date: .omitted, time: .shortened)
+        let extent = MeetingList.extent(of: record, showsFolder: false)
+        return ["\(MeetingFeed.day(record.startedAt)), \(time)", extent].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+// Something to do, here and in the notes. The box writes into the file, so the
+// Mac has it too.
+struct TaskRow: View {
+    let model: PhoneModel
+    let record: TranscriptRecord
+    let task: NotesDocument.Task
+    @ScaledMetric(relativeTo: .body) private var side = 21
+
+    var body: some View {
+        Button { model.setTask(task, done: !task.isDone, in: record) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 11) {
+                Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: side))
+                    .foregroundStyle(task.isDone ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                    .contentTransition(.symbolEffect(.replace))
+                Text(InlineMarkdown.plain(task.text))
+                    .foregroundStyle(task.isDone ? .secondary : .primary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 11)
+            .contentShape(.rect)
         }
+        .buttonStyle(.plain)
+        .animation(.smooth(duration: 0.2), value: task.isDone)
+        .sensoryFeedback(.selection, trigger: task.isDone)
+        // The notes are being written, and the box would be gone with the old ones.
+        .disabled(model.isWritingNotes(for: record.id))
+        .accessibilityLabel(InlineMarkdown.plain(task.text))
+        .accessibilityValue(task.isDone ? "Done" : "Not done")
+        .accessibilityAddTraits(task.isDone ? .isSelected : [])
     }
+}
 
-    private var hasMoreThanExtent: Bool { isCopied || isMissingNotes || record.gist != nil }
+struct QuestionRow: View {
+    let text: String
+    @ScaledMetric(relativeTo: .body) private var side = 21
 
-    private var rowLines: Int? {
-        guard typeSize.isAccessibilitySize else { return 1 }
-        return isMissingNotes ? nil : 2
-    }
-
-    private var isMissingNotes: Bool {
-        if case .failed = record.notesState { true } else { false }
-    }
-
-    private var about: Text {
-        if isCopied { return Text("Copied").foregroundStyle(.secondary) }
-        if case let .failed(failure) = record.notesState {
-            let reason = Text(" · \(failure.reason)").foregroundStyle(.secondary)
-            return Text("\(Text("No notes yet").foregroundStyle(.orange))\(reason)")
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 11) {
+            Image(systemName: "questionmark.circle")
+                .font(.system(size: side))
+                .foregroundStyle(.orange)
+                .accessibilityLabel("Open question")
+            Text(text)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        // Without notes, at least how long it was.
-        return Text(record.gist ?? extent)
-            .foregroundStyle(isLatest && record.gist != nil ? .primary : .secondary)
+        .padding(.vertical, 11)
+        .contentShape(.rect)
+    }
+}
+
+private struct MeetingRow: View {
+    let record: TranscriptRecord
+    let look: FolderLook
+    let isNew: Bool
+    let isCopied: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let digest = MeetingDigest(record)
+        let isLarge = typeSize.isAccessibilitySize
+        let heading = isLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+
+        HStack(alignment: .top, spacing: 13) {
+            if !isLarge { FolderTile(look: look) }
+            VStack(alignment: .leading, spacing: 3) {
+                heading {
+                    Text(record.title)
+                        .font(.headline)
+                        .tracking(-0.2)
+                        .lineLimit(isLarge ? nil : 2)
+                        .frame(maxWidth: isLarge ? nil : .infinity, alignment: .leading)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if isNew { NewDot() }
+                        Text(MeetingFeed.day(record.startedAt))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Group {
+                    if case .failed = record.notesState {
+                        MissingNotes(record: record)
+                    } else if let gist = digest.gist {
+                        Text(gist)
+                            .foregroundStyle(.primary.opacity(0.75))
+                            .lineLimit(2)
+                    }
+                }
+                .font(.subheadline)
+                facts(digest, isLarge: isLarge)
+                    .padding(.top, 3)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func facts(_ digest: MeetingDigest, isLarge: Bool) -> some View {
+        let layout = isLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+            : AnyLayout(HStackLayout(spacing: 13))
+        layout {
+            if isCopied {
+                fact("Copied", "checkmark")
+            } else {
+                fact(MeetingLength.text(record.duration) ?? record.sourceApplication, record.duration > 0 ? "clock" : "doc.text")
+                if digest.openTasks > 0 { fact("\(digest.openTasks) to do", "checkmark.circle") }
+                if !digest.questions.isEmpty {
+                    fact("\(digest.questions.count) open", "questionmark.circle")
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+        .foregroundStyle(.secondary)
+    }
+
+    private func fact(_ text: String, _ symbol: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol).accessibilityHidden(true)
+            Text(text).lineLimit(1)
+        }
+        .font(.footnote)
     }
 }
 

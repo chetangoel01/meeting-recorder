@@ -11,10 +11,13 @@ extension PhoneModel {
 
     // MARK: - Starting
 
+    // The red button also opens the page to write on. It starts out with the
+    // recording, which has said by then whether it may use the microphone.
     func recordTapped() {
         Task {
             do {
                 try await startRecording()
+                if activeRecording != nil, sheet == nil { sheet = .recording }
             } catch {
                 show(error)
             }

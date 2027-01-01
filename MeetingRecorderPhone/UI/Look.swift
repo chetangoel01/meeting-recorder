@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-// What the screens share: black, white and grey, one raised surface for what
-// matters most, and red for nothing but recording.
+// What the screens share: white cards on a light grey page, colour for the
+// folders, and red for nothing but recording.
 extension Color {
     // A step lighter than the page in the dark, where a shadow shows nothing.
     // Sheets are lighter there than the screen below them.
@@ -11,9 +11,13 @@ extension Color {
         return UIColor(white: traits.userInterfaceLevel == .elevated ? 0.17 : 0.1, alpha: 1)
     })
 
-    // Neutral, unlike iOS's own, which is a little blue.
-    static let settingsPage = Color(uiColor: UIColor { traits in
-        UIColor(white: traits.userInterfaceStyle == .dark ? 0.07 : 0.965, alpha: 1)
+    // Behind cards. Neutral, unlike iOS's own, which is a little blue.
+    static let page = Color(uiColor: UIColor { traits in
+        UIColor(white: traits.userInterfaceStyle == .dark ? 0.04 : 0.955, alpha: 1)
+    })
+
+    static let card = Color(uiColor: UIColor { traits in
+        UIColor(white: traits.userInterfaceStyle == .dark ? 0.11 : 1, alpha: 1)
     })
 }
 
@@ -47,7 +51,7 @@ extension View {
 
     func settingsPage() -> some View {
         scrollContentBackground(.hidden)
-            .background(Color.settingsPage.ignoresSafeArea())
+            .background(Color.page.ignoresSafeArea())
     }
 }
 
@@ -75,7 +79,7 @@ struct PressedStyle: ButtonStyle {
 
 // A button with words. The one that helps is black, or white in the dark.
 struct PillStyle: ButtonStyle {
-    enum Kind { case main, quiet, stop }
+    enum Kind { case main, quiet }
 
     var kind = Kind.main
     var fillsWidth = false
@@ -100,7 +104,6 @@ struct PillStyle: ButtonStyle {
         switch kind {
         case .main: Color(.systemBackground)
         case .quiet: .primary
-        case .stop: .white
         }
     }
 
@@ -108,7 +111,6 @@ struct PillStyle: ButtonStyle {
         switch kind {
         case .main: AnyShapeStyle(.primary)
         case .quiet: AnyShapeStyle(.fill.tertiary)
-        case .stop: AnyShapeStyle(.red)
         }
     }
 }

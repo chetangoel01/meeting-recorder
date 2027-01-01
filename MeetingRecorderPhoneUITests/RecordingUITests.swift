@@ -39,11 +39,16 @@ final class RecordingUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No Meetings Yet"].waitForExistence(timeout: 20))
         app.buttons["Start Recording"].tap()
 
+        // The page to write on opens by itself, and the list is below it.
+        XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 20))
+        sleep(2)
+        app.buttons["Close"].tap()
+        sleep(1)
         let pause = app.buttons["Pause"]
         XCTAssertTrue(pause.waitForExistence(timeout: 20))
-        sleep(4)
-        // The panel has taken the place of the search field and the button.
-        XCTAssertFalse(app.buttons["Search"].isHittable)
+        sleep(2)
+        // The panel has taken the place of the tabs and the button.
+        XCTAssertFalse(app.buttons["Search"].isEnabled)
         XCTAssertFalse(app.buttons["Start Recording"].isHittable)
         pause.tap()
         XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
@@ -60,7 +65,7 @@ final class RecordingUITests: XCTestCase {
         XCTAssertTrue(page.waitForExistence(timeout: 5))
         page.tap()
         page.typeText("Ask Tom about the copy")
-        // Without the keyboard, the drawer has room for words on its buttons.
+        // Without the keyboard, Stop is as large as Record was.
         app.buttons["Hide Keyboard"].tap()
         sleep(1)
         inFront("Pause").tap()
@@ -75,9 +80,8 @@ final class RecordingUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Start Recording"].isHittable)
         XCTAssertTrue(app.buttons["Search"].isHittable)
         row.tap()
-        XCTAssertTrue(app.staticTexts["Summary"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Open questions"].exists)
-        XCTAssertFalse(app.staticTexts["Action items"].exists)
+        XCTAssertTrue(app.staticTexts["Open questions"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Action items"].exists)
         XCTAssertTrue(app.staticTexts["Ask Tom about the copy"].exists)
         app.buttons["Transcript"].tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'start with onboarding'")).firstMatch.waitForExistence(timeout: 5))
@@ -124,10 +128,56 @@ final class RecordingUITests: XCTestCase {
         XCTAssertTrue(meeting("Weekly Product Sync").exists)
     }
 
+    // The box stays ticked in the notes, because it is in the file.
+    func testTickingATask() {
+        launch()
+        let task = app.buttons["Set up the test (Tom)"].firstMatch
+        XCTAssertTrue(task.waitForExistence(timeout: 20))
+        XCTAssertEqual(task.value as? String, "Not done")
+        task.tap()
+        sleep(1)
+        XCTAssertEqual(task.value as? String, "Done")
+        meeting("Weekly Product Sync").tap()
+        XCTAssertTrue(app.staticTexts["Action items"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Set up the test (Tom)' AND value == 'Done'")).firstMatch.exists)
+    }
+
+    func testListening() {
+        launch()
+        XCTAssertTrue(meeting("Weekly Product Sync").waitForExistence(timeout: 20))
+        meeting("Weekly Product Sync").tap()
+        let play = app.buttons["Play Recording"]
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
+        play.tap()
+        let pause = app.buttons["Pause Recording"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        sleep(2)
+        pause.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        let position = app.descendants(matching: .any)["Position"].firstMatch.value as? String ?? ""
+        XCTAssertFalse(position.hasPrefix("0:00"), position)
+    }
+
+    func testDays() {
+        launch()
+        XCTAssertTrue(meeting("Weekly Product Sync").waitForExistence(timeout: 20))
+        app.buttons["Days"].tap()
+        let before = app.buttons["Week Before"]
+        XCTAssertTrue(before.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Week After"].isEnabled)
+        before.tap()
+        XCTAssertTrue(app.buttons["Week After"].isEnabled)
+        app.buttons["Week After"].tap()
+        sleep(1)
+        let block = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Weekly Product Sync' AND label CONTAINS 'Product'")).allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertNotNil(block)
+        block?.tap()
+        XCTAssertTrue(app.staticTexts["Action items"].waitForExistence(timeout: 10))
+    }
+
     func testSettingsAndFolders() {
         launch()
         XCTAssertTrue(meeting("Weekly Product Sync").waitForExistence(timeout: 20))
-        app.buttons["Folders"].tap()
         app.buttons["Hiring"].tap()
         XCTAssertTrue(meeting("Interview Debrief").waitForExistence(timeout: 5))
         XCTAssertFalse(meeting("Weekly Product Sync").exists)

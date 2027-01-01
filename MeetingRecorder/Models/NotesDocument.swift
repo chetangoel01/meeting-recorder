@@ -41,7 +41,7 @@ struct NotesDocument: Equatable, Sendable {
     }
 
     // The notes to read, without the list of things to do: neither the section
-    // that has them nor a box anywhere else. The iPhone shows notes this way.
+    // that has them nor a box anywhere else. For the line a list shows of them.
     var withoutActionItems: NotesDocument {
         var kept: [Block] = []
         var isInActionItems = false
@@ -319,10 +319,9 @@ extension NotesDocument {
 extension TranscriptRecord {
     // What Share sends. A message has no subject, so the text itself says
     // which meeting it is about.
-    func sharedText(notes: Bool, actionItems: Bool = true) -> String {
-        let document = NotesDocument(markdown: readableNotes)
+    func sharedText(notes: Bool) -> String {
         let words = notes && !readableNotes.isEmpty
-            ? (actionItems ? document : document.withoutActionItems).plainText
+            ? NotesDocument(markdown: readableNotes).plainText
             : TranscriptDocument(markdown: text).plainText
         return "\(title)\n\(startedAt.formatted(date: .long, time: .shortened))\n\n\(words)"
     }

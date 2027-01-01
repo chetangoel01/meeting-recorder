@@ -1,23 +1,24 @@
 import SwiftUI
 
-// The running recording, opened: a page to write on, above the same panel.
+// The running recording, opened: how long, how loud, and a page to write on.
 struct RecordingView: View {
     @Bindable var model: PhoneModel
     // What the page showed last. It keeps that while it slides away, although
     // the recording and its notes have already gone into the list.
-    @State private var last = (name: String?.none, startedAt: Date?.none, notes: "")
-    // It opens with the keyboard, so the drawer starts out small.
-    @State private var hasTyped = false
+    @State private var last = (state: RecorderState.starting, notes: "")
     @FocusState private var isTyping: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let isOver = model.recorderState == .idle
+        let face = RecordingFace(model: model, state: isOver ? last.state : model.recorderState)
 
         NavigationStack {
-            page(isOver: isOver)
-                .navigationTitle(title)
+            page(face, isOver: isOver)
+                .background(Color.surface.ignoresSafeArea())
+                .navigationTitle(face.recording?.name ?? "New Meeting")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -35,19 +36,14 @@ struct RecordingView: View {
         .onChange(of: model.ownNotes, initial: true) {
             if model.recorderState != .idle { last.notes = model.ownNotes }
         }
-        .onChange(of: model.activeRecording?.session.startedAt, initial: true) {
-            guard let recording = model.activeRecording else { return }
-            last.name = recording.name
-            last.startedAt = recording.session.startedAt
+        .onChange(of: model.recorderState, initial: true) { _, state in
+            if state != .idle { last.state = state }
         }
-        .onChange(of: isTyping) { if isTyping { hasTyped = true } }
     }
 
-    private var title: String { model.activeRecording?.name ?? last.name ?? "New Meeting" }
-
-    // Large text leaves no room for a title of its own and a drawer.
+    // Large text leaves no room for more than the notes and the panel.
     @ViewBuilder
-    private func page(isOver: Bool) -> some View {
+    private func page(_ face: RecordingFace, isOver: Bool) -> some View {
         let editor = OwnNotesEditor(text: isOver ? .constant(last.notes) : $model.ownNotes, isTyping: $isTyping)
             // What is typed after Stop would reach nobody.
             .disabled(model.activeRecording == nil)
@@ -55,24 +51,23 @@ struct RecordingView: View {
         if typeSize.isAccessibilitySize {
             editor.recordingPanel(of: model, opensNotes: false)
         } else {
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(title)
-                        .pageTitle()
-                        .lineLimit(2)
-                    if let startedAt = last.startedAt {
-                        Text("Started at \(startedAt.formatted(date: .omitted, time: .shortened))")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
+            VStack(alignment: .leading, spacing: 0) {
+                if !isTyping {
+                    RecordingStage(face: face)
+                        .padding(.top, 26)
+                        .padding(.bottom, 24)
+                        .transition(.opacity)
+                    Divider()
+                        .padding(.horizontal, 20)
+                        .transition(.opacity)
                 }
-                .padding(.horizontal, 20)
                 editor
+                    .padding(.top, 8)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                RecordingDrawer(model: model, isCompact: isTyping || !hasTyped)
+                RecordingControls(face: face, isCompact: isTyping)
             }
-            .toolbar(removing: .title)
+            .animation(.recording(reduceMotion: reduceMotion), value: isTyping)
         }
     }
 }
@@ -103,7 +98,10 @@ struct OwnNotesSheet: View {
                 }
         }
         .interactiveDismissDisabled(text != (record.ownNotes ?? ""))
-        .onAppear { text = record.ownNotes ?? "" }
+        .onAppear {
+            text = record.ownNotes ?? ""
+            isTyping = true
+        }
     }
 }
 
@@ -132,7 +130,7 @@ private struct OwnNotesEditor: View {
                         .accessibilityHidden(true)
                 }
             }
+            .scrollContentBackground(.hidden)
             .padding(.horizontal, 15)
-            .onAppear { isTyping.wrappedValue = true }
     }
 }

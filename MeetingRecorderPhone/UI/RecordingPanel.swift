@@ -4,14 +4,20 @@ extension View {
     // The running recording, at the bottom of a screen. Every screen of the
     // stack adds it itself: around the whole stack it would cover their bars.
     func recordingPanel(of model: PhoneModel, opensNotes: Bool = true) -> some View {
-        modifier(RecordingPanelBar(model: model, opensNotes: opensNotes, search: nil))
+        modifier(RecordingPanelBar(model: model, opensNotes: opensNotes, home: nil))
     }
 
-    // On the list, the red button and search are there until something is
-    // recorded. The search field takes their place while someone searches.
-    func recordingPanel(of model: PhoneModel, search: ListSearch) -> some View {
-        modifier(RecordingPanelBar(model: model, opensNotes: true, search: search))
+    // On the first screen, the red button and the two tabs are there until
+    // something is recorded. The search field takes their place while someone
+    // searches.
+    func recordingPanel(of model: PhoneModel, tab: Binding<HomeTab>, search: ListSearch) -> some View {
+        modifier(RecordingPanelBar(model: model, opensNotes: true, home: HomeBar(tab: tab, search: search)))
     }
+}
+
+private struct HomeBar {
+    @Binding var tab: HomeTab
+    let search: ListSearch
 }
 
 struct ListSearch {
@@ -37,7 +43,7 @@ extension Animation {
 private struct RecordingPanelBar: ViewModifier {
     let model: PhoneModel
     let opensNotes: Bool
-    let search: ListSearch?
+    let home: HomeBar?
     // Nil until something changes on this screen.
     @State private var changed: RecorderState?
     @State private var opened: Bool?
@@ -50,22 +56,29 @@ private struct RecordingPanelBar: ViewModifier {
     private var shown: RecorderState { changed ?? model.recorderState }
     private var isOpen: Bool { opened ?? (shown != .idle) }
     // Whether the panel grows out of the button. It fades in otherwise.
-    private var grows: Bool { search != nil && !reduceMotion && !replacesSearch }
+    private var grows: Bool { home != nil && !reduceMotion && !replacesSearch }
 
     func body(content: Content) -> some View {
-        let isSearching = search?.isOpen == true
+        let isSearching = home?.search.isOpen == true
+        // Nothing but the tabs has a bar behind it.
+        let showsTabs = !isOpen && !isSearching
 
         content
             .safeAreaBar(edge: .bottom) {
-                if shown != .idle || search != nil {
+                if shown != .idle || home != nil {
                     ZStack(alignment: .bottom) {
-                        if let search {
+                        if let home {
+                            TabButtons(tab: home.$tab)
+                                .modifier(Fade(amount: showsTabs ? 1 : 0))
+                                .allowsHitTesting(showsTabs)
+                                .accessibilityHidden(!showsTabs)
                             // Always there. A field that is taken away takes
-                            // its keyboard with it in one frame.
-                            SearchBar(search: search, isOpen: isSearching)
-                                .modifier(Fade(amount: isOpen ? 0 : 1))
-                                .allowsHitTesting(shown == .idle)
-                                .accessibilityHidden(shown != .idle)
+                            // its keyboard with it in one frame. Never quite
+                            // gone, or its text slides in from the side.
+                            SearchBar(search: home.search)
+                                .modifier(Fade(amount: isSearching && !isOpen ? 1 : 0.002))
+                                .allowsHitTesting(isSearching && shown == .idle)
+                                .accessibilityHidden(!isSearching || shown != .idle)
                             if !isSearching {
                                 startButton
                                     .transition(.opacity)
@@ -148,110 +161,91 @@ private struct Fade: ViewModifier, Animatable {
     }
 }
 
+// Beside the red button, which hangs a little over the edge of the bar.
+private struct TabButtons: View {
+    @Binding var tab: HomeTab
+
+    var body: some View {
+        HStack {
+            button("Meetings", "list.bullet", .meetings)
+            Spacer(minLength: RecordCircle.side)
+            button("Days", "calendar", .days)
+        }
+        .padding(.horizontal, 30)
+        .frame(height: RecordCircle.side)
+        .offset(y: RecordCircle.drop)
+        .padding(.bottom, 4)
+        .background(alignment: .top) {
+            Color.card
+                .overlay(alignment: .top) { Color(.separator).frame(height: 0.5) }
+                .padding(.top, 15)
+                .ignoresSafeArea(edges: .bottom)
+        }
+        // Beside the button there is no room for larger words.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+
+    private func button(_ title: String, _ symbol: String, _ tab: HomeTab) -> some View {
+        let isSelected = self.tab == tab
+        return Button { self.tab = tab } label: {
+            VStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.system(size: 21, weight: .medium))
+                    .frame(height: 25)
+                Text(title)
+                    .font(.caption2.weight(.medium))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .foregroundStyle(isSelected ? .primary : .secondary)
+            .frame(width: 84, height: 54)
+            .contentShape(.rect)
+        }
+        .buttonStyle(PressedStyle())
+        .animation(.easeOut(duration: 0.15), value: isSelected)
+        .padding(.top, 14)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer { Label(title, systemImage: symbol) }
+    }
+}
+
 // Ours and not the system's field: that one needs a bar of its own at the
-// bottom, or it moves up under the title while it isn't used. Closed, it is the
-// round search button.
+// bottom, or it moves up under the title while it isn't used.
 private struct SearchBar: View {
     let search: ListSearch
-    let isOpen: Bool
     @FocusState private var isFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            Group {
-                if reduceMotion {
-                    FieldGlass(width: 0).modifier(Fade(amount: isOpen ? 0 : 1))
-                    FieldGlass(width: 1).modifier(Fade(amount: isOpen ? 1 : 0))
-                } else {
-                    FieldGlass(width: isOpen ? 1 : 0)
-                }
+        HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("Search", text: search.$text)
+                    .focused($isFocused)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .accessibilityAddTraits(.isSearchField)
+                    .accessibilityIdentifier("searchField")
             }
-            .padding(.trailing, 58)
-            // One flat piece, apart from the glass that grows, and never quite
-            // gone. Or the text and the button slide in from the side when
-            // the field closes, or opens again soon after.
-            fieldAndClose
-                .compositingGroup()
-                .modifier(Fade(amount: isOpen ? 1 : 0.002))
-                .allowsHitTesting(isOpen)
-                .accessibilityHidden(!isOpen)
-            magnifier
+            .padding(.horizontal, 16)
+            .frame(minHeight: 48)
+            .glassEffect(.regular, in: .rect(cornerRadius: 24))
+            .contentShape(.rect)
+            .onTapGesture { isFocused = true }
+            GlassButton(title: "Close", symbol: "xmark") {
+                search.close(reduceMotion: reduceMotion)
+            }
         }
-        .frame(height: 48)
         // As high as the red button's bar, so the list stays where it is.
         .frame(minHeight: RecordCircle.side)
         .padding(.horizontal, 20)
         .offset(y: RecordCircle.drop)
         .padding(.bottom, 4)
         // The keyboard comes and goes with the field, and carries the bar.
-        .onChange(of: isOpen) { isFocused = isOpen }
+        .onChange(of: search.isOpen) { isFocused = search.isOpen }
     }
-
-    private var fieldAndClose: some View {
-        HStack(spacing: 10) {
-            field
-            GlassButton(title: "Close", symbol: "xmark") {
-                search.close(reduceMotion: reduceMotion)
-            }
-        }
-    }
-
-    private var field: some View {
-        TextField("Search", text: search.$text)
-            .focused($isFocused)
-            .autocorrectionDisabled()
-            .submitLabel(.search)
-            .accessibilityAddTraits(.isSearchField)
-            .accessibilityIdentifier("searchField")
-            .padding(.leading, 48)
-            .padding(.trailing, 16)
-            .frame(minHeight: 48)
-            .contentShape(.rect)
-            .onTapGesture { isFocused = true }
-    }
-
-    private var magnifier: some View {
-        Button { isOpen ? isFocused = true : open() } label: {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(isOpen ? .secondary : .primary)
-                .scaleEffect(isOpen && !reduceMotion ? 0.85 : 1)
-                .frame(width: 48, height: 48)
-                .contentShape(.circle)
-        }
-        .buttonStyle(PressedStyle())
-        .accessibilityLabel("Search")
-        .accessibilityShowsLargeContentViewer { Label("Search", systemImage: "magnifyingglass") }
-        .accessibilityHidden(isOpen)
-    }
-
-    private func open() {
-        withAnimation(.recording(reduceMotion: reduceMotion)) { search.isOpen = true }
-    }
-}
-
-// Round behind the symbol, and as wide as the field while it's open. Its size
-// is worked out in every frame, so it keeps up with what fades above it.
-private struct FieldGlass: View, Animatable {
-    // From the round button, 0, to the whole field, 1.
-    nonisolated var width: Double
-
-    nonisolated var animatableData: Double {
-        get { width }
-        set { width = newValue }
-    }
-
-    var body: some View {
-        GeometryReader { field in
-            Color.clear
-                .glassEffect(.regular, in: .rect(cornerRadius: 24))
-                .frame(width: size(field.size.width), height: size(field.size.height))
-                .frame(maxHeight: .infinity)
-        }
-    }
-
-    private func size(_ whole: CGFloat) -> CGFloat { 48 + (whole - 48) * width }
 }
 
 private struct GlassButton: View {
@@ -431,109 +425,24 @@ private extension RecorderState {
     }
 }
 
-// Below the page with the notes: the same recording with room for words. The
-// keyboard takes that room, and the buttons move beside the time.
-struct RecordingDrawer: View {
+// What the page of the running recording shows of it. The page decides which
+// state that is, because it keeps the last one while it slides away.
+struct RecordingFace {
     let model: PhoneModel
-    let isCompact: Bool
-    // The page slides away with what it showed last.
-    @State private var last = RecorderState.starting
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let state: RecorderState
 
-    private var state: RecorderState { model.recorderState == .idle ? last : model.recorderState }
-    private var recording: ActiveRecording? { state.shownRecording }
-    private var isOn: Bool { state.isRunning && recording?.pause == nil }
+    var recording: ActiveRecording? { state.shownRecording }
+    var pause: ActiveRecording.Pause? { recording?.pause }
+    var isRunning: Bool { state.isRunning }
+    var isOn: Bool { isRunning && pause == nil }
 
-    var body: some View {
-        VStack(spacing: 18) {
-            HStack(spacing: 14) {
-                time
-                Spacer(minLength: 0)
-                LevelMeter(level: model.recorder.level, isOn: isOn, bars: 24)
-                    .frame(width: isCompact ? 74.5 : 129.5, alignment: .trailing)
-                    .clipped()
-                if isCompact {
-                    HStack(spacing: 10) {
-                        RoundButton(title: pauseTitle, symbol: pauseSymbol, action: pauseOrResume)
-                            .buttonStyle(.bordered)
-                            .tint(.primary)
-                        RoundButton(title: "Stop", symbol: "stop.fill", action: model.stopRecording)
-                            .buttonStyle(.borderedProminent)
-                            .tint(.red)
-                    }
-                    .transition(.opacity)
-                }
-            }
-            if !isCompact {
-                HStack(spacing: 10) {
-                    Button { Task { await pauseOrResume() } } label: {
-                        Label(pauseTitle, systemImage: pauseSymbol)
-                            .contentTransition(.symbolEffect(.replace))
-                    }
-                    .buttonStyle(PillStyle(kind: .quiet, fillsWidth: true))
-                    Button { Task { await model.stopRecording() } } label: {
-                        Label("Stop", systemImage: "stop.fill")
-                    }
-                    .buttonStyle(PillStyle(kind: .stop, fillsWidth: true))
-                }
-                .transition(.opacity)
-            }
-        }
-        // Starting and saving take a moment. Greyed out, the buttons would
-        // only flicker.
-        .allowsHitTesting(state.isRunning)
-        .animation(.smooth(duration: 0.25), value: recording?.pause)
-        .animation(.recording(reduceMotion: reduceMotion), value: isCompact)
-        .padding(.horizontal, 20)
-        .padding(.top, 18)
-        .padding(.bottom, isCompact ? 12 : 8)
-        .background {
-            RaisedSurface(outline: .rect(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous))
-                // Its lower edge is never seen, also not above the keyboard.
-                .padding(.horizontal, -1)
-                .padding(.bottom, -2)
-                .ignoresSafeArea(edges: .bottom)
-        }
-        .onChange(of: model.recorderState, initial: true) { _, state in
-            if state != .idle { last = state }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Recording")
-    }
-
-    private var time: some View {
-        TimelineView(.periodic(from: recording?.clock.timerStart ?? .now, by: 1)) { context in
-            VStack(alignment: .leading, spacing: 2) {
-                Text(ElapsedTime.text(recording?.clock.elapsed(at: context.date) ?? 0))
-                    .font(.largeTitle.bold().monospacedDigit())
-                    .tracking(-0.9)
-                    .foregroundStyle(isOn ? .primary : .secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    if recording?.pause == .interrupted {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .accessibilityHidden(true)
-                    }
-                    Text(detail)
-                        .foregroundStyle(recording?.pause == .interrupted ? .primary : .secondary)
-                        .lineLimit(2)
-                        .contentTransition(.opacity)
-                }
-                .font(.subheadline)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var detail: String {
+    var detail: String {
         switch state {
         case .idle: ""
         case .starting: "Starting…"
         case .saving: "Saving…"
-        case let .recording(recording):
-            switch recording.pause {
+        case .recording:
+            switch pause {
             case .byUser: "Paused"
             case .interrupted: "The microphone is in use elsewhere"
             case nil: "Recording"
@@ -541,12 +450,153 @@ struct RecordingDrawer: View {
         }
     }
 
-    private var pauseTitle: String { recording?.pause == nil ? "Pause" : "Resume" }
-    private var pauseSymbol: String { recording?.pause == nil ? "pause.fill" : "record.circle" }
-
-    private func pauseOrResume() async {
-        recording?.pause == nil ? await model.pauseRecording() : await model.resumeRecording()
+    @MainActor
+    func pauseOrResume() async {
+        pause == nil ? await model.pauseRecording() : await model.resumeRecording()
     }
+}
+
+// The time as large as it goes, and below it what the microphone hears, from
+// one edge of the screen to the other.
+struct RecordingStage: View {
+    let face: RecordingFace
+    @ScaledMetric(relativeTo: .largeTitle) private var digits = 72
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 2) {
+                RecordingTime(face: face, font: .system(size: min(digits, 92), weight: .bold), tracking: -3)
+                RecordingDetail(face: face)
+            }
+            .accessibilityElement(children: .combine)
+            .padding(.horizontal, 20)
+            // More than the widest iPhone shows. The latest are on the right.
+            LevelMeter(level: face.model.recorder.level, isOn: face.isOn, bars: 84, height: 104)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                .clipped()
+        }
+        .animation(.smooth(duration: 0.25), value: face.pause)
+    }
+}
+
+private struct RecordingTime: View {
+    let face: RecordingFace
+    let font: Font
+    let tracking: CGFloat
+
+    var body: some View {
+        TimelineView(.periodic(from: face.recording?.clock.timerStart ?? .now, by: 1)) { context in
+            Text(ElapsedTime.text(face.recording?.clock.elapsed(at: context.date) ?? 0))
+                .font(font.monospacedDigit())
+                .tracking(tracking)
+                .foregroundStyle(face.isOn ? .primary : .secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+        }
+    }
+}
+
+private struct RecordingDetail: View {
+    let face: RecordingFace
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            if face.pause == .interrupted {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+            }
+            Text(face.detail)
+                .foregroundStyle(face.pause == .interrupted ? .primary : .secondary)
+                .lineLimit(2)
+                .contentTransition(.opacity)
+        }
+        .font(.subheadline)
+    }
+}
+
+// At the bottom of the page. Stop is where Record was, and as large. The
+// keyboard takes that room, and then all of it is one row above the keys.
+struct RecordingControls: View {
+    let face: RecordingFace
+    let isCompact: Bool
+
+    var body: some View {
+        Group {
+            if isCompact { row } else { large }
+        }
+        // Starting and saving take a moment. Greyed out, the buttons would
+        // only flicker.
+        .allowsHitTesting(face.isRunning)
+        .animation(.smooth(duration: 0.25), value: face.pause)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Recording")
+    }
+
+    private var large: some View {
+        ZStack {
+            Button { Task { await face.model.stopRecording() } } label: {
+                Circle()
+                    .strokeBorder(.red, lineWidth: 3)
+                    .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.red).frame(width: 30, height: 30) }
+                    .frame(width: RecordCircle.side, height: RecordCircle.side)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(PressedStyle())
+            .accessibilityLabel("Stop")
+            .accessibilityShowsLargeContentViewer { Label("Stop", systemImage: "stop.fill") }
+            HStack {
+                Button { Task { await face.pauseOrResume() } } label: {
+                    Image(systemName: pauseSymbol)
+                        .font(.system(size: 20, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 54, height: 54)
+                        .background(.fill.tertiary, in: .circle)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(PressedStyle())
+                .accessibilityLabel(pauseTitle)
+                .accessibilityShowsLargeContentViewer { Label(pauseTitle, systemImage: pauseSymbol) }
+                Spacer()
+            }
+            .padding(.horizontal, 44)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 10)
+        .offset(y: RecordCircle.drop)
+        .padding(.bottom, 4)
+        .background(Color.surface.ignoresSafeArea(edges: .bottom))
+    }
+
+    private var row: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                RecordingTime(face: face, font: .title2.weight(.semibold), tracking: -0.4)
+                RecordingDetail(face: face)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            LevelMeter(level: face.model.recorder.level, isOn: face.isOn)
+            HStack(spacing: 10) {
+                RoundButton(title: pauseTitle, symbol: pauseSymbol, action: face.pauseOrResume)
+                    .buttonStyle(.bordered)
+                    .tint(.primary)
+                RoundButton(title: "Stop", symbol: "stop.fill", action: face.model.stopRecording)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .background {
+            Color.surface
+                .overlay(alignment: .top) { Color(.separator).frame(height: 0.5) }
+                .ignoresSafeArea(edges: .bottom)
+        }
+    }
+
+    private var pauseTitle: String { face.pause == nil ? "Pause" : "Resume" }
+    private var pauseSymbol: String { face.pause == nil ? "pause.fill" : "record.circle" }
 }
 
 // Every symbol gets the same room, so the button keeps its size when its
@@ -575,25 +625,36 @@ private struct RoundButton: View {
 private struct LevelMeter: View {
     let level: @MainActor () async -> Float
     let isOn: Bool
-    var bars = 14
+    let bars: Int
+    // Nil beside the time, where it grows with the digits.
+    let height: CGFloat?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .title2) private var unit = 1
-    @State private var levels = Self.silence
+    @State private var levels: Levels
 
-    private static let silence = Levels(values: .init(repeating: 0, count: 24))
+    init(level: @escaping @MainActor () async -> Float, isOn: Bool, bars: Int = 14, height: CGFloat? = nil) {
+        self.level = level
+        self.isOn = isOn
+        self.bars = bars
+        self.height = height
+        _levels = State(initialValue: Self.silence(bars))
+    }
+
+    private static func silence(_ bars: Int) -> Levels { Levels(values: .init(repeating: 0, count: bars)) }
 
     // Beside large digits there is only room for the latest half.
-    private var count: Int { typeSize.isAccessibilitySize ? 7 : bars }
+    private var count: Int { height == nil && typeSize.isAccessibilitySize ? 7 : bars }
 
     var body: some View {
+        let unit = height == nil ? unit : 1
         LevelBars(levels: levels, count: count, unit: unit)
             .fill(isOn ? AnyShapeStyle(.red) : AnyShapeStyle(.tertiary))
-            .frame(width: (CGFloat(count) * 5.5 - 2.5) * unit, height: 24 * unit)
+            .frame(width: (CGFloat(count) * 5.5 - 2.5) * unit, height: height ?? 24 * unit)
             .animation(isOn ? .linear(duration: 0.1) : .smooth(duration: 0.3), value: levels)
             .accessibilityHidden(true)
             .task(id: isOn && scenePhase == .active) {
-                guard isOn else { return levels = Self.silence }
+                guard isOn else { return levels = Self.silence(bars) }
                 // A long recording mostly runs with the screen off.
                 while scenePhase == .active, !Task.isCancelled {
                     let latest = await level()
@@ -619,7 +680,8 @@ private struct LevelBars: Shape {
     nonisolated func path(in rect: CGRect) -> Path {
         var path = Path()
         for (index, level) in levels.values.suffix(count).enumerated() {
-            let height = (3 + CGFloat(level) * 21) * unit
+            let least = 3 * unit
+            let height = least + CGFloat(level) * (rect.height - least)
             let bar = CGRect(x: CGFloat(index) * 5.5 * unit, y: rect.midY - height / 2, width: 3 * unit, height: height)
             path.addRoundedRect(in: bar, cornerSize: CGSize(width: 1.5 * unit, height: 1.5 * unit))
         }

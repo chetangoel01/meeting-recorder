@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 // One meeting: its notes and transcript, or why it isn't finished.
@@ -11,6 +12,7 @@ struct MeetingView: View {
     @State private var hasOpenedTranscript = false
     @State private var showsDetails = false
     @State private var editsNotes = false
+    @State private var player = RecordingPlayer()
 
     private enum Tab: String, CaseIterable {
         case notes = "Notes"
@@ -46,6 +48,24 @@ struct MeetingView: View {
             }
         }
         .recordingPanel(of: model)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // A recording has the sound and this place for itself.
+            if player.isReady, model.recorderState == .idle {
+                PlayerBar(player: player, recorder: model.recorder)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: player.isReady)
+        .task(id: record?.audioURL) {
+            if let audio = record?.audioURL { await player.load(audio) }
+        }
+        .onChange(of: model.recorderState == .idle) { _, isIdle in
+            if !isIdle { player.pause() }
+        }
+        // A call, or another app that plays something.
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main)) { _ in
+            player.pause()
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let record {
@@ -60,7 +80,7 @@ struct MeetingView: View {
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     ShareLink(
-                        item: record.sharedText(notes: tabInFront == .notes, actionItems: false),
+                        item: record.sharedText(notes: tabInFront == .notes),
                         subject: Text(record.title)
                     )
                     let isCopied = model.copied == id
@@ -82,7 +102,10 @@ struct MeetingView: View {
             model.meetingInFront = id
             model.markSeen(id)
         }
-        .onDisappear { if model.meetingInFront == id { model.meetingInFront = nil } }
+        .onDisappear {
+            if model.meetingInFront == id { model.meetingInFront = nil }
+            player.pause()
+        }
     }
 
     private func hasNotes(_ record: TranscriptRecord) -> Bool {
@@ -108,10 +131,11 @@ struct MeetingView: View {
                     heading(
                         job?.title ?? record?.title ?? "",
                         [
-                            (record?.startedAt ?? job?.session.startedAt)?.formatted(date: .abbreviated, time: .shortened),
-                            record.flatMap { MeetingLength.text($0.duration) },
                             record?.folder,
-                        ].compactMap { $0 }.joined(separator: " · ")
+                            (record?.startedAt ?? job?.session.startedAt).map(Self.when),
+                            record.flatMap { MeetingLength.text($0.duration) },
+                        ].compactMap { $0 }.joined(separator: " · "),
+                        dot: record?.folder.map { FolderLook($0, among: model.folders).color }
                     )
                 }
                 content()
@@ -156,7 +180,7 @@ struct MeetingView: View {
                 }
             }
         } else if record.notesState == .written {
-            PhoneNotesView(markdown: record.analysis ?? "")
+            PhoneNotesView(model: model, record: record)
         }
     }
 
@@ -193,16 +217,28 @@ struct MeetingView: View {
         }
     }
 
-    private func heading(_ title: String, _ detail: String) -> some View {
+    private static func when(_ date: Date) -> String {
+        "\(MeetingFeed.day(date)), \(date.formatted(date: .omitted, time: .shortened))"
+    }
+
+    private func heading(_ title: String, _ detail: String, dot: Color?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .pageTitle()
                 .contentTransition(.opacity)
                 .textSelection(.enabled)
-            Text(detail)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .contentTransition(.opacity)
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                if let dot {
+                    Circle()
+                        .fill(dot)
+                        .frame(width: 8, height: 8)
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
+                }
+                Text(detail)
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
+            }
+            .font(.subheadline)
         }
     }
 
@@ -246,7 +282,7 @@ private struct StatusCard<Content: View>: View {
     }
 }
 
-// Below the card, a fine line separates what belongs together.
+// A fine line separates what belongs together.
 private struct PlainSection<Content: View>: View {
     var hasLine = true
     @ViewBuilder let content: Content
@@ -264,24 +300,54 @@ private struct PlainSection<Content: View>: View {
 // MARK: - Text
 
 private struct PhoneNotesView: View {
-    let markdown: String
+    let model: PhoneModel
+    let record: TranscriptRecord
 
     var body: some View {
-        let sections = Self.sections(of: NotesDocument(markdown: markdown).withoutActionItems.blocks)
+        let sections = Self.ordered(Self.sections(of: NotesDocument(markdown: record.analysis ?? "").blocks))
 
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 20) {
             ForEach(Array(sections.enumerated()), id: \.offset) { index, blocks in
-                // The first one is the summary, and often all that is read.
+                // The first one is what the meeting was about. It is read first
+                // and needs no name.
                 if index == 0 {
-                    rows(blocks, isSummary: true)
-                        .padding(18)
-                        .raised()
+                    lead(blocks)
                 } else {
-                    PlainSection(hasLine: index > 1) { rows(blocks, isSummary: false) }
+                    PlainSection { rows(blocks) }
                 }
             }
         }
         .textSelection(.enabled)
+    }
+
+    private func lead(_ blocks: [NotesDocument.Block]) -> some View {
+        var blocks = blocks
+        if case let .heading(text) = blocks.first, blocks.count > 1, text.lowercased() == "summary" { blocks.removeFirst() }
+        return VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                if index == 0, case let .paragraph(text) = block {
+                    line(text).font(.title3)
+                } else {
+                    row(block)
+                }
+            }
+        }
+    }
+
+    // What is to be done and what is still open come right after the summary,
+    // as in the list. The file keeps its own order.
+    private static func ordered(_ sections: [[NotesDocument.Block]]) -> [[NotesDocument.Block]] {
+        guard let first = sections.first else { return [] }
+        let rest = sections.dropFirst()
+        func rank(_ blocks: [NotesDocument.Block]) -> Int {
+            if blocks.contains(where: { if case .task = $0 { true } else { false } }) { return 0 }
+            return isAboutQuestions(blocks) ? 1 : 2
+        }
+        return [first] + (0...2).flatMap { place in rest.filter { rank($0) == place } }
+    }
+
+    private static func isAboutQuestions(_ blocks: [NotesDocument.Block]) -> Bool {
+        if case let .heading(text) = blocks.first { MeetingDigest.isAboutQuestions(text) } else { false }
     }
 
     // Each starts with its heading.
@@ -297,21 +363,26 @@ private struct PhoneNotesView: View {
         }
     }
 
-    private func rows(_ blocks: [NotesDocument.Block], isSummary: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func rows(_ blocks: [NotesDocument.Block]) -> some View {
+        let areQuestions = Self.isAboutQuestions(blocks)
+        return VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                row(block, isSummary: isSummary)
+                if areQuestions, case let .bullet(text, 0) = block {
+                    QuestionRow(text: InlineMarkdown.plain(text))
+                        .padding(.vertical, -6)
+                } else {
+                    row(block)
+                }
             }
         }
     }
 
     @ViewBuilder
-    private func row(_ block: NotesDocument.Block, isSummary: Bool) -> some View {
+    private func row(_ block: NotesDocument.Block) -> some View {
         switch block {
         case let .heading(text):
             Text(inline(text))
-                .font(isSummary ? .subheadline.weight(.medium) : .headline)
-                .foregroundStyle(isSummary ? .secondary : .primary)
+                .font(.headline)
                 .accessibilityAddTraits(.isHeader)
         case let .paragraph(text):
             line(text)
@@ -330,9 +401,10 @@ private struct PhoneNotesView: View {
                 }
         case let .table(table):
             rows(of: table)
-        // Things to do are for the Mac.
-        case .task:
-            EmptyView()
+        case let .task(task, level):
+            TaskRow(model: model, record: record, task: task)
+                .padding(.vertical, -6)
+                .padding(.leading, CGFloat(level) * 18)
         }
     }
 
@@ -432,6 +504,70 @@ private struct PhoneTranscriptView: View {
             }
         }
         .textSelection(.enabled)
+    }
+}
+
+// MARK: - Listening
+
+// At the bottom of a meeting whose sound was kept.
+private struct PlayerBar: View {
+    let player: RecordingPlayer
+    let recorder: PhoneRecorder
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(spacing: 13) {
+            Button { player.isPlaying ? player.pause() : player.play(with: recorder) } label: {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 20, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                    .foregroundStyle(Color(.systemBackground))
+                    .frame(width: 48, height: 48)
+                    .background(.primary, in: .circle)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(PressedStyle())
+            .accessibilityLabel(player.isPlaying ? "Pause Recording" : "Play Recording")
+            TimelineView(.periodic(from: .now, by: player.isPlaying ? 0.1 : 3600)) { _ in
+                let time = player.time
+                HStack(spacing: 13) {
+                    bars(until: time / player.duration)
+                    Text(ElapsedTime.text(time > 0 ? time : player.duration))
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 18)
+        .frame(height: 72)
+        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 4)
+    }
+
+    private func bars(until fraction: Double) -> some View {
+        GeometryReader { space in
+            HStack(spacing: 2) {
+                ForEach(Array(player.levels.enumerated()), id: \.offset) { index, level in
+                    Capsule()
+                        .fill(.primary.opacity(Double(index) < fraction * Double(player.levels.count) ? 1 : 0.22))
+                        .frame(height: 4 + CGFloat(level) * 30)
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(.rect)
+            .gesture(DragGesture(minimumDistance: 0).onChanged { player.seek(to: $0.location.x / space.size.width) })
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Position")
+        .accessibilityValue("\(ElapsedTime.text(player.time)) of \(ElapsedTime.text(player.duration))")
+        .accessibilityAdjustableAction { direction in
+            let step = 15 / player.duration
+            player.seek(to: player.time / player.duration + (direction == .increment ? step : -step))
+        }
     }
 }
 
