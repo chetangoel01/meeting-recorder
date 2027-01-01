@@ -220,7 +220,7 @@ private struct MeetingRows: View {
 
     var body: some View {
         let list = MeetingList(records: model.transcripts, queue: model.queue, scope: scope, search: search)
-        let feed = MeetingFeed(list.groups.flatMap(\.records), singlesOutLatest: false)
+        let feed = MeetingFeed(list.records)
 
         List {
             if !list.needsAttention.isEmpty {

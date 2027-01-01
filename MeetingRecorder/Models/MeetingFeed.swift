@@ -1,27 +1,20 @@
 import Foundation
 
-// The finished meetings the way the iPhone shows them: the latest on its own,
-// and the others by week, then by month.
+// The finished meetings the way both apps show them: by week, then by month.
 struct MeetingFeed {
     struct Group: Identifiable, Equatable {
         let title: String
         let records: [TranscriptRecord]
         var id: String { title }
-
-        // "8 meetings, 5 h 15 min".
-        var extent: String { MeetingFeed.extent(of: records) }
     }
 
-    let latest: TranscriptRecord?
     let groups: [Group]
 
-    // What a search finds is all worth the same, so nothing stands out there.
-    init(_ records: [TranscriptRecord], singlesOutLatest: Bool, now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) {
-        latest = singlesOutLatest ? records.first : nil
+    init(_ records: [TranscriptRecord], now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) {
         var groups: [Group] = []
         var title = ""
         var members: [TranscriptRecord] = []
-        for record in records.dropFirst(latest == nil ? 0 : 1) {
+        for record in records {
             let week = Self.title(for: record.startedAt, now: now, calendar: calendar, locale: locale)
             if week != title {
                 if !members.isEmpty { groups.append(Group(title: title, records: members)) }
@@ -34,6 +27,7 @@ struct MeetingFeed {
         self.groups = groups
     }
 
+    // "8 meetings, 5 h 15 min".
     static func extent(of records: [TranscriptRecord]) -> String {
         let count = records.count == 1 ? "1 meeting" : "\(records.count) meetings"
         return [count, MeetingLength.text(records.reduce(0) { $0 + $1.duration })].compactMap { $0 }.joined(separator: ", ")
@@ -47,6 +41,11 @@ struct MeetingFeed {
         }
         let month = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).month(.wide)
         return date.formatted(isClear(date, now: now) ? month : month.year())
+    }
+
+    // "Yesterday · 45 min".
+    static func when(_ record: TranscriptRecord) -> String {
+        [day(record.startedAt), MeetingLength.text(record.duration)].compactMap { $0 }.joined(separator: " · ")
     }
 
     // "Today", "Yesterday", "Wed" or "Dec 3".
@@ -69,36 +68,32 @@ struct MeetingFeed {
     }
 }
 
-// What a list can say about a meeting before it is opened.
-struct MeetingDigest: Equatable {
-    let gist: String?
-    let tasks: [NotesDocument.Task]
-    let questions: [String]
-
-    var openTasks: Int { tasks.count { !$0.isDone } }
-
-    init(_ record: TranscriptRecord) {
-        gist = record.gist
-        var tasks: [NotesDocument.Task] = []
-        var questions: [String] = []
-        var isInQuestions = false
-        for block in NotesDocument(markdown: record.readableNotes).blocks {
-            switch block {
-            case let .heading(text): isInQuestions = Self.isAboutQuestions(text)
-            case let .task(task, _): tasks.append(task)
-            case let .bullet(text, level) where isInQuestions && level == 0,
-                 let .numbered(text, _, level) where isInQuestions && level == 0:
-                questions.append(InlineMarkdown.plain(text))
-            default: continue
+extension NotesDocument {
+    // Each starts with its heading. What is to be done and what is still open
+    // come right after the first. The file keeps its own order.
+    var sectionsToRead: [[Block]] {
+        let sections = blocks.reduce(into: [[Block]]()) { sections, block in
+            if case .heading = block {
+                sections.append([block])
+            } else if sections.isEmpty {
+                sections.append([block])
+            } else {
+                sections[sections.count - 1].append(block)
             }
         }
-        self.tasks = tasks
-        self.questions = questions
+        guard let first = sections.first else { return [] }
+        let rest = sections.dropFirst()
+        func rank(_ blocks: [Block]) -> Int {
+            if blocks.contains(where: { if case .task = $0 { true } else { false } }) { return 0 }
+            return Self.isAboutQuestions(blocks) ? 1 : 2
+        }
+        return [first] + (0...2).flatMap { place in rest.filter { rank($0) == place } }
     }
 
-    // The instructions for the notes can be changed, so this is a guess.
-    static func isAboutQuestions(_ heading: String) -> Bool {
-        let words = InlineMarkdown.plain(heading).lowercased()
+    static func isAboutQuestions(_ blocks: [Block]) -> Bool {
+        guard case let .heading(text) = blocks.first else { return false }
+        // The instructions for the notes can be changed, so this is a guess.
+        let words = InlineMarkdown.plain(text).lowercased()
             .trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
         return ["open questions", "open question", "questions", "unresolved questions", "still open"].contains(words)
     }

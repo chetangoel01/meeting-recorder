@@ -5,7 +5,7 @@ Meeting Recorder is a native macOS utility that notices when a call starts, reco
 <p align="center">
   <img src="docs/screenshots/notch-prompt.png" width="560" alt="Notch prompt asking to record a detected Google Meet call"><br>
   <img src="docs/screenshots/notch-recording.png" width="520" alt="Recording state with elapsed time, mic and call-audio toggles, and stop button"><br>
-  <img src="docs/screenshots/library.png" width="760" alt="Meeting Library with folders, search, and an analyzed meeting note">
+  <img src="docs/screenshots/library.png" width="760" alt="The library: folders on the left, and every meeting with its day, its length and two lines of its notes">
 </p>
 
 The app icon uses the same visual language as the overlay: a light blue waveform wrapped around a coral recording dot on a warm, friendly background. The complete macOS icon set lives in the asset catalog.
@@ -63,14 +63,18 @@ The first time you open it, a welcome window explains what the app needs and ask
 **The library**
 
 - Opens from the Dock, Finder, or Spotlight like any app, and has its icon in the Dock and its menus in the menu bar while it is open.
-- Lists what needs attention, what is in progress, and the finished meetings by day, with folders in the sidebar and full-text search across titles, transcripts, and notes.
-- Shows a meeting's notes or its transcript beside the list. Action items can be ticked, and the change is written to the note's file.
+- Opens with all meetings at a glance. Each is one row by week, with its day, its length and how its notes begin. What needs attention and what is in progress come first.
+- Has the folders in the sidebar, and searches titles, transcripts, and notes.
+- Shows an open meeting with the other meetings on the left and its transcript on the right, as far as the window is wide enough. Action items can be ticked, and the change is written to the note's file.
+- Plays a meeting whose audio was kept (**Keep Audio** in Settings). The line that is being said is marked, and a click on a line plays from there.
+- Has a card on top while something is recorded: the time, the sound, both sides to switch off and on, and room for your own notes. Each line keeps the time it was begun. They are kept word for word under **My notes**, and the summary takes them into account.
+- Shows a week of meetings at their hours under **Days**.
 - Shares and copies notes as formatted text, or copies them as Markdown.
 - Renames meetings and folders and moves meetings between folders. Deleting a folder moves its meetings to Unfiled instead of deleting them.
 - Takes a meeting that needs no transcript off the list and leaves its audio alone (**Remove and Keep Audio**). Finder shows where it is, and importing it brings the meeting back.
 - Shows the recorded time, length, source app, folder, attendees, and total OpenRouter cost of a meeting behind its Info button.
 - Imports existing meetings: an audio or video file runs through transcription and notes; a `.txt` or `.md` transcript goes straight to its notes. Import from the menu bar, the button at the bottom of the sidebar, File > Import Meeting (Cmd-O), or by dropping files onto the window.
-- Works from the keyboard: Cmd-N starts a recording, Cmd-F searches, Cmd-1 and Cmd-2 switch between notes and transcript, and Delete moves the selected meeting to the Trash.
+- Works from the keyboard: Cmd-N starts a recording, Cmd-F searches, Cmd-1 and Cmd-2 switch between Meetings and Days, the arrow keys go from meeting to meeting, Return opens one, Space plays it, Esc goes back, and Delete moves the selected meeting to the Trash.
 
 **Files**
 
@@ -133,7 +137,7 @@ A browser meeting that begins muted, or before anyone else speaks, is only notic
 
 The app never records automatically. While it records, the menu bar icon is a red waveform, and the overlay or the Live Activity shows a red light, also when it is tucked away. You are responsible for obtaining any consent required in your location and by the meeting participants.
 
-Recordings and notes stay on this Mac, except for the audio sent to OpenRouter for transcription and the transcript sent there for the notes, along with anything you typed during the meeting on the iPhone. With **Keep Notes in iCloud Drive** on, notes and transcripts are also in your iCloud Drive, which Apple encrypts end to end only with Advanced Data Protection. The audio is deleted once it is transcribed unless **Keep Audio** is on. The OpenRouter key is kept in the Keychain. Signing in uses OpenRouter's own page in your browser, and the key it returns goes straight into the Keychain.
+Recordings and notes stay on this Mac, except for the audio sent to OpenRouter for transcription and the transcript sent there for the notes, along with anything you typed during the meeting. With **Keep Notes in iCloud Drive** on, notes and transcripts are also in your iCloud Drive, which Apple encrypts end to end only with Advanced Data Protection. The audio is deleted once it is transcribed unless **Keep Audio** is on. The OpenRouter key is kept in the Keychain. Signing in uses OpenRouter's own page in your browser, and the key it returns goes straight into the Keychain.
 
 ## Reliability behavior
 

@@ -34,7 +34,7 @@ struct RecordingClockTests {
 struct PhoneRecorderTests {
     @Test(arguments: [(Float(-160), Float(0)), (-50, 0), (-30, 0.5), (-10, 1), (0, 1)])
     func levels(power: Float, level: Float) {
-        #expect(PhoneRecorder.level(ofDecibels: power) == level)
+        #expect(SoundLevel.fraction(ofDecibels: power) == level)
     }
 
     @Test func onlyRecordingsOfThisAppAreRecovered() {

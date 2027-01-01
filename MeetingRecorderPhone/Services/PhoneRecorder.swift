@@ -70,11 +70,6 @@ final class PhoneRecorder {
         await microphone.level()
     }
 
-    // Quiet rooms are around -50 dB, and speech close by reaches -15.
-    nonisolated static func level(ofDecibels power: Float) -> Float {
-        min(max((power + 50) / 40, 0), 1)
-    }
-
     @concurrent
     nonisolated static func duration(of url: URL) async -> TimeInterval {
         length(of: url)
@@ -159,7 +154,7 @@ private actor Microphone {
     func level() -> Float {
         guard let recorder, recorder.isRecording else { return 0 }
         recorder.updateMeters()
-        return PhoneRecorder.level(ofDecibels: recorder.averagePower(forChannel: 0))
+        return SoundLevel.fraction(ofDecibels: recorder.averagePower(forChannel: 0))
     }
 
     private func activateSession() throws {

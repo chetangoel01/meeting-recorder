@@ -67,10 +67,10 @@ The surface beside the camera is used during video calls in varied ambient light
 
 ## Colour
 
-System colours only, with `.primary` and `.secondary` for text.
+System colours, with `.primary` and `.secondary` for text. Folders have a palette of their own (`FolderLook`), the same in both apps, that is seen in Days and above a meeting's notes.
 
 - Red: capturing right now, and the buttons that stop it.
-- Accent colour: the one affirmative action, and what is selected.
+- Accent colour: the one affirmative action and the line that is being played. A selected meeting is only a little darker than the page.
 - Green: saved.
 - Yellow beside the camera, orange in windows: something the user should know.
 
@@ -82,7 +82,7 @@ The app icon is deliberately lighter than the overlay: one continuous sky-blue w
 
 ## Typography
 
-System text styles everywhere, so accessibility settings remain effective. The overlay uses `.callout` and `.subheadline`, semibold for what is going on and regular for the detail, and never less than `.caption`. Times use monospaced digits and read the way the Clock app writes them: 9:41, 1:02:05.
+System text styles in the overlay, the menu and Settings. The library is read more than it is operated, so its text is a step larger than macOS makes it: 14 pt in rows, 15 pt in notes, 17 pt for the summary. The overlay uses `.callout` and `.subheadline`, semibold for what is going on and regular for the detail, and never less than `.caption`. Times use monospaced digits and read the way the Clock app writes them: 9:41, 1:02:05.
 
 ## Beside the camera
 
@@ -124,6 +124,12 @@ VoiceOver speaks the moments that need an answer, because the panel never takes 
 ## Windows
 
 - **Library**: opening the app opens it. While it is open the app is one like any other, with its icon in the Dock and its menus in the menu bar. At login only the menu bar icon appears.
+  - **The feed** has all meetings at a glance (`MeetingFeed`), as one kind of row, the same as on the iPhone: the title, the day and the length, and two lines of how the notes begin. No cards, icons, counts or things to do, because each of them takes a look away from the meetings. What is to be done and still open is inside a meeting. The lines don't get longer than can be read well, however wide the window is.
+  - **An open meeting** takes the feed's place, and Esc leads back to the row it was opened from. The list, the notes and the transcript share the width (`ReadingLayout`). Notes begin with the summary, then come what is to be done and what is still open.
+  - **The player** floats over a meeting whose audio was kept. It never plays while something is recorded, because the recording would hear it.
+  - **A recording is a card on top of the feed**, the only card there is, and never a window of its own. Its notes are kept beside the sound as they are typed, so a crash loses neither (`LiveNotebook`). Record, and then the time and Stop, are at the same place in the bar above every view.
+  - **Days** has a week (`RecordedWeek`). The weekend is there only when something was recorded on it.
+  - **The keys** go from meeting to meeting without animation (`LibraryKey`).
 - **Welcome**: shown until it has been finished. It says what each permission is for before macOS asks, and asks only when its button is pressed. Nothing is asked at launch.
 - **Settings**: General, Recording, Transcription, Notes. Each pane is as tall as its content, and the window opens on the pane where something needs doing. A permission has a check mark, or the one button that changes it.
 

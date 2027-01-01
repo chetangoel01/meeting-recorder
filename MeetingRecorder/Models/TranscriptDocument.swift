@@ -7,9 +7,17 @@ struct TranscriptDocument: Equatable, Sendable {
         let speaker: String?
         let timestamp: String?
         let text: String
+
+        var time: TimeInterval? { timestamp.flatMap(Timestamp.seconds) }
     }
 
     let blocks: [Block]
+
+    // Which block is being said at this moment of the recording. Nil before the
+    // first one and in transcripts without times.
+    static func index(at time: TimeInterval, in times: [TimeInterval?]) -> Int? {
+        times.lastIndex { $0.map { $0 <= time } ?? false }
+    }
 
     // "**Speaker** [0:00]" on its own line, or "**Speaker:** text" with the
     // utterance on the same line: anything after the name and an optional
