@@ -131,15 +131,19 @@ final class RecordingUITests: XCTestCase {
     // The box stays ticked in the notes, because it is in the file.
     func testTickingATask() {
         launch()
+        XCTAssertTrue(meeting("Weekly Product Sync").waitForExistence(timeout: 20))
+        meeting("Weekly Product Sync").tap()
         let task = app.buttons["Set up the test (Tom)"].firstMatch
-        XCTAssertTrue(task.waitForExistence(timeout: 20))
+        XCTAssertTrue(task.waitForExistence(timeout: 10))
         XCTAssertEqual(task.value as? String, "Not done")
         task.tap()
         sleep(1)
         XCTAssertEqual(task.value as? String, "Done")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        sleep(1)
         meeting("Weekly Product Sync").tap()
-        XCTAssertTrue(app.staticTexts["Action items"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Set up the test (Tom)' AND value == 'Done'")).firstMatch.exists)
+        XCTAssertTrue(task.waitForExistence(timeout: 10))
+        XCTAssertEqual(task.value as? String, "Done")
     }
 
     func testListening() {
@@ -178,6 +182,7 @@ final class RecordingUITests: XCTestCase {
     func testSettingsAndFolders() {
         launch()
         XCTAssertTrue(meeting("Weekly Product Sync").waitForExistence(timeout: 20))
+        app.buttons["folders"].tap()
         app.buttons["Hiring"].tap()
         XCTAssertTrue(meeting("Interview Debrief").waitForExistence(timeout: 5))
         XCTAssertFalse(meeting("Weekly Product Sync").exists)

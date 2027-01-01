@@ -671,3 +671,56 @@ private struct MeetingDetails: View {
         .presentationDetents([.medium, .large])
     }
 }
+
+// Something to do. The box writes into the file, so the
+// Mac has it too.
+private struct TaskRow: View {
+    let model: PhoneModel
+    let record: TranscriptRecord
+    let task: NotesDocument.Task
+    @ScaledMetric(relativeTo: .body) private var side = 21
+
+    var body: some View {
+        Button { model.setTask(task, done: !task.isDone, in: record) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 11) {
+                Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: side))
+                    .foregroundStyle(task.isDone ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                    .contentTransition(.symbolEffect(.replace))
+                Text(InlineMarkdown.plain(task.text))
+                    .foregroundStyle(task.isDone ? .secondary : .primary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 11)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .animation(.smooth(duration: 0.2), value: task.isDone)
+        .sensoryFeedback(.selection, trigger: task.isDone)
+        // The notes are being written, and the box would be gone with the old ones.
+        .disabled(model.isWritingNotes(for: record.id))
+        .accessibilityLabel(InlineMarkdown.plain(task.text))
+        .accessibilityValue(task.isDone ? "Done" : "Not done")
+        .accessibilityAddTraits(task.isDone ? .isSelected : [])
+    }
+}
+
+private struct QuestionRow: View {
+    let text: String
+    @ScaledMetric(relativeTo: .body) private var side = 21
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 11) {
+            Image(systemName: "questionmark.circle")
+                .font(.system(size: side))
+                .foregroundStyle(.orange)
+                .accessibilityLabel("Open question")
+            Text(text)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 11)
+        .contentShape(.rect)
+    }
+}

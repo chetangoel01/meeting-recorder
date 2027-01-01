@@ -133,9 +133,9 @@ See `docs/DESIGN.md` for how the library gains depth without more chrome.
 
 The library is the app. There is one list, and everything else opens from it.
 
-- **White cards on a light grey page**, or dark grey on black. Each folder has a colour and a symbol (`FolderLook`), so its meetings are found without reading. Red is only for recording, orange for what is still open or went wrong, blue for a new meeting. Buttons with words are black, or white in the dark.
-- **The latest meeting lies open at the top**: what it was about, up to three things to do and the first open question. While someone searches, nothing stands out.
-- **Every other meeting says what came out of it** without being opened: how its notes begin, how long it was, and how many things are to be done and still open. They are grouped by week and then by month (`MeetingFeed`). The folders are a row of chips that stays at the top.
+- **The list is one kind of row**: the title, the day and the length, and two lines of how the notes begin. No cards, icons, counts or things to do, because each of them takes a look away from the meetings, and five or six of those should be seen at once. What is to be done and still open is inside a meeting. Groups are by week and then by month (`MeetingFeed`).
+- **Red is only for recording.** Nothing else in the list has a colour. Folders have one in Days and above a meeting's notes (`FolderLook`). Buttons with words are black, or white in the dark.
+- **The title is the folder**, and a tap on it opens the others.
 - **Days is the other tab**, for when something was recorded. It is never the first thing to see. A week at the top shows how much there was on each day, and the meetings lie at their hours. With the largest text sizes they are a list.
 - **Large titles are set tighter** than iOS sets them, so they hold together.
 - **Record is always the big red button at the bottom, in the middle**, like the camera's. Meetings and Days are on both sides of it. Search is at the top; its field comes where the red button is, which is gone meanwhile. While a recording runs, its panel takes that place on every screen: the time, what the microphone hears, Pause and Stop. A search ends when a recording starts. The keyboard and the bar above it always move together, also when the search ends by itself.
