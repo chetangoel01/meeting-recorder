@@ -40,9 +40,9 @@ final class RecordingUITests: XCTestCase {
         app.buttons["Start Recording"].tap()
 
         // The page to write on opens by itself, and the list is below it.
-        XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 20))
         sleep(2)
-        app.buttons["Close"].tap()
+        inFront("Close").tap()
         sleep(1)
         let pause = app.buttons["Pause"]
         XCTAssertTrue(pause.waitForExistence(timeout: 20))
