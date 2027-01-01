@@ -28,7 +28,7 @@ in any of these. That — not missing chrome — is the gap to close.
 
 - Overlay beside the camera for live moments; dark, compact, capsule buttons. Its own register on
   purpose. Which moment goes where is in the root `DESIGN.md`.
-- Library: a feed after Otter's, the same as on the iPhone. A sidebar says where, and beside it are
+- Library: a feed after Otter's. A sidebar says where, and beside it are
   all meetings, one open meeting, or a week. Reading measure 640pt.
 - The feed answers "what came out of my meetings" without a click. It has one kind
   of row: the title, the day, the length and two lines of summary. Cards, icons, counts and to-dos

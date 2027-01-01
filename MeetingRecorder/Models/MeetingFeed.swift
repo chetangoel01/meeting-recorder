@@ -1,6 +1,7 @@
 import Foundation
 
-// The finished meetings the way both apps show them: by week, then by month.
+// The finished meetings the way the Mac lists them: by week, then by month.
+// The iPhone's list goes by day (`MeetingList.groups`).
 struct MeetingFeed {
     struct Group: Identifiable, Equatable {
         let title: String
@@ -11,20 +12,25 @@ struct MeetingFeed {
     let groups: [Group]
 
     init(_ records: [TranscriptRecord], now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) {
+        groups = Self.grouped(records) { Self.title(for: $0, now: now, calendar: calendar, locale: locale) }
+    }
+
+    // One group for each run of meetings with the same title.
+    static func grouped(_ records: [TranscriptRecord], title: (Date) -> String) -> [Group] {
         var groups: [Group] = []
-        var title = ""
+        var current = ""
         var members: [TranscriptRecord] = []
         for record in records {
-            let week = Self.title(for: record.startedAt, now: now, calendar: calendar, locale: locale)
-            if week != title {
-                if !members.isEmpty { groups.append(Group(title: title, records: members)) }
-                title = week
+            let next = title(record.startedAt)
+            if next != current {
+                if !members.isEmpty { groups.append(Group(title: current, records: members)) }
+                current = next
                 members = []
             }
             members.append(record)
         }
-        if !members.isEmpty { groups.append(Group(title: title, records: members)) }
-        self.groups = groups
+        if !members.isEmpty { groups.append(Group(title: current, records: members)) }
+        return groups
     }
 
     // "8 meetings, 5 h 15 min".

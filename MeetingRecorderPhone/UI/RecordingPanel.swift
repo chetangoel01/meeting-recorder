@@ -167,7 +167,7 @@ private struct TabButtons: View {
 
     var body: some View {
         HStack {
-            button("Meetings", "list.bullet", .meetings)
+            button("Home", "house", .meetings)
             Spacer(minLength: RecordCircle.side)
             button("Days", "calendar", .days)
         }

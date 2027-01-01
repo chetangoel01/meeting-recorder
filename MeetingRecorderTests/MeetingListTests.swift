@@ -70,6 +70,28 @@ final class MeetingListTests: XCTestCase {
         MeetingList(records: records, queue: queue, scope: scope, search: search)
     }
 
+    func testMeetingsAreGroupedByDayAndThenByMonth() {
+        let list = list([
+            record("Later today", at: date(12, 23, 18, 0)),
+            record("Product sync", at: date(12, 23)),
+            record("Midnight", at: date(12, 23, 0, 0)),
+            record("Critique", at: date(12, 22, 23, 59)),
+            record("Arc", at: date(12, 21)),
+            record("A week ago", at: date(12, 16, 0, 0)),
+            record("Earlier this month", at: date(12, 15, 23, 59)),
+            record("November", at: date(11, 30)),
+            record("Last year", at: date(12, 30, year: 2025)),
+        ])
+
+        let groups = list.groups(now: date(12, 23, 15, 0), calendar: calendar, locale: locale)
+
+        XCTAssertEqual(groups.map(\.title), [
+            "Today", "Yesterday", "Previous 7 Days", "December", "November", "December 2025",
+        ])
+        XCTAssertEqual(groups.map(\.records.count), [3, 1, 2, 1, 1, 1])
+        XCTAssertEqual(list.count, 9)
+    }
+
     func testRowsSayWhatTheirGroupLeavesOpen() {
         func detail(_ record: TranscriptRecord, showsFolder: Bool = true) -> String {
             MeetingList.detail(

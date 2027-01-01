@@ -21,7 +21,7 @@ final class RecordingUITests: XCTestCase {
         if allow.waitForExistence(timeout: 5) { allow.tap() }
     }
 
-    // A row reads out its name and then what it was about.
+    // A row reads out its name and then when it was.
     private func meeting(_ name: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
     }
@@ -182,7 +182,8 @@ final class RecordingUITests: XCTestCase {
     func testSettingsAndFolders() {
         launch()
         XCTAssertTrue(meeting("Weekly Product Sync").waitForExistence(timeout: 20))
-        app.buttons["folders"].tap()
+        app.buttons["More"].tap()
+        app.buttons["Folders"].tap()
         app.buttons["Hiring"].tap()
         XCTAssertTrue(meeting("Interview Debrief").waitForExistence(timeout: 5))
         XCTAssertFalse(meeting("Weekly Product Sync").exists)

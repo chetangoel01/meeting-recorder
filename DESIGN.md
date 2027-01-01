@@ -124,7 +124,7 @@ VoiceOver speaks the moments that need an answer, because the panel never takes 
 ## Windows
 
 - **Library**: opening the app opens it. While it is open the app is one like any other, with its icon in the Dock and its menus in the menu bar. At login only the menu bar icon appears.
-  - **The feed** has all meetings at a glance (`MeetingFeed`), as one kind of row, the same as on the iPhone: the title, the day and the length, and two lines of how the notes begin. No cards, icons, counts or things to do, because each of them takes a look away from the meetings. What is to be done and still open is inside a meeting. The lines don't get longer than can be read well, however wide the window is.
+  - **The feed** has all meetings at a glance (`MeetingFeed`), as one kind of row: the title, the day and the length, and two lines of how the notes begin. No cards, icons, counts or things to do, because each of them takes a look away from the meetings. What is to be done and still open is inside a meeting. The lines don't get longer than can be read well, however wide the window is.
   - **An open meeting** takes the feed's place, and Esc leads back to the row it was opened from. The list, the notes and the transcript share the width (`ReadingLayout`). Notes begin with the summary, then come what is to be done and what is still open.
   - **The player** floats over a meeting whose audio was kept. It never plays while something is recorded, because the recording would hear it.
   - **A recording is a card on top of the feed**, the only card there is, and never a window of its own. Its notes are kept beside the sound as they are typed, so a crash loses neither (`LiveNotebook`). Record, and then the time and Stop, are at the same place in the bar above every view.
@@ -139,12 +139,13 @@ See `docs/DESIGN.md` for how the library gains depth without more chrome.
 
 The library is the app. There is one list, and everything else opens from it.
 
-- **The list is one kind of row**: the title, the day and the length, and two lines of how the notes begin. No cards, icons, counts or things to do, because each of them takes a look away from the meetings, and five or six of those should be seen at once. What is to be done and still open is inside a meeting. Groups are by week and then by month (`MeetingFeed`).
+- **The list is one kind of card**: the title, and below it the time and the length. Nothing of the notes, no icons, counts or things to do, because each of them takes a look away from the meetings. What came out of one is inside it. Only a meeting whose notes failed says so. The headings are Today, Yesterday, Previous 7 Days, then months (`MeetingList`). The Mac has room for two lines of the notes and goes by week.
+- **The first heading is the title.** It stands beside the buttons and scrolls away with its meetings, so the screen has one line less.
 - **Red is only for recording.** Nothing else in the list has a colour. Folders have one in Days and above a meeting's notes (`FolderLook`). Buttons with words are black, or white in the dark.
-- **The title is the folder**, and a tap on it opens the others.
+- **Folders are behind the three dots.** Only a folder has a title of its own, and a tap on it opens the others.
 - **Days is the other tab**, for when something was recorded. It is never the first thing to see. A week at the top shows how much there was on each day, and the meetings lie at their hours. With the largest text sizes they are a list.
 - **Large titles are set tighter** than iOS sets them, so they hold together.
-- **Record is always the big red button at the bottom, in the middle**, like the camera's. Meetings and Days are on both sides of it. Search is at the top; its field comes where the red button is, which is gone meanwhile. While a recording runs, its panel takes that place on every screen: the time, what the microphone hears, Pause and Stop. A search ends when a recording starts. The keyboard and the bar above it always move together, also when the search ends by itself.
+- **Record is always the big red button at the bottom, in the middle**, like the camera's. Home and Days are on both sides of it. Search is at the top; its field comes where the red button is, which is gone meanwhile. While a recording runs, its panel takes that place on every screen: the time, what the microphone hears, Pause and Stop. A search ends when a recording starts. The keyboard and the bar above it always move together, also when the search ends by itself.
 - **The red button becomes the panel, and the panel the button.** One piece of glass grows and shrinks in 0.35 s without bounce. With Reduce Motion it fades in place. The panel looks the same while it starts, records and saves, and only its words change.
 - **Nothing slow happens on the main thread while something moves.** Meetings are read and the queue is saved beside it, too. iOS needs a few tenths of a second to turn the microphone on or off, and the panel opens or closes at that moment. The app also asks for 120 frames per second, which an iPhone otherwise keeps from it.
 - **Haptics follow what happened**: a recording that runs, a pause, a recording that is saved, something copied.
@@ -155,6 +156,6 @@ The library is the app. There is one list, and everything else opens from it.
 - **Notes begin with the summary**, in larger type and without a heading. What is to be done and what is still open come next, whatever the order in the file. A box that is ticked is ticked in the file, so the Mac has it too.
 - **A meeting whose sound was kept can be played** at the bottom of its page. Never while something is recorded: the player asks the recorder's own queue for the sound, and never turns the sound off itself.
 - **A table is a short block for each row**, because an iPhone is too narrow for columns. The Mac shows columns.
-- **Large text wraps** and puts buttons below each other. Nothing is cut off with dots except the lines from the notes in the list.
+- **Large text wraps** and puts buttons below each other. Nothing is cut off with dots.
 - **Questions wait for their moment.** The microphone is asked for with the first recording, notifications after it, and the calendar when it is switched on.
 - Words that both apps say come from the same types (`MeetingList`, `UnfinishedMeeting`, `MeetingFailure`, `AccountSummary`).

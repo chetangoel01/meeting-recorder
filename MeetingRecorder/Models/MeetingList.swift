@@ -24,7 +24,8 @@ enum LibraryScope: Hashable, Sendable {
 }
 
 // What the library lists: first the meetings that aren't finished, then the
-// finished ones, the newest first. `MeetingFeed` groups those.
+// finished ones, the newest first. The Mac groups those with `MeetingFeed`,
+// the iPhone with `groups`.
 //
 // A meeting has one ID from its recording to its notes. While it's in the
 // queue it is listed as unfinished, also when its transcript is already
@@ -123,6 +124,24 @@ struct MeetingList {
                 self = .thisWeek
             } else {
                 self = .older
+            }
+        }
+    }
+
+    // The finished meetings by day, then by month: the iPhone's list.
+    func groups(
+        now: Date = .now,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> [MeetingFeed.Group] {
+        MeetingFeed.grouped(records) { date in
+            switch Age(date, now: now, calendar: calendar) {
+            case .today: return "Today"
+            case .yesterday: return "Yesterday"
+            case .thisWeek: return "Previous 7 Days"
+            case .older:
+                let month = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).month(.wide)
+                return date.formatted(calendar.isDate(date, equalTo: now, toGranularity: .year) ? month : month.year())
             }
         }
     }
