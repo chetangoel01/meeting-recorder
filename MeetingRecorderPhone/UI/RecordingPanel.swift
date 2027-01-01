@@ -565,7 +565,7 @@ struct RecordingControls: View {
         .padding(.top, 10)
         .offset(y: RecordCircle.drop)
         .padding(.bottom, 4)
-        .background(Color.surface.ignoresSafeArea(edges: .bottom))
+        .background(Color.card.ignoresSafeArea(edges: .bottom))
     }
 
     private var row: some View {
@@ -589,7 +589,7 @@ struct RecordingControls: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
         .background {
-            Color.surface
+            Color.card
                 .overlay(alignment: .top) { Color(.separator).frame(height: 0.5) }
                 .ignoresSafeArea(edges: .bottom)
         }

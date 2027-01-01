@@ -17,7 +17,7 @@ struct RecordingView: View {
 
         NavigationStack {
             page(face, isOver: isOver)
-                .background(Color.surface.ignoresSafeArea())
+                .background(Color.card.ignoresSafeArea())
                 .navigationTitle(face.recording?.name ?? "New Meeting")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
