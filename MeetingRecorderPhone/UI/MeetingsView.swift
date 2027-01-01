@@ -17,13 +17,15 @@ struct MeetingsView: View {
     @State private var isSearching = false
     @State private var isImporting = false
     @State private var naming: Naming?
+    // Of the screen, without the bar.
+    @State private var topInset: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack(path: $path) {
             // Both stay, so the list is where it was scrolled to.
             ZStack {
-                MeetingRows(model: model, scope: scope, search: search, naming: $naming)
+                MeetingRows(model: model, scope: scope, search: search, topInset: topInset, naming: $naming)
                     .opacity(tab == .meetings ? 1 : 0)
                     .allowsHitTesting(tab == .meetings)
                     .accessibilityHidden(tab != .meetings)
@@ -42,6 +44,9 @@ struct MeetingsView: View {
             .navigationDestination(for: UUID.self) { MeetingView(model: model, id: $0, naming: $naming) }
             .toolbar { toolbar }
         }
+        // Measured around the stack. In the list, the bar would change it, and
+        // the list would change the bar, without end.
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
             case .settings: PhoneSettingsView(model: model)
@@ -218,6 +223,7 @@ private struct MeetingRows: View {
     let model: PhoneModel
     let scope: LibraryScope
     let search: String
+    let topInset: CGFloat
     @Binding var naming: Naming?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -228,28 +234,22 @@ private struct MeetingRows: View {
         // and scrolls away with its meetings.
         let replacesTitle = scope == .all
 
-        GeometryReader { screen in
-            List {
-                if !list.needsAttention.isEmpty {
-                    Section { unfinished(list.needsAttention) } header: { GroupHeader(title: "Needs Attention") }
-                }
-                if !list.inProgress.isEmpty {
-                    Section { unfinished(list.inProgress) } header: { GroupHeader(title: "In Progress") }
-                }
-                ForEach(list.groups()) { group in
-                    Section { finished(group.records) } header: { GroupHeader(title: group.title) }
-                }
+        List {
+            if !list.needsAttention.isEmpty {
+                Section { unfinished(list.needsAttention) } header: { GroupHeader(title: "Needs Attention") }
             }
-            // Unlike in a plain list, the headings scroll along.
-            .listStyle(.grouped)
-            .listSectionSpacing(0)
-            .contentMargins(
-                .top,
-                replacesTitle ? max(screen.safeAreaInsets.top - GroupHeader.barHeight - GroupHeader.space, 0) : 0,
-                for: .scrollContent
-            )
-            .ignoresSafeArea(.container, edges: replacesTitle ? .top : [])
+            if !list.inProgress.isEmpty {
+                Section { unfinished(list.inProgress) } header: { GroupHeader(title: "In Progress") }
+            }
+            ForEach(list.groups()) { group in
+                Section { finished(group.records) } header: { GroupHeader(title: group.title) }
+            }
         }
+        // Unlike in a plain list, the headings scroll along.
+        .listStyle(.grouped)
+        .listSectionSpacing(0)
+        .contentMargins(.top, replacesTitle ? max(topInset - GroupHeader.space, 0) : 0, for: .scrollContent)
+        .ignoresSafeArea(.container, edges: replacesTitle ? .top : [])
         .scrollContentBackground(.hidden)
         .background(Color.page.ignoresSafeArea())
         // Meetings that come, move and go, but not what a search leaves.
@@ -402,8 +402,6 @@ private struct CardRow: ViewModifier {
 }
 
 private struct GroupHeader: View {
-    // As high as the bar with the buttons, with the words as high as they are.
-    static let barHeight: CGFloat = 54
     // To the meetings above.
     static let space: CGFloat = 14
 
