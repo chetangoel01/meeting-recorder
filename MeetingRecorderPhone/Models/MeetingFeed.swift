@@ -46,7 +46,7 @@ struct MeetingFeed {
             if date >= before { return "Last Week" }
         }
         let month = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).month(.wide)
-        return date.formatted(calendar.isDate(date, equalTo: now, toGranularity: .year) ? month : month.year())
+        return date.formatted(isClear(date, now: now) ? month : month.year())
     }
 
     // "Today", "Yesterday", "Wed" or "Dec 3".
@@ -60,7 +60,12 @@ struct MeetingFeed {
         // A week ago, the weekday would be today's.
         if date >= daysAgo(6) { return date.formatted(style.weekday(.abbreviated)) }
         let day = style.month(.abbreviated).day()
-        return date.formatted(calendar.isDate(date, equalTo: now, toGranularity: .year) ? day : day.year())
+        return date.formatted(isClear(date, now: now) ? day : day.year())
+    }
+
+    // In January, nobody wonders which December is meant.
+    static func isClear(_ date: Date, now: Date = .now) -> Bool {
+        now.timeIntervalSince(date) < 300 * 24 * 3600
     }
 }
 

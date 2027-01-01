@@ -73,7 +73,7 @@ struct DaysView: View {
         let days = calendar.dateComponents([.day], from: day, to: calendar.startOfDay(for: .now)).day ?? 0
         if days < 7 { return day.formatted(.dateTime.weekday(.wide)) }
         let date = Date.FormatStyle.dateTime.month(.wide).day()
-        return day.formatted(calendar.isDate(day, equalTo: .now, toGranularity: .year) ? date : date.year())
+        return day.formatted(MeetingFeed.isClear(day) ? date : date.year())
     }
 
     // The same weekday of another week, but never a day to come.
@@ -110,10 +110,10 @@ private struct WeekStrip: View {
                         Text(date.formatted(.dateTime.day()))
                             .font(.headline)
                             .monospacedDigit()
-                        // Three hours fill the day's width.
+                        // Two hours fill the day's width.
                         Capsule()
                             .fill(.secondary)
-                            .frame(width: lengths[date].map { min(max($0 / 10_800 * 32, 4), 32) } ?? 0, height: 4)
+                            .frame(width: lengths[date].map { min(max($0 / 7_200 * 32, 4), 32) } ?? 0, height: 4)
                             .frame(height: 4)
                             .padding(.top, 3)
                     }

@@ -36,7 +36,7 @@ struct MeetingFeedTests {
         ]
         let feed = MeetingFeed(records, singlesOutLatest: true, now: now, calendar: calendar, locale: locale)
         #expect(feed.latest?.title == "Latest")
-        #expect(feed.groups.map(\.title) == ["This Week", "Last Week", "December 2026", "November 2026"])
+        #expect(feed.groups.map(\.title) == ["This Week", "Last Week", "December", "November"])
         #expect(feed.groups.map { $0.records.map(\.title) } == [["Monday"], ["Sunday", "Last Monday"], ["Before"], ["November"]])
         #expect(feed.groups.map(\.extent).prefix(2) == ["1 meeting, 45 min", "2 meetings, 1 h"])
 
@@ -52,7 +52,8 @@ struct MeetingFeedTests {
         #expect(day(date(2027, 1, 1, 0)) == "Today")
         #expect(day(date(2026, 12, 31)) == "Yesterday")
         #expect(day(date(2026, 12, 26)) == "Sat")
-        #expect(day(date(2026, 12, 25)) == "Dec 25, 2026")
+        #expect(day(date(2026, 12, 25)) == "Dec 25")
+        #expect(day(date(2025, 12, 25)) == "Dec 25, 2025")
     }
 
     @Test func aDigestHasWhatIsToBeDoneAndStillOpen() {

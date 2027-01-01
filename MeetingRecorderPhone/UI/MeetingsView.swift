@@ -406,6 +406,8 @@ private struct FolderChips: View {
                 .padding(.vertical, 6)
             }
             .scrollIndicators(.hidden)
+            // They scroll, but one should be seen whole.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             .onChange(of: scope) {
                 withAnimation(.smooth(duration: 0.3)) { proxy.scrollTo(scope) }
             }

@@ -48,7 +48,7 @@ struct MeetingView: View {
             }
         }
         .recordingPanel(of: model)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .safeAreaBar(edge: .bottom) {
             // A recording has the sound and this place for itself.
             if player.isReady, model.recorderState == .idle {
                 PlayerBar(player: player, recorder: model.recorder)
@@ -542,7 +542,8 @@ private struct PlayerBar: View {
         .padding(.leading, 12)
         .padding(.trailing, 18)
         .frame(height: 72)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        // Glass would turn the button and the bars grey.
+        .background { RaisedSurface(outline: .rect(cornerRadius: 24, style: .continuous)) }
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, 12)
         .padding(.bottom, 4)
