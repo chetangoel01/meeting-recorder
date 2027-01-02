@@ -140,7 +140,7 @@ See `docs/DESIGN.md` for how the library gains depth without more chrome.
 The library is the app. There is one list, and everything else opens from it.
 
 - **The list is one kind of card**: the title, and below it the time and the length. Nothing of the notes, no icons, counts or things to do, because each of them takes a look away from the meetings. What came out of one is inside it. Only a meeting whose notes failed says so. The headings are Today, Yesterday, Previous 7 Days, then months (`MeetingList`). The Mac has room for two lines of the notes and goes by week.
-- **The first heading is the title.** It stands beside the buttons and scrolls away with its meetings, so the screen has one line less.
+- **Every screen begins with a large title below the buttons**: Meetings, a folder, or a day. It scrolls away, and a small one in the bar takes its place. Without it, the list began right under the clock and looked pushed up.
 - **Red is only for recording.** Nothing else in the list has a colour. Folders have one in Days and above a meeting's notes (`FolderLook`). Buttons with words are black, or white in the dark.
 - **Folders are behind the three dots.** Only a folder has a title of its own, and a tap on it opens the others.
 - **Days is the other tab**, for when something was recorded. It is never the first thing to see. A week at the top shows how much there was on each day, and the meetings lie at their hours. With the largest text sizes they are a list.
