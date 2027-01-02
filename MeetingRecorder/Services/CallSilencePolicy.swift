@@ -13,6 +13,10 @@ struct CallSilencePolicy: Equatable, Sendable {
     // stop talking now and then.
     static let quietAtFirst = Duration.seconds(3)
     static let quietLater = Duration.seconds(60)
+    // Right after headphones came or went, a tap can hear the call for a
+    // moment and then go deaf. So for a while, falling silent again is as
+    // suspicious as nothing at all.
+    static let settling = Duration.seconds(30)
     // It's really quiet, but a tap can also go deaf in the middle of a call.
     static let quietAfterTest = Duration.seconds(5 * 60)
     // While nothing gets through, the user may be about to allow it.
@@ -22,6 +26,7 @@ struct CallSilencePolicy: Equatable, Sendable {
     // The tone didn't get through, so the call doesn't either.
     private(set) var isDeaf = false
     private var start: Instant
+    private var hasReopened = false
     private var lastSound: Instant?
     private var lastTest: Instant?
     private var retry = Self.firstRetry
@@ -33,6 +38,7 @@ struct CallSilencePolicy: Equatable, Sendable {
     // Whether a new tap hears anything is an open question again.
     mutating func reopened(at now: Instant) {
         start = now
+        hasReopened = true
         lastSound = nil
         lastTest = nil
     }
@@ -49,7 +55,10 @@ struct CallSilencePolicy: Equatable, Sendable {
             if isDeaf { return now >= lastTest + retry }
             if lastTest > lastSound ?? start { return now >= lastTest + Self.quietAfterTest }
         }
-        if let lastSound { return now >= lastSound + Self.quietLater }
+        if let lastSound {
+            let isSettling = hasReopened && lastSound < start + Self.settling
+            return now >= lastSound + (isSettling ? Self.quietAtFirst : Self.quietLater)
+        }
         return now >= start + Self.quietAtFirst
     }
 
