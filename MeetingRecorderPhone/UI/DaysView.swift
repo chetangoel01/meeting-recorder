@@ -13,10 +13,13 @@ struct DaysView: View {
         let records = Self.records(finished, on: day)
 
         VStack(alignment: .leading, spacing: 14) {
-            Text(records.isEmpty ? "No meetings" : MeetingFeed.extent(of: records))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 20)
+            VStack(alignment: .leading, spacing: 2) {
+                PageTitle(Self.title(day))
+                Text(records.isEmpty ? "No meetings" : MeetingFeed.extent(of: records))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 20)
             WeekStrip(day: $day, lengths: lengths(finished))
                 .padding(.horizontal, 12)
             if typeSize.isAccessibilitySize {
@@ -33,7 +36,7 @@ struct DaysView: View {
                     .transition(.opacity)
             }
         }
-        .padding(.top, 2)
+        .padding(.top, 4)
         .animation(.easeOut(duration: 0.2), value: day)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color.page.ignoresSafeArea())

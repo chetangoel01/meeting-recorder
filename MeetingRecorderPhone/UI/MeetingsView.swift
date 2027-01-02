@@ -17,15 +17,15 @@ struct MeetingsView: View {
     @State private var isSearching = false
     @State private var isImporting = false
     @State private var naming: Naming?
-    // Of the screen, without the bar.
-    @State private var topInset: CGFloat = 0
+    // The large title has left the screen.
+    @State private var isTitleAway = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack(path: $path) {
             // Both stay, so the list is where it was scrolled to.
             ZStack {
-                MeetingRows(model: model, scope: scope, search: search, topInset: topInset, naming: $naming)
+                MeetingRows(model: model, scope: $scope, search: search, naming: $naming, isTitleAway: $isTitleAway)
                     .opacity(tab == .meetings ? 1 : 0)
                     .allowsHitTesting(tab == .meetings)
                     .accessibilityHidden(tab != .meetings)
@@ -37,16 +37,13 @@ struct MeetingsView: View {
             .animation(.easeOut(duration: 0.2), value: tab)
             .recordingPanel(of: model, tab: $tab, search: ListSearch(text: $search, isOpen: $isSearching))
             .scrollDismissesKeyboard(.immediately)
-            // For the way back from a meeting. What is seen is `title`.
             .navigationTitle(title)
             .toolbarTitleDisplayMode(.inline)
-            .toolbar(removing: .title)
+            // Small in the bar, once the PageTitle has scrolled away.
+            .toolbar(removing: showsSmallTitle ? nil : .title)
             .navigationDestination(for: UUID.self) { MeetingView(model: model, id: $0, naming: $naming) }
             .toolbar { toolbar }
         }
-        // Measured around the stack. In the list, the bar would change it, and
-        // the list would change the bar, without end.
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
             case .settings: PhoneSettingsView(model: model)
@@ -79,48 +76,15 @@ struct MeetingsView: View {
 
     // MARK: - Toolbar
 
+    private var showsSmallTitle: Bool { tab == .meetings && isTitleAway }
+
     private var title: String {
         guard tab == .meetings else { return DaysView.title(day) }
         return scope == .all ? "Meetings" : scope.title
     }
 
-    // Everything has no title: the first day is in its place (see MeetingRows).
-    // A folder has one, which opens the others.
-    @ViewBuilder
-    private var heading: some View {
-        if tab == .days {
-            ScreenTitle(title)
-                .accessibilityAddTraits(.isHeader)
-        } else if scope != .all {
-            Menu { folderPicker } label: {
-                HStack(spacing: 7) {
-                    ScreenTitle(title)
-                    Image(systemName: "chevron.down")
-                        .font(.footnote.weight(.bold))
-                        .foregroundStyle(.secondary)
-                }
-                .contentShape(.rect)
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .accessibilityLabel(title)
-            .accessibilityHint("Shows the folders")
-            .accessibilityAddTraits(.isHeader)
-        }
-    }
-
-    private var folderPicker: some View {
-        Picker("Folder", selection: $scope) {
-            ForEach([.all] + model.folders.map(LibraryScope.folder) + [.unfiled], id: \.self) { scope in
-                Text(scope.title).tag(scope)
-            }
-        }
-    }
-
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) { heading }
-            .sharedBackgroundVisibility(.hidden)
         if tab == .days {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button("Week Before", systemImage: "chevron.left") { day = DaysView.moved(day, byWeeks: -1) }
@@ -147,7 +111,7 @@ struct MeetingsView: View {
             }
             Section {
                 if !model.folders.isEmpty {
-                    Menu("Folders", systemImage: "folder") { folderPicker.pickerStyle(.inline).labelsHidden() }
+                    Menu("Folders", systemImage: "folder") { FolderPicker(folders: model.folders, scope: $scope) }
                 }
                 Button("New Folder…", systemImage: "folder.badge.plus") { naming = .newFolder(for: nil) }
                 if case let .folder(name) = scope {
@@ -184,36 +148,36 @@ struct MeetingsView: View {
     }
 }
 
-private struct ScreenTitle: View {
+// What the screen shows, large and below the buttons, so that it has the room
+// above it that every other app has.
+struct PageTitle: View {
     let text: String
 
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        AtMost(width: 220) {
-            Text(text)
-                .font(.title.bold())
-                .tracking(-0.8)
-                .lineLimit(1)
-        }
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        Text(text)
+            .font(.largeTitle.bold())
+            .tracking(-0.9)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
-// The bar offers its items less room than there is, and a title would be cut
-// off. So this takes what its content needs, up to a width that leaves room
-// for the buttons.
-private struct AtMost: Layout {
-    let width: CGFloat
+private struct FolderPicker: View {
+    let folders: [String]
+    @Binding var scope: LibraryScope
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let content = subviews.first else { return .zero }
-        let ideal = content.sizeThatFits(.unspecified)
-        return CGSize(width: min(ideal.width, width), height: ideal.height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    var body: some View {
+        Picker("Folder", selection: $scope) {
+            ForEach([.all] + folders.map(LibraryScope.folder) + [.unfiled], id: \.self) { scope in
+                Text(scope.title).tag(scope)
+            }
+        }
+        .pickerStyle(.inline)
+        .labelsHidden()
     }
 }
 
@@ -221,20 +185,17 @@ private struct AtMost: Layout {
 // a meeting, the folder or the search changes, and not for every sheet.
 private struct MeetingRows: View {
     let model: PhoneModel
-    let scope: LibraryScope
+    @Binding var scope: LibraryScope
     let search: String
-    let topInset: CGFloat
     @Binding var naming: Naming?
+    @Binding var isTitleAway: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let list = MeetingList(records: model.transcripts, queue: model.queue, scope: scope, search: search)
-        // The first heading stands beside the buttons, where a title would be,
-        // and scrolls away with its meetings.
-        let replacesTitle = scope == .all
-
         List {
+            Section { title }
             if !list.needsAttention.isEmpty {
                 Section { unfinished(list.needsAttention) } header: { GroupHeader(title: "Needs Attention") }
             }
@@ -248,8 +209,8 @@ private struct MeetingRows: View {
         // Unlike in a plain list, the headings scroll along.
         .listStyle(.grouped)
         .listSectionSpacing(0)
-        .contentMargins(.top, replacesTitle ? max(topInset - GroupHeader.space, 0) : 0, for: .scrollContent)
-        .ignoresSafeArea(.container, edges: replacesTitle ? .top : [])
+        .contentMargins(.top, 0, for: .scrollContent)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 44 } action: { isTitleAway = $1 }
         .scrollContentBackground(.hidden)
         .background(Color.page.ignoresSafeArea())
         // Meetings that come, move and go, but not what a search leaves.
@@ -270,6 +231,34 @@ private struct MeetingRows: View {
     }
 
     // MARK: - Rows
+
+    // A folder's name opens the other folders.
+    private var title: some View {
+        Group {
+            if scope == .all {
+                PageTitle("Meetings")
+            } else {
+                Menu { FolderPicker(folders: model.folders, scope: $scope) } label: {
+                    HStack(spacing: 8) {
+                        PageTitle(scope.title)
+                        Image(systemName: "chevron.down")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(.rect)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .accessibilityLabel(scope.title)
+                .accessibilityHint("Shows the folders")
+                .accessibilityAddTraits(.isHeader)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 2, trailing: 20))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
 
     private func finished(_ records: [TranscriptRecord]) -> some View {
         ForEach(records) { record in
@@ -402,21 +391,18 @@ private struct CardRow: ViewModifier {
 }
 
 private struct GroupHeader: View {
-    // To the meetings above.
-    static let space: CGFloat = 14
-
     let title: String
 
     var body: some View {
         Text(title)
-            .font(.title2.weight(.semibold))
-            .tracking(-0.5)
+            .font(.title3.weight(.semibold))
+            .tracking(-0.4)
             .foregroundStyle(Color(.label))
             .textCase(nil)
             .lineLimit(1)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-            .listRowInsets(EdgeInsets(top: Self.space, leading: 20, bottom: 5, trailing: 20))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .listRowInsets(EdgeInsets(top: 22, leading: 20, bottom: 9, trailing: 20))
             .accessibilityAddTraits(.isHeader)
     }
 }
