@@ -133,11 +133,25 @@ See `docs/DESIGN.md` for how the library gains depth without more chrome.
 
 The library is the app. There is one list, and everything else opens from it.
 
-- **Record is always the red button at the bottom.** While a recording runs, its panel takes that place on every screen: the time, what the microphone hears, Pause and Stop.
-- **The panel opens a page for your own notes**, with the same panel below it. They are shown after the written notes and never changed by them.
+- **The list is one kind of card**: the title, and below it the time and the length. Nothing of the notes, no icons, counts or things to do, because each of them takes a look away from the meetings. What came out of one is inside it. Only a meeting whose notes failed says so. The headings are the Mac's: Today, Yesterday, Previous 7 Days, then months (`MeetingList`).
+- **Plain and functional.** iOS's own title, search field, back button and menus, and one button of our own. Themes, glass panels and a tab bar were tried and left out.
+- **The list begins with iOS's large title and its search field.** The title becomes small in the bar as the list scrolls, and the field stays. What a search finds is the same kind of card, with its day, and without headings.
+- **Red is only for recording.** Nothing else has a colour. Buttons with words are black, or white in the dark.
+- **Everything that isn't the list or Record is behind the three dots**: the calendar, folders, importing, settings. A folder is a page of its own, so the way back is the usual one.
+- **The calendar is for finding a meeting by its day.** A month, a dot below each day with meetings, and the meetings of one day as the same cards. Another month opens with its latest meeting.
+- **Large titles are set tighter** than iOS sets them, so they hold together.
+- **Record has the bottom of the screen for itself**, in the colour of the page. The list ends where it begins, so nothing floats and nothing is covered; a fine line says that the list goes on. While something is recorded, the red circle is a red square in the same place, with the time on its left and Pause on its right. It is so on every screen, also in an open meeting, where its player is otherwise. Only a search without a recording hides it, for the keyboard.
+- **Starting and stopping move one thing**: the circle becomes the square, in 0.3 s without bounce, and the time and Pause fade in. Nothing is greyed out while it starts or saves.
+- **Nothing slow happens on the main thread while something moves.** Meetings are read and the queue is saved beside it, too. iOS needs a few tenths of a second to turn the microphone on or off, and the red button changes at that moment. The app also asks for 120 frames per second, which an iPhone otherwise keeps from it.
+- **Haptics follow what happened**: a recording that runs, a pause, a recording that is saved, something copied.
+- **Record opens a page** from below: the time as large as it goes, what the microphone hears, and room for your own notes. Stop and Pause are where they are on the other screens. With the keyboard or the largest text, the time goes to its small place beside Stop. Your notes are shown after the written notes and never changed by them. The page keeps what it shows until it has slid away.
+- **Stop goes back to the list**, where the new meeting is on top of Today. It can be opened at once: its sound and your own notes are there, and its notes come when they are written.
 - **The Live Activity has the same two buttons**, and it is only there while something is recorded. Transcription shows iOS's own progress instead, so the two never compete.
 - **Opened, the Live Activity looks like the Mac app's**, because Macs nearby show it too: waveform and time beside the camera, the buttons below.
-- **An interruption isn't a pause.** Both stop the clock, but one is orange, says that the microphone is in use elsewhere, and ends by itself.
-- **Notes come without their action items.** The section and any check box are left out of what is shown, copied and shared. The file keeps them.
+- **An interruption isn't a pause.** Both stop the clock, but one has an orange warning, says that the microphone is in use elsewhere, and ends by itself.
+- **Notes are text with headings**, without boxes, icons or colours. What is to be done and what is still open come after the summary, whatever the order in the file. A box that is ticked is ticked in the file, so the Mac has it too. Notes and Transcript are one tap apart, below the title.
+- **A meeting whose sound was kept can be played** at the bottom of its page. A tap on a passage of the transcript plays it from there. Never while something is recorded: the player asks the recorder's own queue for the sound, and never turns the sound off itself.
+- **A table is a short block for each row**, because an iPhone is too narrow for columns. The Mac shows columns.
+- **Large text wraps** and puts buttons below each other. Nothing is cut off with dots.
 - **Questions wait for their moment.** The microphone is asked for with the first recording, notifications after it, and the calendar when it is switched on.
 - Words that both apps say come from the same types (`MeetingList`, `UnfinishedMeeting`, `MeetingFailure`, `AccountSummary`).

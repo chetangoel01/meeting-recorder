@@ -40,8 +40,11 @@ final class BackgroundTime {
         }
         // Only taken from an app that is in front.
         guard continued == nil, UIApplication.shared.applicationState == .active else { return }
-        let request = BGContinuedProcessingTaskRequest(identifier: Self.nowID, title: title, subtitle: "Transcribing")
-        try? BGTaskScheduler.shared.submit(request)
+        // It waits for the system, and a panel or a row is usually moving.
+        Task.detached { [id = Self.nowID] in
+            let request = BGContinuedProcessingTaskRequest(identifier: id, title: title, subtitle: "Transcribing")
+            try? BGTaskScheduler.shared.submit(request)
+        }
     }
 
     // iOS ends work first that doesn't seem to get anywhere.

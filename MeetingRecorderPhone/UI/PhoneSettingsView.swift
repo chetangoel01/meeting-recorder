@@ -7,6 +7,7 @@ struct PhoneSettingsView: View {
     @ObservedObject private var catalog: ModelCatalog
     @ObservedObject private var cloud: CloudLibrary
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isEnteringKey = false
     @State private var isSigningOut = false
 
@@ -28,8 +29,12 @@ struct PhoneSettingsView: View {
                 recording
                 about
             }
+            // Not on the section: a form hands its modifiers to every row, and
+            // each of them would present the page.
+            .navigationDestination(isPresented: $isEnteringKey) { KeyEntryView(account: account) }
+            .settingsPage()
             .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done", role: .close) { dismiss() } }
             }
@@ -86,7 +91,6 @@ struct PhoneSettingsView: View {
         } message: {
             Text("Recordings are kept, but can’t be transcribed until you sign in again.")
         }
-        .sheet(isPresented: $isEnteringKey) { KeyEntryView(account: account) }
     }
 
     @ViewBuilder
@@ -142,7 +146,7 @@ struct PhoneSettingsView: View {
 
     private var notes: some View {
         Section {
-            Toggle("Write Notes", isOn: $settings.analysisEnabled)
+            Toggle("Write Notes", isOn: $settings.analysisEnabled.animation(reduceMotion ? .easeOut(duration: 0.2) : .smooth(duration: 0.3)))
             if settings.analysisEnabled {
                 ModelLink(
                     selection: $settings.analysisModel,
@@ -225,6 +229,7 @@ private struct InstructionsView: View {
         TextEditor(text: $settings.analysisPrompt)
             .font(.callout.monospaced())
             .padding(.horizontal, 12)
+            .settingsPage()
             .navigationTitle("Instructions")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -244,33 +249,32 @@ private struct KeyEntryView: View {
     @State private var isChecking = false
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    SecureField("API Key", text: $key, prompt: Text("sk-or-v1-…"))
-                        .onSubmit(save)
-                        .disabled(isChecking)
-                    Link("Create a Key at OpenRouter…", destination: AppLinks.keys)
-                } footer: {
-                    if let problem {
-                        Text(problem).foregroundStyle(.red)
-                    } else {
-                        Text("It’s checked at OpenRouter first, then kept in this iPhone’s keychain.")
-                    }
+        Form {
+            Section {
+                SecureField("API Key", text: $key, prompt: Text("sk-or-v1-…"))
+                    // VoiceOver would only read the example.
+                    .accessibilityLabel("API Key")
+                    .onSubmit(save)
+                    .disabled(isChecking)
+                Link("Create a Key at OpenRouter…", destination: AppLinks.keys)
+            } footer: {
+                if let problem {
+                    Text(problem).foregroundStyle(.red)
+                } else {
+                    Text("It’s checked at OpenRouter first, then kept in this iPhone’s keychain.")
                 }
             }
-            .navigationTitle("API Key")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(isChecking ? "Checking…" : "Save", action: save)
-                        .disabled(isChecking || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .onChange(of: key) { problem = nil }
         }
-        .presentationDetents([.medium])
+        .settingsPage()
+        .navigationTitle("API Key")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(isChecking ? "Checking…" : "Save", action: save)
+                    .disabled(isChecking || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .onChange(of: key) { problem = nil }
     }
 
     private func save() {
@@ -335,6 +339,7 @@ private struct ModelList: View {
         .searchable(text: $search, prompt: "Name or model ID")
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
+        .settingsPage()
         .navigationTitle("Model")
         .navigationBarTitleDisplayMode(.inline)
     }

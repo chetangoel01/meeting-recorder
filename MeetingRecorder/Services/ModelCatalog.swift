@@ -130,6 +130,13 @@ enum CostEstimate {
         return "About \(amount.formatted(style))"
     }
 
+    // "$0.03", for what a meeting did cost.
+    static func paid(_ amount: Double, locale: Locale = .current) -> String {
+        let style = FloatingPointFormatStyle<Double>.Currency(code: "USD", locale: locale)
+            .precision(.fractionLength(2))
+        return amount > 0 && amount < 0.01 ? "under \(0.01.formatted(style))" : amount.formatted(style)
+    }
+
     // What a model's menu item says, in the unit of the total.
     static func menuLabel(_ amount: Double?, locale: Locale = .current) -> String {
         guard let amount else { return "Price not listed" }

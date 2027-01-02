@@ -45,6 +45,8 @@ final class PhoneModel {
     var ownNotes = "" {
         didSet { if ownNotes != oldValue { saveOwnNotes() } }
     }
+    // For a moment after something of a meeting was copied.
+    var copied: UUID?
     // The notes are on their way to iCloud or back, and nothing writes any.
     var isMovingNotes = false
     var cloudProblem: String?
@@ -65,6 +67,11 @@ final class PhoneModel {
     @ObservationIgnored let notifier = PhoneNotifier()
     @ObservationIgnored lazy var calendar = CalendarMeetingMonitor(handler: { _ in })
     @ObservationIgnored var savingOwnNotes: Task<Void, Never>?
+    @ObservationIgnored var savingQueue: Task<Void, Never>?
+    @ObservationIgnored var reloading: Task<Void, Never>?
+    // How often the meetings were read on the main thread.
+    @ObservationIgnored var reloads = 0
+    @ObservationIgnored var showingCopied: Task<Void, Never>?
     @ObservationIgnored var worker: Task<Void, Never>?
     // The meeting on screen. It doesn't need a notification.
     @ObservationIgnored var meetingInFront: UUID?

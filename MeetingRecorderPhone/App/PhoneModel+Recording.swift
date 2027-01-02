@@ -11,10 +11,13 @@ extension PhoneModel {
 
     // MARK: - Starting
 
+    // The red button also opens the page to write on. It starts out with the
+    // recording, which has said by then whether it may use the microphone.
     func recordTapped() {
         Task {
             do {
                 try await startRecording()
+                if activeRecording != nil, sheet == nil { sheet = .recording }
             } catch {
                 show(error)
             }
@@ -25,24 +28,27 @@ extension PhoneModel {
     // allows this with a Live Activity.
     func startRecording() async throws {
         guard recorderState == .idle else { return }
+        // The panel opens now, and everything slow from here on happens beside
+        // the main thread, so that it opens smoothly.
+        let candidate = self.candidate(at: .now)
         recorderState = .starting
         do {
             try await allowMicrophone()
             let isInFront = UIApplication.shared.applicationState != .background
             guard isInFront || RecordingActivityPresenter.isAllowed else { throw RecordingProblem.liveActivitiesOff }
-            guard hasSpace else { throw RecordingProblem.storageFull }
+            guard await Self.hasSpace(at: store.rootURL) else { throw RecordingProblem.storageFull }
 
             let now = Date.now
-            let session = RecordingSession(candidate: candidate(at: now), startedAt: now)
+            let session = RecordingSession(candidate: candidate, startedAt: now)
             let url = try store.newRecordingURL(extension: PhoneRecorder.fileExtension, suffix: Self.recordingSuffix)
             let recording = ActiveRecording(session: session, url: url, clock: RecordingClock(startedAt: now))
             do {
-                try activity.start(recording.activityState)
+                try await activity.start(recording.activityState)
             } catch where isInFront {
                 // The app itself shows the recording too.
             }
             do {
-                try recorder.start(to: url)
+                try await recorder.start(to: url)
             } catch {
                 try? FileManager.default.removeItem(at: url)
                 throw error
@@ -69,8 +75,9 @@ extension PhoneModel {
     }
 
     // Two hours need about 230 MB.
-    private var hasSpace: Bool {
-        let values = try? store.rootURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+    @concurrent
+    private nonisolated static func hasSpace(at url: URL) async -> Bool {
+        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         guard let free = values?.volumeAvailableCapacityForImportantUsage else { return true }
         return free > 250_000_000
     }
@@ -90,19 +97,21 @@ extension PhoneModel {
 
     func pauseRecording() async {
         guard activeRecording?.pause == nil else { return }
-        recorder.pause()
+        async let paused: Void = recorder.pause()
         await change { recording in
             recording.clock.pause()
             recording.pause = .byUser
         }
+        await paused
     }
 
     func resumeRecording() async {
         guard activeRecording?.pause != nil else { return }
         do {
-            try recorder.resume()
+            try await recorder.resume()
         } catch {
-            show(error)
+            // Unless it was stopped meanwhile.
+            if activeRecording != nil { show(error) }
             return
         }
         notifier.withdrawPaused()
@@ -141,9 +150,10 @@ extension PhoneModel {
     // iOS doesn't always say when an interruption is over, so coming back to
     // the app counts too. A pause the user made is theirs to end.
     func recorderBecameReachable() {
-        guard activeRecording?.pause == .interrupted, (try? recorder.resume()) != nil else { return }
-        notifier.withdrawPaused()
+        guard activeRecording?.pause == .interrupted else { return }
         Task {
+            guard (try? await recorder.resume()) != nil, activeRecording?.pause == .interrupted else { return }
+            notifier.withdrawPaused()
             await change { recording in
                 recording.clock.resume()
                 recording.pause = nil
@@ -154,15 +164,17 @@ extension PhoneModel {
     // MARK: - Finishing
 
     func stopRecording() async {
-        guard let recording = activeRecording else { return }
-        recorderState = .saving
-        await activity.update(.init(name: recording.name, phase: .saving))
+        guard var recording = activeRecording else { return }
+        recording.clock.pause()
+        recorderState = .saving(recording)
+        let saving = RecordingActivityAttributes.ContentState(name: recording.name, phase: .saving)
+        async let shown: Void = activity.update(saving)
         let expected = recording.clock.elapsed()
-        recorder.stop()
+        await recorder.stop()
         notifier.withdrawPaused()
 
         savingOwnNotes?.cancel()
-        let actual = Self.duration(of: recording.url)
+        let actual = await PhoneRecorder.duration(of: recording.url)
         let hasRecorded = actual >= 1
         if !hasRecorded {
             try? FileManager.default.removeItem(at: recording.url)
@@ -175,19 +187,18 @@ extension PhoneModel {
             job.ownNotes = Self.trimmed(ownNotes)
             enqueue(job)
         }
-        // The queue has them now.
-        try? FileManager.default.removeItem(at: Self.ownNotesURL(for: recording.url))
-        await activity.end()
+        // Together with the new row, so the list and the panel move as one.
         recorderState = .idle
         if hasRecorded { ownNotes = "" } else { show(RecordingProblem.nothingRecorded) }
         announceStatus(isRecording: false)
+        // Not before the queue that has them is on the disk.
+        await savingQueue?.value
+        try? FileManager.default.removeItem(at: Self.ownNotesURL(for: recording.url))
+        await shown
+        await activity.end()
+        await recorder.release()
         // Now there is something to be told about.
         if UIApplication.shared.applicationState == .active, notificationAccess == .notAsked { askForNotifications() }
-    }
-
-    static func duration(of url: URL) -> TimeInterval {
-        guard let file = try? AVAudioFile(forReading: url) else { return 0 }
-        return Double(file.length) / file.fileFormat.sampleRate
     }
 
     // MARK: - Notes typed meanwhile
@@ -263,7 +274,7 @@ extension PhoneModel {
             includingPropertiesForKeys: [.creationDateKey]
         )) ?? []
         for url in files where Self.isUnfinishedRecording(url) && !known.contains(url.lastPathComponent) {
-            guard Self.duration(of: url) >= 1 else {
+            guard PhoneRecorder.length(of: url) >= 1 else {
                 try? FileManager.default.removeItem(at: url)
                 continue
             }

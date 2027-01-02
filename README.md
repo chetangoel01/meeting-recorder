@@ -91,7 +91,8 @@ The iPhone app looks and works like the Mac's library, with a red button that re
 - Transcribes and writes notes with the same OpenRouter models and instructions as the Mac. It finishes in the background when iOS allows it, and otherwise the next time it is opened.
 - Names recordings after calendar events, once **Use My Calendar** is on.
 - Imports audio, video and transcripts from Files or another app's share sheet.
-- Shows the notes without their action items. They stay in the file for the Mac.
+- Lists the meetings by day, each with its time and length, and searches their names, notes and transcripts. The three dots show one folder, or a calendar. Action items can be ticked in a meeting, and the change is written to the note's file.
+- Plays recordings whose audio was kept. A tap on a passage of the transcript plays it from there, if the transcription model returns times.
 - Keeps notes in iCloud Drive from the start. Recordings, the queue and the OpenRouter key never leave the iPhone, except for the audio and transcript sent to OpenRouter.
 
 A recording that iOS cuts off, or a crash, loses nothing that was said until then: the next launch finds the file and goes on with it.
@@ -117,11 +118,11 @@ The default transcription model is `openai/whisper-large-v3` and the default mod
 
 For the iPhone app, select the MeetingRecorderPhone scheme and an iPhone.
 
-To look around with made-up meetings, install a second app beside it. It has no iCloud, needs no OpenRouter account, and its transcripts and notes are always the same made-up ones:
+To look around with made-up meetings, install a second app beside it. It has no iCloud, needs no OpenRouter account, and its transcripts and notes are always the same made-up ones. The made-up part is only compiled with `DEBUG`, and `Release` makes it as smooth as the real app:
 
 ```sh
-xcodebuild -project MeetingRecorder.xcodeproj -scheme MeetingRecorderPhone -configuration Debug -destination 'generic/platform=iOS' -allowProvisioningUpdates \
-  PHONE_APP_ID=com.chetangoel.MeetingRecorder.iOS.samples PHONE_APP_NAME='Sample Meetings' CODE_SIGN_ENTITLEMENTS=
+xcodebuild -project MeetingRecorder.xcodeproj -scheme MeetingRecorderPhone -configuration Release -destination 'generic/platform=iOS' -allowProvisioningUpdates \
+  SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG PHONE_APP_ID=com.chetangoel.MeetingRecorder.iOS.samples PHONE_APP_NAME='Sample Meetings' CODE_SIGN_ENTITLEMENTS=
 ```
 
 The question appears when a supported native client starts audio activity, when a browser has sustained microphone and output activity, or when a calendar event with a call link begins. **Don't Record** answers it until that call ends.

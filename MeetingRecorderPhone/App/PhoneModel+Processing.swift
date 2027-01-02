@@ -18,7 +18,18 @@ extension PhoneModel {
     }
 
     // The queue still runs from memory if this fails, and the audio is safe.
+    // It is written beside the main thread, because a row is usually moving.
     func saveQueue() {
+        let earlier = savingQueue
+        savingQueue = Task { [queue, store] in
+            // In the same order, so the file ends up as the queue is.
+            await earlier?.value
+            await Self.save(queue, in: store)
+        }
+    }
+
+    @concurrent
+    private nonisolated static func save(_ queue: ProcessingQueue, in store: TranscriptStore) async {
         try? store.saveProcessingQueue(queue)
     }
 
@@ -79,9 +90,9 @@ extension PhoneModel {
         setState(job.id, job.transcriptSaved || job.audioURL == nil ? .analyzing : .transcribing(progress: 0))
         do {
             try await runPipeline(for: job)
+            await reloadInBackground()
             queue.remove(job.id)
             saveQueue()
-            reload()
             announce(job.id)
         } catch where Task.isCancelled {
             setState(job.id, .queued)
@@ -101,7 +112,7 @@ extension PhoneModel {
             _ = try store.save(note, folder: nil)
             queue.update(job.id) { $0.transcriptSaved = true }
             saveQueue()
-            reload()
+            await reloadInBackground()
         }
         if settings.analysisEnabled { try await writeFirstNotes(for: job, event: event, apiKey: apiKey) }
         for url in job.audioURLs { try? FileManager.default.removeItem(at: url) }
@@ -160,7 +171,10 @@ extension PhoneModel {
                 cost: result.cost,
                 audioFilename: settings.keepRecordings ? try await keep(audio) : nil,
                 analysisMarkdown: nil,
-                transcriptMarkdown: result.text,
+                // With the times, a passage can be played.
+                transcriptMarkdown: result.segments.isEmpty
+                    ? result.text
+                    : TrackTranscriptBuilder.markdown(room: result.segments),
                 transcriptFilename: nil,
                 attendees: event?.attendees ?? [],
                 ownNotes: job.ownNotes
@@ -236,10 +250,10 @@ extension PhoneModel {
                     _ = try? addNotes(AnalysisPlaceholder.unavailable(failure.message), to: record.id)
                 }
             }
+            await reloadInBackground()
             rewritingNotes.remove(record.id)
-            if worker == nil, rewritingNotes.isEmpty { background.end(isDone: true) }
-            reload()
             announce(record.id)
+            if worker == nil, rewritingNotes.isEmpty { background.end(isDone: true) }
         }
     }
 

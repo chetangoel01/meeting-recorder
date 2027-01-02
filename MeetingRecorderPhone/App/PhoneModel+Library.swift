@@ -4,9 +4,38 @@ import UniformTypeIdentifiers
 
 // What people do with their meetings.
 extension PhoneModel {
+    // Right after something the person did, so the list answers at once.
     func reload() {
+        reloads += 1
         transcripts = store.loadTranscripts()
         folders = store.folders()
+    }
+
+    // For everything that happens by itself. Reading many meetings takes
+    // longer than a frame, and something may be moving.
+    func reloadInBackground() async {
+        let earlier = reloading
+        let task = Task {
+            // One after the other, so an older list never replaces a newer one.
+            await earlier?.value
+            var count: Int
+            repeat {
+                count = reloads
+                let library = await Self.library(in: store)
+                guard count == reloads else { continue }
+                transcripts = library.transcripts
+                folders = library.folders
+            } while count != reloads
+        }
+        reloading = task
+        await task.value
+    }
+
+    @concurrent
+    private nonisolated static func library(
+        in store: TranscriptStore
+    ) async -> (transcripts: [TranscriptRecord], folders: [String]) {
+        (store.loadTranscripts(), store.folders())
     }
 
     func markSeen(_ id: UUID) {
@@ -43,7 +72,7 @@ extension PhoneModel {
     ) {
         isMovingNotes = true
         cloudProblem = nil
-        cloud.changed = { [weak self] in self?.reload() }
+        cloud.changed = { [weak self] in Task { await self?.reloadInBackground() } }
         Task {
             do {
                 store = try await move()
@@ -52,8 +81,8 @@ extension PhoneModel {
                 cloudProblem = error.localizedDescription
                 failed()
             }
+            await reloadInBackground()
             isMovingNotes = false
-            reload()
             runQueue()
         }
     }
@@ -111,20 +140,27 @@ extension PhoneModel {
 
     // Formatted text for documents and mail, plain text for everything else.
     func copyNotes(_ record: TranscriptRecord) {
-        let notes = NotesDocument(markdown: record.readableNotes).withoutActionItems
-        copy(notes.plainText, html: notes.html)
+        let notes = NotesDocument(markdown: record.readableNotes)
+        copy(notes.plainText, html: notes.html, of: record)
     }
 
     func copyTranscript(_ record: TranscriptRecord) {
         let transcript = TranscriptDocument(markdown: record.text)
-        copy(transcript.plainText, html: transcript.html)
+        copy(transcript.plainText, html: transcript.html, of: record)
     }
 
-    private func copy(_ text: String, html: String) {
+    private func copy(_ text: String, html: String, of record: TranscriptRecord) {
         UIPasteboard.general.items = [[
             UTType.html.identifier: Data("<meta charset=\"utf-8\">\(html)".utf8),
             UTType.utf8PlainText.identifier: text,
         ]]
+        copied = record.id
+        UIAccessibility.post(notification: .announcement, argument: "Copied")
+        showingCopied?.cancel()
+        showingCopied = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { copied = nil }
+        }
     }
 
     // MARK: - Filing
@@ -146,6 +182,19 @@ extension PhoneModel {
             guard var note = store.note(for: record) else { throw CocoaError(.fileReadCorruptFile) }
             note.ownNotes = text
             return try store.update(record, with: note)
+        }
+    }
+
+    // Into the meeting's own file. Only this meeting is read again: a tap on a
+    // box is answered in the same frame.
+    func setTask(_ task: NotesDocument.Task, done: Bool, in record: TranscriptRecord) {
+        do {
+            let changed = try store.setTask(task, done: done, in: record)
+            reloads += 1
+            if let index = transcripts.firstIndex(where: { $0.id == record.id }) { transcripts[index] = changed }
+        } catch {
+            alert = PhoneAlert(title: "That Couldn’t Be Saved", message: error.localizedDescription)
+            reload()
         }
     }
 

@@ -79,6 +79,9 @@ final class ModelCatalogTests: XCTestCase {
     func testCostsAreRoundedToWhatAnEstimateIsWorth() {
         let locale = Locale(identifier: "en_US")
         XCTAssertEqual(CostEstimate.label(0.0745, locale: locale), "About $0.07")
+        XCTAssertEqual(CostEstimate.paid(0.0312, locale: locale), "$0.03")
+        XCTAssertEqual(CostEstimate.paid(0.0012, locale: locale), "under $0.01")
+        XCTAssertEqual(CostEstimate.paid(0, locale: locale), "$0.00")
         XCTAssertEqual(CostEstimate.label(1.2, locale: locale), "About $1.20")
         XCTAssertEqual(CostEstimate.label(0.0004, locale: locale), "Less than $0.01")
         XCTAssertEqual(CostEstimate.label(0, locale: locale), "Free")

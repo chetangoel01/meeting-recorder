@@ -13,7 +13,8 @@ struct TranscriptDocument: Equatable, Sendable {
 
     // "**Speaker** [0:00]" on its own line, or "**Speaker:** text" with the
     // utterance on the same line: anything after the name and an optional
-    // [m:ss] is the start of the text.
+    // [m:ss] is the start of the text. "**[0:00]**" has a time and nobody's
+    // name, because one microphone heard everyone.
     init(markdown: String) {
         blocks = markdown.components(separatedBy: "\n\n").map { paragraph in
             let lines = paragraph.components(separatedBy: "\n")
@@ -23,19 +24,27 @@ struct TranscriptDocument: Equatable, Sendable {
             else {
                 return Block(speaker: nil, timestamp: nil, text: paragraph)
             }
-            var speaker = String(header[header.index(header.startIndex, offsetBy: 2)..<nameEnd.lowerBound])
+            let name = String(header[header.index(header.startIndex, offsetBy: 2)..<nameEnd.lowerBound])
                 .trimmingCharacters(in: .whitespaces)
-            if speaker.hasSuffix(":") { speaker.removeLast() }
+            let isTime = name.hasPrefix("[") && Self.seconds(name.trimmingCharacters(in: ["[", "]"])) != nil
+            let speaker: String? = isTime ? nil : name.hasSuffix(":") ? String(name.dropLast()) : name
             var remainder = header[nameEnd.upperBound...].trimmingCharacters(in: .whitespaces)
             if remainder.hasPrefix(":") { remainder = String(remainder.dropFirst()).trimmingCharacters(in: .whitespaces) }
-            var timestamp: String?
-            if remainder.hasPrefix("["), let close = remainder.firstIndex(of: "]") {
+            var timestamp = isTime ? name.trimmingCharacters(in: ["[", "]"]) : nil
+            if !isTime, remainder.hasPrefix("["), let close = remainder.firstIndex(of: "]") {
                 timestamp = String(remainder[remainder.index(after: remainder.startIndex)..<close])
                 remainder = String(remainder[remainder.index(after: close)...]).trimmingCharacters(in: .whitespaces)
             }
             let text = ([remainder].filter { !$0.isEmpty } + lines.dropFirst()).joined(separator: "\n")
             return Block(speaker: speaker, timestamp: timestamp, text: text)
         }
+    }
+
+    // "1:02:03" is 3723.
+    static func seconds(_ timestamp: String) -> TimeInterval? {
+        let parts = timestamp.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) }
+        guard (2...3).contains(parts.count), parts.allSatisfy({ $0 != nil && $0! >= 0 }) else { return nil }
+        return TimeInterval(parts.reduce(0) { $0 * 60 + ($1 ?? 0) })
     }
 
     var plainText: String {
@@ -49,9 +58,11 @@ struct TranscriptDocument: Equatable, Sendable {
     var html: String {
         blocks.map { block in
             let text = InlineMarkdown.escaped(block.text).replacingOccurrences(of: "\n", with: "<br>")
-            guard let speaker = block.speaker else { return "<p>\(text)</p>" }
-            let time = block.timestamp.map { " [\(InlineMarkdown.escaped($0))]" } ?? ""
-            return "<p><strong>\(InlineMarkdown.escaped(speaker))</strong>\(time)<br>\(text)</p>"
+            let header = [
+                block.speaker.map { "<strong>\(InlineMarkdown.escaped($0))</strong>" },
+                block.timestamp.map { "[\(InlineMarkdown.escaped($0))]" },
+            ].compactMap { $0 }.joined(separator: " ")
+            return header.isEmpty ? "<p>\(text)</p>" : "<p>\(header)<br>\(text)</p>"
         }
         .joined()
     }
