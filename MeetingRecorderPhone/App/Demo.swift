@@ -187,13 +187,16 @@ private final class DemoServer: URLProtocol, @unchecked Sendable {
         - How do they work with designers?
         """
 
-    static let transcript = """
-        Okay, let's start with onboarding. The new flow has been live for a week and setup takes about four minutes now, down from nine.
-
-        That's a big difference. Where do people still get stuck?
-
-        The import step. About one in five stops there. I think we ask too early, before anyone has seen what the product does.
-        """
+    // One microphone heard everyone, so there are times but no names.
+    private static let passages: [(start: Double, text: String)] = [
+        (0, "Okay, let's start with onboarding. The new flow has been live for a week and setup takes about four minutes now, down from nine."),
+        (13, "That's a big difference. Where do people still get stuck?"),
+        (21, "The import step. About one in five stops there. I think we ask too early, before anyone has seen what the product does."),
+        (34, "Then let's show a sample project first, and ask for the import later."),
+    ]
+    static let transcript = passages
+        .map { "**[\(TrackTranscriptBuilder.timestamp($0.start))]**\n\($0.text)" }
+        .joined(separator: "\n\n")
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -203,7 +206,11 @@ private final class DemoServer: URLProtocol, @unchecked Sendable {
         let path = request.url?.path ?? ""
         let answer: [String: Any]
         if path.hasSuffix("/transcriptions") {
-            answer = ["text": Self.transcript, "usage": ["cost": 0.001]]
+            answer = [
+                "text": Self.passages.map(\.text).joined(separator: " "),
+                "segments": Self.passages.map { ["start": $0.start, "end": $0.start + 8, "text": $0.text] as [String: Any] },
+                "usage": ["cost": 0.001],
+            ]
         } else if path.hasSuffix("/completions") {
             let text = "Title: Onboarding Test Results\nFolder: Product\n\n\(Self.notes)"
             answer = ["choices": [["message": ["content": text]]], "usage": ["cost": 0.002]]

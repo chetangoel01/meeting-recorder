@@ -1,16 +1,9 @@
 import SwiftUI
 import UIKit
 
-// What the screens share: white cards on a light grey page, colour for the
-// folders, and red for nothing but recording.
+// What the screens share: white cards on a light grey page, and red for nothing
+// but recording.
 extension Color {
-    // A step lighter than the page in the dark, where a shadow shows nothing.
-    // Sheets are lighter there than the screen below them.
-    static let surface = Color(uiColor: UIColor { traits in
-        guard traits.userInterfaceStyle == .dark else { return .white }
-        return UIColor(white: traits.userInterfaceLevel == .elevated ? 0.17 : 0.1, alpha: 1)
-    })
-
     // Behind cards. Neutral, unlike iOS's own, which is a little blue.
     static let page = Color(uiColor: UIColor { traits in
         UIColor(white: traits.userInterfaceStyle == .dark ? 0.04 : 0.955, alpha: 1)
@@ -21,26 +14,7 @@ extension Color {
     })
 }
 
-// A fine edge and a soft shadow.
-struct RaisedSurface<Outline: InsettableShape>: View {
-    let outline: Outline
-
-    var body: some View {
-        outline
-            .fill(
-                Color.surface
-                    .shadow(.drop(color: .black.opacity(0.04), radius: 1, y: 1))
-                    .shadow(.drop(color: .black.opacity(0.06), radius: 10, y: 4))
-            )
-            .overlay { outline.strokeBorder(.primary.opacity(0.09), lineWidth: 1) }
-    }
-}
-
 extension View {
-    func raised() -> some View {
-        background { RaisedSurface(outline: .rect(cornerRadius: 22, style: .continuous)) }
-    }
-
     // Large letters need less room between them, and less between their lines.
     func pageTitle() -> some View {
         font(.title.bold())

@@ -119,11 +119,13 @@ struct TranscriptView: View {
         VStack(alignment: .leading, spacing: 16) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 VStack(alignment: .leading, spacing: 4) {
-                    if let speaker = block.speaker {
+                    if block.speaker != nil || block.timestamp != nil {
                         HStack(spacing: 6) {
-                            Text(speaker)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(speaker == "Me" ? Color.accentColor : Color.secondary)
+                            if let speaker = block.speaker {
+                                Text(speaker)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(speaker == "Me" ? Color.accentColor : Color.secondary)
+                            }
                             if let timestamp = block.timestamp {
                                 Text(timestamp)
                                     .font(.caption.monospacedDigit())

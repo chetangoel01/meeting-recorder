@@ -26,6 +26,12 @@ final class RecordingUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
     }
 
+    private func passage(_ text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    private var position: String { app.descendants(matching: .any)["Position"].firstMatch.value as? String ?? "" }
+
     // The list below the page has the same buttons.
     private func inFront(_ button: String) -> XCUIElement {
         let all = app.buttons.matching(identifier: button)
@@ -47,9 +53,9 @@ final class RecordingUITests: XCTestCase {
         let pause = app.buttons["Pause"]
         XCTAssertTrue(pause.waitForExistence(timeout: 20))
         sleep(2)
-        // The panel has taken the place of the tabs and the button.
-        XCTAssertFalse(app.buttons["Search"].isEnabled)
-        XCTAssertFalse(app.buttons["Start Recording"].isHittable)
+        // Stop has taken the place of the button, also in a search.
+        XCTAssertFalse(app.buttons["Start Recording"].exists)
+        XCTAssertTrue(app.buttons["Stop"].isHittable)
         pause.tap()
         XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["elapsed"].label, "Paused")
@@ -65,11 +71,10 @@ final class RecordingUITests: XCTestCase {
         XCTAssertTrue(page.waitForExistence(timeout: 5))
         page.tap()
         page.typeText("Ask Tom about the copy")
-        // Without the keyboard, Stop is as large as Record was.
         app.buttons["Hide Keyboard"].tap()
         sleep(1)
         inFront("Pause").tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'Paused'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Paused'")).firstMatch.waitForExistence(timeout: 5))
         inFront("Resume").tap()
         sleep(1)
         inFront("Stop").tap()
@@ -78,13 +83,12 @@ final class RecordingUITests: XCTestCase {
         let row = self.meeting("Onboarding Test Results")
         XCTAssertTrue(row.waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["Start Recording"].isHittable)
-        XCTAssertTrue(app.buttons["Search"].isHittable)
         row.tap()
         XCTAssertTrue(app.staticTexts["Open questions"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Action items"].exists)
         XCTAssertTrue(app.staticTexts["Ask Tom about the copy"].exists)
         app.buttons["Transcript"].tap()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'start with onboarding'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(passage("start with onboarding").waitForExistence(timeout: 5))
     }
 
     func testARecordingSurvivesTheEndOfTheApp() {
@@ -114,16 +118,21 @@ final class RecordingUITests: XCTestCase {
         XCTAssertFalse(field.exists)
     }
 
-    // The field takes the place of the red button, which has to come back.
+    // The keyboard takes the place of the red button, which has to come back.
     func testSearching() {
         launch()
         XCTAssertTrue(meeting("Weekly Product Sync").waitForExistence(timeout: 20))
-        app.buttons["Search"].tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.isHittable)
+        field.tap()
         // Nothing is typed: the simulator's keyboard sometimes stays away.
-        XCTAssertTrue(app.descendants(matching: .any)["searchField"].firstMatch.waitForExistence(timeout: 10))
+        let close = app.buttons.matching(NSPredicate(format: "label IN {'Close', 'Cancel'}")).firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Start Recording"].exists)
-        app.buttons["Close"].tap()
+        close.tap()
         XCTAssertTrue(app.buttons["Start Recording"].waitForExistence(timeout: 5))
+        sleep(1)
         XCTAssertTrue(app.buttons["Start Recording"].isHittable)
         XCTAssertTrue(meeting("Weekly Product Sync").exists)
     }
@@ -158,24 +167,30 @@ final class RecordingUITests: XCTestCase {
         sleep(2)
         pause.tap()
         XCTAssertTrue(play.waitForExistence(timeout: 5))
-        let position = app.descendants(matching: .any)["Position"].firstMatch.value as? String ?? ""
         XCTAssertFalse(position.hasPrefix("0:00"), position)
+
+        // A passage plays from where it was said.
+        app.buttons["Transcript"].tap()
+        passage("The import step").tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        pause.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        XCTAssertTrue(position.hasPrefix("0:2"), position)
     }
 
-    func testDays() {
+    func testCalendar() {
         launch()
         XCTAssertTrue(meeting("Weekly Product Sync").waitForExistence(timeout: 20))
-        app.buttons["Days"].tap()
-        let before = app.buttons["Week Before"]
+        app.buttons["More"].tap()
+        app.buttons["Calendar"].tap()
+        let before = app.buttons["Month Before"]
         XCTAssertTrue(before.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Week After"].isEnabled)
+        XCTAssertFalse(app.buttons["Month After"].isEnabled)
         before.tap()
-        XCTAssertTrue(app.buttons["Week After"].isEnabled)
-        app.buttons["Week After"].tap()
-        sleep(1)
-        let block = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Weekly Product Sync' AND label CONTAINS 'Product'")).allElementsBoundByIndex.first { $0.isHittable }
-        XCTAssertNotNil(block)
-        block?.tap()
+        XCTAssertTrue(app.buttons["Month After"].isEnabled)
+        app.buttons["Month After"].tap()
+        XCTAssertTrue(meeting("Weekly Product Sync").waitForExistence(timeout: 5))
+        meeting("Weekly Product Sync").tap()
         XCTAssertTrue(app.staticTexts["Action items"].waitForExistence(timeout: 10))
     }
 
@@ -187,6 +202,10 @@ final class RecordingUITests: XCTestCase {
         app.buttons["Hiring"].tap()
         XCTAssertTrue(meeting("Interview Debrief").waitForExistence(timeout: 5))
         XCTAssertFalse(meeting("Weekly Product Sync").exists)
+        // Back to all of them.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(meeting("Weekly Product Sync").waitForExistence(timeout: 5))
+        sleep(1)
         app.buttons["More"].tap()
         app.buttons["Settings"].tap()
         XCTAssertTrue(app.staticTexts["Signed In"].waitForExistence(timeout: 10))

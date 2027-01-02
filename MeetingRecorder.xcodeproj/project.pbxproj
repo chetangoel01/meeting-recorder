@@ -116,7 +116,7 @@
 		920C1974DFD53112190AB9D6 /* MicrophoneHealthPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39ED661AA1C635EC5F17CF64 /* MicrophoneHealthPolicyTests.swift */; };
 		9229508BB74329BEA531AD52 /* LiveMomentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CFCC30633453C34E0B803B5 /* LiveMomentTests.swift */; };
 		92DE7D5B4B1E7238E330351B /* LibraryState.swift in Sources */ = {isa = PBXBuildFile; fileRef = D63F6534E31F31F0030170AC /* LibraryState.swift */; };
-		9351C7F575ADB3DB82EC550E /* DaysView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CA6A80524AE306292FA562B /* DaysView.swift */; };
+		9351C7F575ADB3DB82EC550E /* CalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CA6A80524AE306292FA562B /* CalendarView.swift */; };
 		9451BFCDB166C4A1ADB71D60 /* MeetingActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B5EA561ED8F7AB91855B56 /* MeetingActivity.swift */; };
 		94F4EEFD44B2292D45483036 /* CloudLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58731549EF208B79E55B87CA /* CloudLibrary.swift */; };
 		9725EB62E6028796FE6B3DF2 /* UnfinishedMeeting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 701CC59F7EC73AC1BF84C3E3 /* UnfinishedMeeting.swift */; };
@@ -292,7 +292,7 @@
 		424EFDCEA60F1C0B4BD4016B /* RecordingActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingActivity.swift; sourceTree = "<group>"; };
 		45EE07A28BE4D4AC0446DC64 /* TranscriptHallucinationFilterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptHallucinationFilterTests.swift; sourceTree = "<group>"; };
 		48019B666D4766163C82543A /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
-		4CA6A80524AE306292FA562B /* DaysView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaysView.swift; sourceTree = "<group>"; };
+		4CA6A80524AE306292FA562B /* CalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarView.swift; sourceTree = "<group>"; };
 		4D4A67035CB89465C790A1DE /* PhoneModel+Processing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PhoneModel+Processing.swift"; sourceTree = "<group>"; };
 		4DDF5232981A7734AF0D141F /* PhoneIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneIntents.swift; sourceTree = "<group>"; };
 		4EAD963E3F91BB8E6E8F86C1 /* AnalysisClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalysisClient.swift; sourceTree = "<group>"; };
@@ -523,7 +523,7 @@
 		7AB44982DB3E728D874AC014 /* UI */ = {
 			isa = PBXGroup;
 			children = (
-				4CA6A80524AE306292FA562B /* DaysView.swift */,
+				4CA6A80524AE306292FA562B /* CalendarView.swift */,
 				161373AA0B928EED2CF4AFBC /* Dialogs.swift */,
 				60F0B2805D9271DF3A54055B /* FolderLook.swift */,
 				B93C31CEB61C35E0394B8A56 /* Look.swift */,
@@ -1180,7 +1180,7 @@
 				5E60AD5AF2B35B306140B32F /* CalendarMeetingMonitor.swift in Sources */,
 				CFD45AC1F97182D7CC316710 /* CallPresence.swift in Sources */,
 				9116E73D0C15841B634F77C3 /* CloudLibrary.swift in Sources */,
-				9351C7F575ADB3DB82EC550E /* DaysView.swift in Sources */,
+				9351C7F575ADB3DB82EC550E /* CalendarView.swift in Sources */,
 				1F133643F7C7BB7ABE11DDA4 /* Demo.swift in Sources */,
 				A4B44B36192C995E81E7B8CA /* Dialogs.swift in Sources */,
 				2B9C8374573877716ACACA7F /* ElapsedTime.swift in Sources */,
