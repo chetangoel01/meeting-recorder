@@ -1,80 +1,115 @@
 import SwiftUI
 
-// The library's reading pane: a meeting's notes and transcript, why it isn't
-// finished, or how to get a first one.
+// An open meeting: the other meetings on the left, its notes in the middle and
+// what was said on the right. A narrower window puts the transcript behind a
+// switch, and then leaves the list out.
 struct MeetingDetailView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var library: LibraryState
     let list: MeetingList
-    let shown: UUID?
+    let shown: UUID
+    let layout: ReadingLayout
 
     var body: some View {
         let record = model.transcripts.first { $0.id == shown }
-        let job = shown.flatMap(model.processingQueue.job)
+        let recording = record?.audioURL.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
 
-        Group {
-            if let record {
+        HStack(spacing: 0) {
+            if layout.hasList {
+                MeetingListColumn(model: model, library: library, list: list, shown: shown)
+                    .frame(width: layout.hasTranscript ? 240 : 220)
+                Divider()
+            }
+            meeting(record)
+                .overlay(alignment: .bottom) {
+                    if let player = library.player, player.isReady {
+                        PlayerBar(model: model, library: library, player: player)
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 16)
+                    }
+                }
+        }
+        .onChange(of: recording, initial: true) { library.listen(to: recording) }
+        // The recording would hear it.
+        .onChange(of: model.isCapturing) { _, isCapturing in
+            if isCapturing { library.player?.pause() }
+        }
+    }
+
+    @ViewBuilder
+    private func meeting(_ record: TranscriptRecord?) -> some View {
+        if let record {
+            HStack(spacing: 0) {
                 FinishedMeetingView(
                     model: model,
+                    library: library,
                     record: record,
-                    tab: tab(for: record),
-                    isWritingNotes: model.isWritingNotes(for: record.id)
+                    look: record.folder.map { FolderLook($0, among: model.folders) },
+                    tab: layout.hasTranscript ? .notes : tab(of: record),
+                    hasSwitch: !layout.hasTranscript && record.hasNotesTab(in: model),
+                    isWritingNotes: model.isWritingNotes(for: record.id),
+                    player: library.player
                 )
-                .id(record.id)
-            } else if let job {
-                UnfinishedMeetingView(model: model, job: job, hasAPIKey: model.hasAPIKey)
-                    .id(job.id)
-            } else {
-                nothingSelected
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .textBackgroundColor))
-        .modifier(HardTopScrollEdge())
-        .toolbar { toolbarItems(for: record, job: job) }
-    }
-
-    // A meeting without notes shows its transcript, whichever was open last.
-    private func tab(for record: TranscriptRecord) -> NoteTab {
-        hasNotesTab(record) ? library.tab : .transcript
-    }
-
-    private func hasNotesTab(_ record: TranscriptRecord) -> Bool {
-        record.notesState != .none || record.ownNotes != nil || model.isWritingNotes(for: record.id)
-    }
-
-    // MARK: - Toolbar
-
-    // The buttons stay where they are when nothing is open, dimmed, so the
-    // rest of the toolbar never moves.
-    @ToolbarContentBuilder
-    private func toolbarItems(for record: TranscriptRecord?, job: ProcessingJob?) -> some ToolbarContent {
-        if let record, hasNotesTab(record) {
-            ToolbarItem(placement: .principal) {
-                Picker("Show", selection: $library.tab) {
-                    ForEach(NoteTab.allCases, id: \.self) { Text($0.rawValue) }
+                if layout.hasTranscript {
+                    Divider()
+                    TranscriptColumn(model: model, library: library, record: record, player: library.player)
+                        .frame(width: 318)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 180)
             }
+            .id(record.id)
+        } else if let job = model.processingQueue.job(shown) {
+            UnfinishedMeetingView(model: model, job: job, hasAPIKey: model.hasAPIKey)
+                .id(job.id)
+        }
+    }
+
+    private func tab(of record: TranscriptRecord) -> NoteTab {
+        record.hasNotesTab(in: model) ? library.tab : .transcript
+    }
+}
+
+// What fits beside each other, from the width that the sidebar leaves.
+struct ReadingLayout: Equatable {
+    let hasList: Bool
+    let hasTranscript: Bool
+
+    init(width: CGFloat) {
+        hasList = width >= 650
+        hasTranscript = width >= 910
+    }
+}
+
+private extension TranscriptRecord {
+    // A meeting without notes only has its transcript to show.
+    @MainActor
+    func hasNotesTab(in model: AppModel) -> Bool {
+        notesState != .none || ownNotes != nil || model.isWritingNotes(for: id)
+    }
+}
+
+// The bar above an open meeting.
+struct MeetingToolbar: ToolbarContent {
+    @ObservedObject var model: AppModel
+    @ObservedObject var library: LibraryState
+    let shown: UUID
+    let layout: ReadingLayout
+
+    var body: some ToolbarContent {
+        let record = model.transcripts.first { $0.id == shown }
+
+        ToolbarItem(placement: .navigation) {
+            Button("Back", systemImage: "chevron.left", action: library.close)
+                .help("Back to all meetings (Esc)")
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if let record {
-                let tab = tab(for: record)
-                ShareButton(record: record, tab: tab)
-                CopyButton(model: model, record: record, tab: tab)
+                let showsNotes = record.hasNotesTab(in: model) && (layout.hasTranscript || library.tab == .notes)
+                ShareButton(record: record, tab: showsNotes ? .notes : .transcript)
+                CopyButton(model: model, record: record, tab: showsNotes ? .notes : .transcript)
                 InfoButton(model: model, record: record)
-            } else {
-                Group {
-                    Button("Share", systemImage: "square.and.arrow.up") {}
-                    Button("Copy", systemImage: "doc.on.doc") {}
-                    Button("Info", systemImage: "info.circle") {}
-                }
-                .disabled(true)
             }
             Menu {
-                if let job {
+                if let job = model.processingQueue.job(shown) {
                     UnfinishedMeetingActions(model: model, library: library, job: job)
                 } else {
                     MeetingActions(model: model, library: library, record: record)
@@ -84,52 +119,161 @@ struct MeetingDetailView: View {
             }
             .menuIndicator(.hidden)
             .help("More actions")
-            .disabled(shown == nil)
+        }
+    }
+}
+
+// MARK: - The others
+
+private struct MeetingListColumn: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var library: LibraryState
+    let list: MeetingList
+    let shown: UUID
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    LiveMeetingLine(model: model, library: library)
+                    jobs("Needs Attention", list.needsAttention)
+                    jobs("In Progress", list.inProgress)
+                    ForEach(MeetingFeed(list.records).groups) { group in
+                        header(group.title)
+                        ForEach(group.records) { record in
+                            row(record.id, title: record.title, detail: MeetingFeed.when(record))
+                            .contextMenu { MeetingActions(model: model, library: library, record: record) }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 20)
+            }
+            .onAppear { proxy.scrollTo(shown, anchor: .center) }
+            .onChange(of: shown) { proxy.scrollTo(shown) }
         }
     }
 
-    // MARK: - Nothing to read
+    private func header(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.top, 12)
+            .padding(.bottom, 3)
+            .accessibilityAddTraits(.isHeader)
+    }
 
-    // One message for the whole window. The list stays empty beside it.
     @ViewBuilder
-    private var nothingSelected: some View {
-        if !list.isEmpty {
-            ContentUnavailableView("No Meeting Selected", systemImage: "text.document")
-        } else if !library.search.isEmpty {
-            ContentUnavailableView.search(text: library.search)
-        } else if library.scope != .all {
-            ContentUnavailableView(
-                "No Meetings in “\(library.scope.title)”",
-                systemImage: "folder",
-                description: Text("Move To in a meeting’s menu puts it in a folder.")
-            )
-        } else if model.phase.isAvailable {
-            ContentUnavailableView {
-                Label("No Meetings Yet", systemImage: "waveform")
-            } description: {
-                Text("Meeting Recorder asks when a call starts. You can also start a recording yourself."
-                    + (model.hasAPIKey ? "" : " For transcripts and notes, sign in to OpenRouter."))
-            } actions: {
-                HStack {
-                    if model.hasAPIKey {
-                        Button("Start Recording", action: model.startManualRecording)
-                            .buttonStyle(.borderedProminent)
-                        Button("Import Meeting…", action: model.presentImportPanel)
-                    } else {
-                        Button(MeetingFailure.Fix.signIn.title) { model.fix(.signIn) }
-                            .buttonStyle(.borderedProminent)
-                        Button("Start Recording", action: model.startManualRecording)
-                    }
-                }
-                // The view is too narrow for both, and would cut their words.
-                .fixedSize()
+    private func jobs(_ title: String, _ jobs: [ProcessingJob]) -> some View {
+        if !jobs.isEmpty {
+            header(title)
+            ForEach(jobs) { job in
+                row(job.id, title: job.title, detail: UnfinishedMeeting.shortStatus(job))
+                .contextMenu { UnfinishedMeetingActions(model: model, library: library, job: job) }
             }
-        } else {
-            ContentUnavailableView(
-                "No Meetings Yet",
-                systemImage: "waveform",
-                description: Text("Your first one appears here when its recording is done.")
-            )
+        }
+    }
+
+    private func row(_ id: UUID, title: String, detail: String) -> some View {
+        Button { library.open(id) } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                Text(detail)
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+        }
+        .buttonStyle(SurfaceStyle(outline: .rect(cornerRadius: 10, style: .continuous), isSelected: id == shown))
+        .accessibilityAddTraits(id == shown ? .isSelected : [])
+        .id(id)
+    }
+}
+
+// A recording goes on while another meeting is read. The bar above has its
+// time and Stop, so this only leads back to its notes. What needs an answer
+// has its buttons here, too.
+private struct LiveMeetingLine: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var library: LibraryState
+
+    var body: some View {
+        switch model.liveMoment {
+        case nil, .saved, .starting, .saving:
+            EmptyView()
+        case let .recording(session, _):
+            Button { library.show(.meetings(.all)) } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(session.name)
+                        .font(.system(size: 13, weight: .semibold))
+                    Label("Recording. Write a note", systemImage: "circle.fill")
+                        .labelStyle(DotLabelStyle())
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+            }
+            .buttonStyle(SurfaceStyle(outline: .rect(cornerRadius: 12, style: .continuous)))
+        case let .question(candidate):
+            question("Record this meeting?", candidate.name) {
+                Button("Don’t Record", action: model.dismissPrompt)
+                Button("Record", action: model.recordPromptedMeeting)
+                    .buttonStyle(.borderedProminent)
+            }
+        case let .callEnded(session):
+            question("Call ended", "\(session.name). Still recording.") {
+                Button("Keep Recording", action: model.keepRecording)
+                Button("Stop", action: model.stopRecording)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+            }
+        case let .cannotRecord(problem):
+            question(problem.title, problem.explanation) {
+                Button("OK", action: model.dismissStatus)
+                if let fix = problem.fix {
+                    Button(fix.title) { model.fix(fix) }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+    }
+
+    private func question(_ title: String, _ detail: String, @ViewBuilder buttons: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                Text(detail)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 6) { buttons() }
+                .controlSize(.small)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.card, in: .rect(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private struct DotLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.icon
+                .font(.system(size: 7))
+                .foregroundStyle(.red)
+            configuration.title
         }
     }
 }
@@ -140,15 +284,27 @@ private struct FinishedMeetingView: View {
     // Not observed: a long meeting shouldn't be laid out again each time
     // something else in the app changes.
     let model: AppModel
+    let library: LibraryState
     let record: TranscriptRecord
+    let look: FolderLook?
     let tab: NoteTab
+    let hasSwitch: Bool
     let isWritingNotes: Bool
+    let player: RecordingPlayer?
 
     var body: some View {
-        MeetingPage(title: record.title, detail: detail) {
+        MeetingPage(title: record.title, detail: detail, dot: look?.color, hasPlayer: player?.isReady == true) {
+            if hasSwitch {
+                Picker("Show", selection: Binding(get: { library.tab }, set: { library.tab = $0 })) {
+                    ForEach(NoteTab.allCases, id: \.self) { Text($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
             switch tab {
             case .notes: notes
-            case .transcript: TranscriptView(text: record.text)
+            case .transcript: TranscriptView(model: model, library: library, text: record.text, player: player)
+                    .padding(.horizontal, -10)
             }
         }
     }
@@ -164,7 +320,6 @@ private struct FinishedMeetingView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            ownNotes
         } else if case let .failed(failure) = record.notesState {
             StatusCard {
                 Text("No notes yet")
@@ -179,35 +334,56 @@ private struct FinishedMeetingView: View {
                     Button("Try Again") { model.rewriteNotes(for: record) }
                 }
             }
-            ownNotes
+        } else if record.notesState == .none {
+            StatusCard {
+                Text("This meeting has no notes.")
+                    .foregroundStyle(.secondary)
+                Button("Write Notes") { model.rewriteNotes(for: record) }
+            }
         } else {
             NotesView(model: model, record: record)
         }
-    }
-
-    // They are there whatever happens to the written ones.
-    @ViewBuilder
-    private var ownNotes: some View {
+        // They are there whatever happens to the written ones.
         if let text = record.ownNotes {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("My notes")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                Text(text)
-                    .textSelection(.enabled)
-            }
+            OwnNotesView(model: model, library: library, text: text, player: player)
         }
     }
 
     private var detail: String {
         [
-            record.startedAt.formatted(date: .abbreviated, time: .shortened),
+            record.folder,
+            "\(MeetingFeed.day(record.startedAt)), \(record.startedAt.formatted(date: .omitted, time: .shortened))",
             MeetingLength.text(record.duration),
             record.sourceApplication,
-            record.folder,
         ]
         .compactMap { $0 }
-        .joined(separator: "  ·  ")
+        .joined(separator: " · ")
+    }
+}
+
+private struct TranscriptColumn: View {
+    let model: AppModel
+    let library: LibraryState
+    let record: TranscriptRecord
+    let player: RecordingPlayer?
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Transcript")
+                        .font(.system(size: 14, weight: .semibold))
+                        .padding(.horizontal, 10)
+                        .accessibilityAddTraits(.isHeader)
+                    TranscriptView(model: model, library: library, text: record.text, player: player) { line in
+                        withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(line, anchor: .center) }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 22)
+                .padding(.bottom, player?.isReady == true ? PlayerBar.room : 28)
+            }
+        }
     }
 }
 
@@ -223,7 +399,7 @@ private struct UnfinishedMeetingView: View {
         let status = UnfinishedMeeting(job, hasAPIKey: hasAPIKey)
         let started = job.session.startedAt.formatted(date: .abbreviated, time: .shortened)
 
-        MeetingPage(title: job.title, detail: "\(started)  ·  \(job.session.candidate.appName)") {
+        MeetingPage(title: job.title, detail: "\(started) · \(job.session.candidate.appName)") {
             StatusCard {
                 Text(status.headline)
                     .font(.headline)
@@ -256,24 +432,35 @@ private struct UnfinishedMeetingView: View {
 private struct MeetingPage<Content: View>: View {
     let title: String
     let detail: String
+    var dot: Color?
+    var hasPlayer = false
     @ViewBuilder let content: Content
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(title)
-                        .font(.title.weight(.semibold))
+                        .meetingTitle(27)
                         .textSelection(.enabled)
-                    Text(detail)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .accessibilityAddTraits(.isHeader)
+                    HStack(spacing: 7) {
+                        if let dot {
+                            Circle()
+                                .fill(dot)
+                                .frame(width: 8, height: 8)
+                        }
+                        Text(detail)
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 content
             }
             .frame(maxWidth: 640, alignment: .leading)
             .padding(.horizontal, 32)
-            .padding(.vertical, 28)
+            .padding(.top, 24)
+            .padding(.bottom, hasPlayer ? PlayerBar.room : 28)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -287,19 +474,7 @@ private struct StatusCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) { content }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
-    }
-}
-
-private struct HardTopScrollEdge: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            // A solid backing under the toolbar for text-heavy panes, the
-            // way Mail and Notes do it, in place of a hairline in one view.
-            content.scrollEdgeEffectStyle(.hard, for: .top)
-        } else {
-            content
-        }
+            .background(.fill.quaternary, in: .rect(cornerRadius: 12, style: .continuous))
     }
 }
 

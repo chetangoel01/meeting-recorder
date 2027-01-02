@@ -23,33 +23,25 @@ enum LibraryScope: Hashable, Sendable {
     }
 }
 
-// What the library's list shows: first the meetings that aren't finished,
-// then the finished ones by day, the way Notes groups them.
+// What the library lists: first the meetings that aren't finished, then the
+// finished ones, the newest first. The Mac groups those with `MeetingFeed`,
+// the iPhone with `groups`.
 //
 // A meeting has one ID from its recording to its notes. While it's in the
 // queue it is listed as unfinished, also when its transcript is already
 // saved, so it never appears twice.
 struct MeetingList {
-    struct Group: Identifiable {
-        let title: String
-        let records: [TranscriptRecord]
-        var id: String { title }
-    }
-
     // The newest first, like the meetings below them.
     let needsAttention: [ProcessingJob]
     // In the order they will be done.
     let inProgress: [ProcessingJob]
-    let groups: [Group]
+    let records: [TranscriptRecord]
 
     init(
         records: [TranscriptRecord],
         queue: ProcessingQueue,
         scope: LibraryScope = .all,
-        search: String = "",
-        now: Date = .now,
-        calendar: Calendar = .current,
-        locale: Locale = .current
+        search: String = ""
     ) {
         let search = search.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -62,21 +54,9 @@ struct MeetingList {
         let waiting = queue.jobs.filter { $0.failure == nil && isListed($0) }
         inProgress = waiting.filter(\.state.isRunning) + waiting.filter { !$0.state.isRunning }
 
-        var groups: [Group] = []
-        var title = ""
-        var members: [TranscriptRecord] = []
-        for record in Self.finished(records, queue: queue)
-        where scope.contains(record) && (search.isEmpty || Self.matches(record, search)) {
-            let day = Self.groupTitle(for: record.startedAt, now: now, calendar: calendar, locale: locale)
-            if day != title {
-                if !members.isEmpty { groups.append(Group(title: title, records: members)) }
-                title = day
-                members = []
-            }
-            members.append(record)
+        self.records = Self.finished(records, queue: queue).filter { record in
+            scope.contains(record) && (search.isEmpty || Self.matches(record, search))
         }
-        if !members.isEmpty { groups.append(Group(title: title, records: members)) }
-        self.groups = groups
     }
 
     static func finished(_ records: [TranscriptRecord], queue: ProcessingQueue) -> [TranscriptRecord] {
@@ -88,20 +68,22 @@ struct MeetingList {
 
     // Everything that can be selected, from top to bottom.
     var order: [UUID] {
-        needsAttention.map(\.id) + inProgress.map(\.id) + groups.flatMap { $0.records.map(\.id) }
+        needsAttention.map(\.id) + inProgress.map(\.id) + records.map(\.id)
     }
 
     // The number under the title is the number of rows, so it never says
     // "0 meetings" above one that waits for its notes.
     var count: Int { order.count }
 
-    // The same number for the sidebar, without making a list for each folder.
-    static func count(in scope: LibraryScope, finished: [TranscriptRecord], queue: ProcessingQueue) -> Int {
-        finished.count(where: scope.contains) + (scope == .all ? queue.jobs.count : 0)
-    }
+    // What to select when nothing is: the latest meeting.
+    var first: UUID? { records.first?.id ?? order.first }
 
-    // What to open when nothing was asked for: the latest meeting.
-    var first: UUID? { groups.first?.records.first?.id ?? order.first }
+    // The one above or below. Nil at the ends, and the latest without one.
+    func next(to id: UUID?, by step: Int) -> UUID? {
+        let order = order
+        guard let id, let index = order.firstIndex(of: id) else { return first }
+        return order.indices.contains(index + step) ? order[index + step] : nil
+    }
 
     // What to select once this meeting has left the list.
     func neighbor(of id: UUID) -> UUID? {
@@ -146,19 +128,26 @@ struct MeetingList {
         }
     }
 
-    private static func groupTitle(for date: Date, now: Date, calendar: Calendar, locale: Locale) -> String {
-        switch Age(date, now: now, calendar: calendar) {
-        case .today: return "Today"
-        case .yesterday: return "Yesterday"
-        case .thisWeek: return "Previous 7 Days"
-        case .older:
-            let month = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).month(.wide)
-            return date.formatted(calendar.isDate(date, equalTo: now, toGranularity: .year) ? month : month.year())
+    // The finished meetings by day, then by month: the iPhone's list.
+    func groups(
+        now: Date = .now,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> [MeetingFeed.Group] {
+        MeetingFeed.grouped(records) { date in
+            switch Age(date, now: now, calendar: calendar) {
+            case .today: return "Today"
+            case .yesterday: return "Yesterday"
+            case .thisWeek: return "Previous 7 Days"
+            case .older:
+                let month = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).month(.wide)
+                return date.formatted(calendar.isDate(date, equalTo: now, toGranularity: .year) ? month : month.year())
+            }
         }
     }
 
-    // "2:25 PM · 32 min · Product". The group above says which day it was,
-    // so a row only adds what that leaves open.
+    // "2:25 PM · 32 min · Product". For a list whose headings
+    // say which day it was, so a row only adds what that leaves open.
     static func detail(
         of record: TranscriptRecord,
         showsFolder: Bool,

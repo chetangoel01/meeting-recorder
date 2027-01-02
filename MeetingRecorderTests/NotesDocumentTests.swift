@@ -204,10 +204,10 @@ final class TranscriptDocumentTests: XCTestCase {
         XCTAssertEqual(TranscriptDocument(markdown: "**[0:05]**\nHello").plainText, "[0:05]\nHello")
         XCTAssertEqual(TranscriptDocument(markdown: "**[0:05]**\nHello").html, "<p>[0:05]<br>Hello</p>")
         XCTAssertEqual(blocks("**[draft]** Hello"), [.init(speaker: "[draft]", timestamp: nil, text: "Hello")])
-        XCTAssertEqual(TranscriptDocument.seconds("1:02:03"), 3723)
-        XCTAssertEqual(TranscriptDocument.seconds("0:05"), 5)
-        XCTAssertNil(TranscriptDocument.seconds("5"))
-        XCTAssertNil(TranscriptDocument.seconds("a:05"))
+        XCTAssertEqual(Timestamp.seconds("1:02:03"), 3723)
+        XCTAssertEqual(Timestamp.seconds("0:05"), 5)
+        XCTAssertNil(Timestamp.seconds("5"))
+        XCTAssertNil(Timestamp.seconds("a:05"))
     }
 
     func testPlainParagraphsStayPlain() {

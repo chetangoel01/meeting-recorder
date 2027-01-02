@@ -36,14 +36,14 @@ final class RecordingPlayer {
         duration = player.duration
     }
 
-    // The microphone and this can't both have the sound. Whoever calls it makes
-    // sure that nothing is being recorded, and the recorder takes the sound back
-    // for itself: nothing here ever turns it off.
-    func play(with recorder: PhoneRecorder) {
+    // Whoever calls it makes sure that nothing is being recorded. On the iPhone
+    // the microphone and this can't both have the sound, so its recorder is
+    // asked first and takes it back for itself: nothing here ever turns it off.
+    func play(ifAllowed isAllowed: @escaping @MainActor () async -> Bool = { true }) {
         guard let player, !isPlaying else { return }
         isPlaying = true
         starting = Task {
-            let isAllowed = await recorder.allowPlaying()
+            let isAllowed = await isAllowed()
             guard !Task.isCancelled else { return }
             guard isAllowed else { return isPlaying = false }
             if position >= duration - 0.1 { position = 0 }
@@ -87,7 +87,7 @@ final class RecordingPlayer {
             if (try? file.read(into: buffer, frameCount: 2048)) != nil, let channel = buffer.floatChannelData?[0], buffer.frameLength > 0 {
                 let count = Int(buffer.frameLength)
                 let power = (0..<count).reduce(Float(0)) { $0 + channel[$1] * channel[$1] } / Float(count)
-                loudest = max(loudest, PhoneRecorder.level(ofDecibels: 10 * log10(max(power, 1e-10))))
+                loudest = max(loudest, SoundLevel.fraction(ofDecibels: 10 * log10(max(power, 1e-10))))
             }
             if index % 3 == 2 {
                 levels.append(loudest)

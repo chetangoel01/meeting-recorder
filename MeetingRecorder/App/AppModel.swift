@@ -106,6 +106,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var rewritingNotes: Set<UUID> = []
     // OpenRouter's model list and prices, for the Settings pickers.
     let modelCatalog = ModelCatalog()
+    // What the user types while a meeting is recorded.
+    let notebook = LiveNotebook()
 
     var processingJobs: [ProcessingJob] { processingQueue.jobs }
 
@@ -432,6 +434,7 @@ final class AppModel: ObservableObject {
             if microphoneAccess == .notAsked { await requestMicrophoneAccess() }
             do {
                 let start = try await recorder.start(candidate: candidate, microphoneID: settings.microphoneID)
+                notebook.directory = recorder.activeWorkDirectory
                 phase = .recording(RecordingSession(candidate: candidate, startedAt: start))
                 watchCall()
             } catch {
@@ -494,9 +497,14 @@ final class AppModel: ObservableObject {
 
         Task {
             let expectedDuration = Date().timeIntervalSince(session.startedAt)
+            // With a line that wasn't finished when it stopped.
+            let ownNotes = notebook.finish()
             do {
                 let artifacts = try await recorder.stop(expectedDuration: expectedDuration)
-                enqueue(ProcessingJob(session: session, source: .recording(artifacts)))
+                var job = ProcessingJob(session: session, source: .recording(artifacts))
+                job.ownNotes = ownNotes
+                enqueue(job)
+                notebook.clear()
                 phase = .saved(session)
                 expire(after: .seconds(3))
             } catch {
@@ -506,9 +514,11 @@ final class AppModel: ObservableObject {
                 // transcribing. When nothing usable was produced there is
                 // nothing to keep.
                 if let artifacts = recorder.lastArtifacts {
-                    addUnfinished(session, artifacts, failure: MeetingFailure(error))
+                    addUnfinished(session, artifacts, ownNotes: ownNotes, failure: MeetingFailure(error))
+                    notebook.clear()
                     phase = .idle
                 } else {
+                    notebook.keepUnlessRecoverable()
                     let problem = CaptureProblem(stopError: error)
                     // A call that waited takes the screen at once, so then a
                     // notification says it.
@@ -524,12 +534,18 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func addUnfinished(_ session: RecordingSession, _ artifacts: RecordingArtifacts, failure: MeetingFailure) {
-        let job = ProcessingJob(
+    private func addUnfinished(
+        _ session: RecordingSession,
+        _ artifacts: RecordingArtifacts,
+        ownNotes: String?,
+        failure: MeetingFailure
+    ) {
+        var job = ProcessingJob(
             session: session,
             source: .recording(artifacts),
             state: .failed(message: failure.message)
         )
+        job.ownNotes = ownNotes
         processingQueue.add(job)
         persistProcessingQueue()
         notices.send(.unfinished(job, failure: failure))
@@ -611,6 +627,20 @@ final class AppModel: ObservableObject {
             }
         }
 #endif
+    }
+
+    // How loud it was since the last look, from 0 to 1.
+    func takeSoundLevel() -> Float {
+#if DEBUG
+        // A state that is only shown has no sound of its own.
+        if !recorder.isRecording { return abs(sin(Float(Date.now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1_000)) * 2.3)) * 0.8 }
+#endif
+        return SoundLevel.fraction(ofDecibels: 20 * log10(max(recorder.takeShownLevel(), 1e-5)))
+    }
+
+    func typeNote(_ text: String) {
+        guard case let .recording(session) = phase else { return }
+        notebook.notes.type(text, at: Date.now.timeIntervalSince(session.startedAt))
     }
 
     func toggleMicrophoneIncluded() {
@@ -980,6 +1010,8 @@ final class AppModel: ObservableObject {
         // never gets in the way of a question or a new recording.
         Task {
             for directory in orphans {
+                // Recovering takes the directory away.
+                let ownNotes = LiveNotebook.text(in: directory)
                 do {
                     guard let recovered = try await RecordingRecovery.recover(
                         workDirectory: directory,
@@ -995,7 +1027,9 @@ final class AppModel: ObservableObject {
                         ),
                         startedAt: recovered.startedAt
                     )
-                    enqueue(ProcessingJob(session: session, source: .recording(recovered.artifacts)))
+                    var job = ProcessingJob(session: session, source: .recording(recovered.artifacts))
+                    job.ownNotes = ownNotes
+                    enqueue(job)
                 } catch {
                     notices.send(.notRecovered)
                 }
@@ -1136,7 +1170,8 @@ final class AppModel: ObservableObject {
                 analysisMarkdown: nil,
                 transcriptMarkdown: transcriptMarkdown,
                 transcriptFilename: nil,
-                attendees: event?.attendees ?? []
+                attendees: event?.attendees ?? [],
+                ownNotes: job.ownNotes
             )
             return (note, event)
         }

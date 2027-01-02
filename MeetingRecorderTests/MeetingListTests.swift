@@ -67,10 +67,7 @@ final class MeetingListTests: XCTestCase {
         scope: LibraryScope = .all,
         search: String = ""
     ) -> MeetingList {
-        MeetingList(
-            records: records, queue: queue, scope: scope, search: search,
-            now: date(12, 23, 15, 0), calendar: calendar, locale: locale
-        )
+        MeetingList(records: records, queue: queue, scope: scope, search: search)
     }
 
     func testMeetingsAreGroupedByDayAndThenByMonth() {
@@ -86,10 +83,12 @@ final class MeetingListTests: XCTestCase {
             record("Last year", at: date(12, 30, year: 2025)),
         ])
 
-        XCTAssertEqual(list.groups.map(\.title), [
+        let groups = list.groups(now: date(12, 23, 15, 0), calendar: calendar, locale: locale)
+
+        XCTAssertEqual(groups.map(\.title), [
             "Today", "Yesterday", "Previous 7 Days", "December", "November", "December 2025",
         ])
-        XCTAssertEqual(list.groups.map(\.records.count), [3, 1, 2, 1, 1, 1])
+        XCTAssertEqual(groups.map(\.records.count), [3, 1, 2, 1, 1, 1])
         XCTAssertEqual(list.count, 9)
     }
 
@@ -134,7 +133,7 @@ final class MeetingListTests: XCTestCase {
         XCTAssertEqual(list.inProgress.map(\.id), [running.id, waiting.id])
         XCTAssertEqual(list.order, [newerFailure.id, failed.id, running.id, waiting.id, finished.id])
         XCTAssertEqual(list.count, 5)
-        XCTAssertEqual(list.first, finished.id, "the library opens with the latest meeting")
+        XCTAssertEqual(list.first, finished.id, "the latest meeting is the first to select")
     }
 
     // While its notes are being written, the saved transcript is on disk and
@@ -167,7 +166,7 @@ final class MeetingListTests: XCTestCase {
         XCTAssertEqual(list([], queue: queue).needsAttention.map(\.id), [late.id, early.id])
     }
 
-    func testTheSidebarCountsWhatEachListShows() {
+    func testTheCountIsWhatEachListShows() {
         let running = job("Zoom", state: .analyzing)
         let records = [
             record("Northwind", at: date(12, 20), folder: "Customers"),
@@ -176,10 +175,8 @@ final class MeetingListTests: XCTestCase {
             record("Zoom Call", at: date(12, 23), id: running.id),
         ]
         let queue = queue(running, job("Arc", state: .queued))
-        let finished = MeetingList.finished(records, queue: queue)
 
         for (scope, count) in [(LibraryScope.all, 4), (.unfiled, 1), (.folder("Customers"), 1), (.folder("Old"), 0)] {
-            XCTAssertEqual(MeetingList.count(in: scope, finished: finished, queue: queue), count, scope.title)
             XCTAssertEqual(list(records, queue: queue, scope: scope).count, count, scope.title)
         }
     }
@@ -221,5 +218,12 @@ final class MeetingListTests: XCTestCase {
         XCTAssertEqual(list.neighbor(of: records[0].id), records[1].id)
         XCTAssertEqual(list.neighbor(of: records[2].id), records[1].id)
         XCTAssertNil(self.list([records[0]]).neighbor(of: records[0].id))
+
+        // The arrow keys.
+        XCTAssertEqual(list.next(to: nil, by: 1), records[0].id)
+        XCTAssertEqual(list.next(to: records[0].id, by: 1), records[1].id)
+        XCTAssertEqual(list.next(to: records[1].id, by: -1), records[0].id)
+        XCTAssertNil(list.next(to: records[0].id, by: -1))
+        XCTAssertNil(list.next(to: records[2].id, by: 1))
     }
 }

@@ -175,7 +175,7 @@ private struct MeetingRows: View {
                 } else {
                     // What was found needs no headings, but each its day.
                     Section {
-                        rows((list.needsAttention + list.inProgress).map(Entry.unfinished) + list.groups.flatMap(\.records).map(Entry.finished))
+                        rows((list.needsAttention + list.inProgress).map(Entry.unfinished) + list.groups().flatMap(\.records).map(Entry.finished))
                     }
                 }
             }
@@ -228,7 +228,7 @@ private struct MeetingRows: View {
         let today = list.inProgress.filter { Calendar.current.isDateInToday($0.session.startedAt) }
             .sorted { $0.session.startedAt > $1.session.startedAt }
         let others = list.inProgress.filter { !Calendar.current.isDateInToday($0.session.startedAt) }
-        var groups = list.groups.map { Part(title: $0.title, entries: $0.records.map(Entry.finished)) }
+        var groups = list.groups().map { Part(title: $0.title, entries: $0.records.map(Entry.finished)) }
         if !today.isEmpty {
             if groups.first?.title != "Today" { groups.insert(Part(title: "Today", entries: []), at: 0) }
             groups[0].entries.insert(contentsOf: today.map(Entry.unfinished), at: 0)

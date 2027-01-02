@@ -23,7 +23,8 @@ struct MeetingRecorderApp: App {
         Window("Meeting Library", id: AppWindow.library.rawValue) {
             LibraryView(model: model, library: library)
         }
-        .defaultSize(width: 1040, height: 640)
+        // Wide enough for the list, the notes and the transcript of a meeting.
+        .defaultSize(width: 1240, height: 760)
         // The app delegate decides when it opens. At login it doesn't, also
         // when it was still open at the last logout.
         .defaultLaunchBehavior(.suppressed)

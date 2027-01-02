@@ -149,7 +149,7 @@ struct MeetingView: View {
             } else {
                 PhoneTranscriptView(text: record.text, player: player) { seconds in
                     player.seek(to: seconds / player.duration)
-                    if model.recorderState == .idle { player.play(with: model.recorder) }
+                    if model.recorderState == .idle { player.play(ifAllowed: model.recorder.allowPlaying) }
                 }
                 .padding(.top, 12)
             }
@@ -278,7 +278,7 @@ private struct PhoneNotesView: View {
     let record: TranscriptRecord
 
     var body: some View {
-        let sections = Self.ordered(Self.sections(of: NotesDocument(markdown: record.analysis ?? "").blocks))
+        let sections = NotesDocument(markdown: record.analysis ?? "").sectionsToRead
 
         VStack(alignment: .leading, spacing: 26) {
             ForEach(Array(sections.enumerated()), id: \.offset) { index, blocks in
@@ -290,35 +290,6 @@ private struct PhoneNotesView: View {
             }
         }
         .textSelection(.enabled)
-    }
-
-    // What is to be done and what is still open come right after the summary,
-    // as in the list. The file keeps its own order.
-    private static func ordered(_ sections: [[NotesDocument.Block]]) -> [[NotesDocument.Block]] {
-        guard let first = sections.first else { return [] }
-        let rest = sections.dropFirst()
-        func rank(_ blocks: [NotesDocument.Block]) -> Int {
-            if blocks.contains(where: { if case .task = $0 { true } else { false } }) { return 0 }
-            return isAboutQuestions(blocks) ? 1 : 2
-        }
-        return [first] + (0...2).flatMap { place in rest.filter { rank($0) == place } }
-    }
-
-    private static func isAboutQuestions(_ blocks: [NotesDocument.Block]) -> Bool {
-        if case let .heading(text) = blocks.first { MeetingDigest.isAboutQuestions(text) } else { false }
-    }
-
-    // Each starts with its heading.
-    private static func sections(of blocks: [NotesDocument.Block]) -> [[NotesDocument.Block]] {
-        blocks.reduce(into: []) { sections, block in
-            if case .heading = block {
-                sections.append([block])
-            } else if sections.isEmpty {
-                sections.append([block])
-            } else {
-                sections[sections.count - 1].append(block)
-            }
-        }
     }
 
     private func rows(_ blocks: [NotesDocument.Block]) -> some View {
@@ -434,7 +405,7 @@ private struct PhoneTranscriptView: View {
 
     var body: some View {
         let passages = TranscriptDocument(markdown: text).blocks.enumerated().map {
-            Passage(id: $0, block: $1, start: $1.timestamp.flatMap(TranscriptDocument.seconds))
+            Passage(id: $0, block: $1, start: $1.time)
         }
         let starts = passages.map(\.start)
 
@@ -512,7 +483,7 @@ private struct PlayerBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Button { player.isPlaying ? player.pause() : player.play(with: recorder) } label: {
+            Button { player.isPlaying ? player.pause() : player.play(ifAllowed: recorder.allowPlaying) } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 24))
                     .contentTransition(.symbolEffect(.replace))

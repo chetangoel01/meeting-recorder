@@ -62,6 +62,9 @@ final class MeetingAudioRecorder {
     // The loudest sound recorded from either side since the last call.
     func takePeakLevel() -> Float { captureOutput?.takePeakLevel() ?? 0 }
 
+    // The same for the picture of the sound, which looks more often.
+    func takeShownLevel() -> Float { captureOutput?.takeShownLevel() ?? 0 }
+
     // Exposed so the launch-time orphan sweep can never mistake the live
     // recording's segment directory for a leftover from a crash.
     var activeWorkDirectory: URL? { workDirectory }
@@ -785,6 +788,7 @@ final class SegmentedAudioCapture: @unchecked Sendable {
     private var hasBegun = false
     private var includedSources = Set([AudioSource.system, .microphone])
     private var peakLevel: Float = 0
+    private var shownLevel: Float = 0
 
     // The loudest buffer (RMS) of either source since the last call, to tell
     // a room that has gone quiet from one where people still talk.
@@ -792,6 +796,13 @@ final class SegmentedAudioCapture: @unchecked Sendable {
         statusLock.withLock {
             defer { peakLevel = 0 }
             return peakLevel
+        }
+    }
+
+    func takeShownLevel() -> Float {
+        statusLock.withLock {
+            defer { shownLevel = 0 }
+            return shownLevel
         }
     }
 
@@ -820,7 +831,10 @@ final class SegmentedAudioCapture: @unchecked Sendable {
         statusLock.withLock {
             lastSamples[source] = .now
             if level > 0 { lastSounds[source] = .now }
-            if isIncluded { peakLevel = max(peakLevel, level) }
+            if isIncluded {
+                peakLevel = max(peakLevel, level)
+                shownLevel = max(shownLevel, level)
+            }
         }
         guard isIncluded, !hasWriterFailure(source) else { return }
 

@@ -84,6 +84,9 @@ targets:
       - path: MeetingRecorder/Models/NotesDocument.swift
       - path: MeetingRecorder/Models/TranscriptDocument.swift
       - path: MeetingRecorder/Models/MeetingList.swift
+      - path: MeetingRecorder/Models/MeetingFeed.swift
+      - path: MeetingRecorder/Models/SoundLevel.swift
+      - path: MeetingRecorder/Models/LiveNotes.swift
       - path: MeetingRecorder/Models/MeetingFailure.swift
       - path: MeetingRecorder/Models/UnfinishedMeeting.swift
       - path: MeetingRecorder/Models/OpenRouterKey.swift
@@ -107,6 +110,8 @@ targets:
       - path: MeetingRecorder/Services/TrackTranscriptBuilder.swift
       - path: MeetingRecorder/Services/TranscriptHallucinationFilter.swift
       - path: MeetingRecorder/Services/CalendarMeetingMonitor.swift
+      - path: MeetingRecorder/Services/RecordingPlayer.swift
+      - path: MeetingRecorder/UI/FolderLook.swift
     dependencies:
       - target: MeetingRecorderPhoneActivity
         embed: true

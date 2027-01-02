@@ -7,9 +7,17 @@ struct TranscriptDocument: Equatable, Sendable {
         let speaker: String?
         let timestamp: String?
         let text: String
+
+        var time: TimeInterval? { timestamp.flatMap(Timestamp.seconds) }
     }
 
     let blocks: [Block]
+
+    // Which block is being said at this moment of the recording. Nil before the
+    // first one and in transcripts without times.
+    static func index(at time: TimeInterval, in times: [TimeInterval?]) -> Int? {
+        times.lastIndex { $0.map { $0 <= time } ?? false }
+    }
 
     // "**Speaker** [0:00]" on its own line, or "**Speaker:** text" with the
     // utterance on the same line: anything after the name and an optional
@@ -26,7 +34,7 @@ struct TranscriptDocument: Equatable, Sendable {
             }
             let name = String(header[header.index(header.startIndex, offsetBy: 2)..<nameEnd.lowerBound])
                 .trimmingCharacters(in: .whitespaces)
-            let isTime = name.hasPrefix("[") && Self.seconds(name.trimmingCharacters(in: ["[", "]"])) != nil
+            let isTime = name.hasPrefix("[") && Timestamp.seconds(name.trimmingCharacters(in: ["[", "]"])) != nil
             let speaker: String? = isTime ? nil : name.hasSuffix(":") ? String(name.dropLast()) : name
             var remainder = header[nameEnd.upperBound...].trimmingCharacters(in: .whitespaces)
             if remainder.hasPrefix(":") { remainder = String(remainder.dropFirst()).trimmingCharacters(in: .whitespaces) }
@@ -38,13 +46,6 @@ struct TranscriptDocument: Equatable, Sendable {
             let text = ([remainder].filter { !$0.isEmpty } + lines.dropFirst()).joined(separator: "\n")
             return Block(speaker: speaker, timestamp: timestamp, text: text)
         }
-    }
-
-    // "1:02:03" is 3723.
-    static func seconds(_ timestamp: String) -> TimeInterval? {
-        let parts = timestamp.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) }
-        guard (2...3).contains(parts.count), parts.allSatisfy({ $0 != nil && $0! >= 0 }) else { return nil }
-        return TimeInterval(parts.reduce(0) { $0 * 60 + ($1 ?? 0) })
     }
 
     var plainText: String {
