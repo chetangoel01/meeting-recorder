@@ -232,11 +232,14 @@ private struct TranscriptLine: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if let speaker = block.speaker {
+            // What the iPhone recorded has times, but nobody's name.
+            if block.speaker != nil || block.timestamp != nil {
                 HStack(spacing: 7) {
-                    Text(speaker)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(speaker == "Me" ? Color.accentColor : Color.secondary)
+                    if let speaker = block.speaker {
+                        Text(speaker)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(speaker == "Me" ? Color.accentColor : Color.secondary)
+                    }
                     if let timestamp = block.timestamp {
                         Text(timestamp)
                             .monospacedDigit()

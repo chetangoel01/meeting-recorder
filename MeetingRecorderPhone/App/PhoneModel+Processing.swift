@@ -171,7 +171,10 @@ extension PhoneModel {
                 cost: result.cost,
                 audioFilename: settings.keepRecordings ? try await keep(audio) : nil,
                 analysisMarkdown: nil,
-                transcriptMarkdown: result.text,
+                // With the times, a passage can be played.
+                transcriptMarkdown: result.segments.isEmpty
+                    ? result.text
+                    : TrackTranscriptBuilder.markdown(room: result.segments),
                 transcriptFilename: nil,
                 attendees: event?.attendees ?? [],
                 ownNotes: job.ownNotes

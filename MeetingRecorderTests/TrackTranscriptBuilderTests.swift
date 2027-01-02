@@ -105,6 +105,34 @@ final class TrackTranscriptBuilderTests: XCTestCase {
         )
     }
 
+    func testARoomHasTimesAndNoNames() {
+        let markdown = TrackTranscriptBuilder.markdown(room: [
+            TimedTranscriptChunk(offset: 0, text: "Okay.", joinsInline: true),
+            TimedTranscriptChunk(offset: 12, text: "Let's start.", joinsInline: true),
+            TimedTranscriptChunk(offset: 31, text: "The import step.", joinsInline: true),
+            TimedTranscriptChunk(offset: 40, text: "_[Transcription failed]_"),
+            TimedTranscriptChunk(offset: 42, text: "Anyway.", joinsInline: true),
+        ])
+
+        XCTAssertEqual(
+            markdown,
+            """
+            **[0:00]**
+            Okay. Let's start.
+
+            **[0:31]**
+            The import step.
+
+            **[0:40]**
+            _[Transcription failed]_
+
+            **[0:42]**
+            Anyway.
+            """
+        )
+        XCTAssertEqual(TranscriptDocument(markdown: markdown).blocks.map(\.timestamp), ["0:00", "0:31", "0:40", "0:42"])
+    }
+
     func testTimestampFormatting() {
         XCTAssertEqual(TrackTranscriptBuilder.timestamp(0), "0:00")
         XCTAssertEqual(TrackTranscriptBuilder.timestamp(65), "1:05")

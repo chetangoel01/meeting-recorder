@@ -199,6 +199,17 @@ final class TranscriptDocumentTests: XCTestCase {
         )
     }
 
+    func testATimeWithoutANameIsATime() {
+        XCTAssertEqual(blocks("**[1:02:03]**\nHello"), [.init(speaker: nil, timestamp: "1:02:03", text: "Hello")])
+        XCTAssertEqual(TranscriptDocument(markdown: "**[0:05]**\nHello").plainText, "[0:05]\nHello")
+        XCTAssertEqual(TranscriptDocument(markdown: "**[0:05]**\nHello").html, "<p>[0:05]<br>Hello</p>")
+        XCTAssertEqual(blocks("**[draft]** Hello"), [.init(speaker: "[draft]", timestamp: nil, text: "Hello")])
+        XCTAssertEqual(Timestamp.seconds("1:02:03"), 3723)
+        XCTAssertEqual(Timestamp.seconds("0:05"), 5)
+        XCTAssertNil(Timestamp.seconds("5"))
+        XCTAssertNil(Timestamp.seconds("a:05"))
+    }
+
     func testPlainParagraphsStayPlain() {
         XCTAssertEqual(blocks("Just text"), [.init(speaker: nil, timestamp: nil, text: "Just text")])
     }

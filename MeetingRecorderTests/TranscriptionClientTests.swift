@@ -83,6 +83,19 @@ final class TranscriptionClientTests: XCTestCase {
         XCTAssertEqual(result.cost, 0.002)
     }
 
+    // Three parts of two seconds. A part without times would leave gaps.
+    func testOneTrackKeepsItsTimesOnlyWhenAllPartsHaveThem() async throws {
+        StubTranscriptionServer.respond { _ in .segments([(0.5, "words")]) }
+        let timed = try await transcribe()
+        XCTAssertEqual(timed.segments.map(\.offset), [0.5, 2.5, 4.5])
+
+        StubTranscriptionServer.reset()
+        StubTranscriptionServer.respond { $0 == 1 ? .success("words") : .segments([(0.5, "words")]) }
+        let mixed = try await transcribe()
+        XCTAssertEqual(mixed.segments, [])
+        XCTAssertEqual(mixed.text, "words\n\nwords\n\nwords")
+    }
+
     func testNothingTranscribedFailsTheRun() async {
         StubTranscriptionServer.respond { _ in .failure(503) }
 

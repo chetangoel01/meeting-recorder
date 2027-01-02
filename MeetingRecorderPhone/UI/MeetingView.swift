@@ -9,7 +9,7 @@ struct MeetingView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab = Tab.notes
-    @State private var hasOpenedTranscript = false
+    @State private var isTitleAway = false
     @State private var showsDetails = false
     @State private var editsNotes = false
     @State private var player = RecordingPlayer()
@@ -22,42 +22,34 @@ struct MeetingView: View {
     var body: some View {
         let record = model.transcripts.first { $0.id == id }
         let job = model.queue.job(id)
-        let tabInFront = record.map(shown) ?? .notes
+        // The transcript is saved before the meeting has a name. Until then it
+        // keeps the one it had.
+        let title = job?.title ?? record?.title ?? ""
+        let audio = record?.audioURL ?? job?.audioURL
 
-        // Side by side, so each stays where it was scrolled to.
-        ZStack {
-            if record == nil || record.map(hasNotes) == true {
-                page(record, job, isShown: tabInFront == .notes) {
-                    if let record {
-                        notes(record)
-                        if let text = record.ownNotes { OwnNotes(text: text, isFirst: record.notesState == .none && !model.isWritingNotes(for: id)) }
-                    } else if let job {
-                        unfinished(job)
-                    }
-                }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if record != nil || job != nil { heading(title, record, job) }
+                content(record, job)
+                    .transition(.opacity)
             }
-            if let record, tabInFront == .transcript || hasOpenedTranscript {
-                page(record, job, isShown: tabInFront == .transcript) { PhoneTranscriptView(text: record.text) }
-            }
+            .frame(maxWidth: 640, alignment: .leading)
+            .padding(.top, 4)
+            .padding(.bottom, 30)
+            .frame(maxWidth: .infinity)
         }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 40 } action: { isTitleAway = $1 }
         .animation(reduceMotion ? .easeOut(duration: 0.2) : .smooth(duration: 0.3), value: Stage(record, job, isWriting: model.isWritingNotes(for: id)))
-        .onChange(of: tab) { if tab == .transcript { hasOpenedTranscript = true } }
         .overlay {
             if record == nil, job == nil {
                 ContentUnavailableView("This Meeting Is Gone", systemImage: "text.document")
             }
         }
-        .recordingPanel(of: model)
-        .safeAreaBar(edge: .bottom) {
-            // A recording has the sound and this place for itself.
-            if player.isReady, model.recorderState == .idle {
-                PlayerBar(player: player, recorder: model.recorder)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.2), value: player.isReady)
-        .task(id: record?.audioURL) {
-            if let audio = record?.audioURL { await player.load(audio) }
+        .background(Color.page.ignoresSafeArea())
+        // A recording has the sound and this place for itself.
+        .recordArea(of: model, hasOther: player.isReady) { PlayerBar(player: player, recorder: model.recorder) }
+        .task(id: audio) {
+            if let audio { await player.load(audio) }
         }
         .onChange(of: model.recorderState == .idle) { _, isIdle in
             if !isIdle { player.pause() }
@@ -66,25 +58,20 @@ struct MeetingView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main)) { _ in
             player.pause()
         }
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        // Small in the bar, once the large one has scrolled away.
+        .toolbar(removing: isTitleAway ? nil : .title)
         .toolbar {
             if let record {
-                if hasNotes(record) {
-                    ToolbarItem(placement: .principal) {
-                        Picker("Show", selection: $tab) {
-                            ForEach(Tab.allCases, id: \.self) { Text($0.rawValue) }
-                        }
-                        .pickerStyle(.segmented)
-                        .fixedSize()
-                    }
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    ShareLink(
-                        item: record.sharedText(notes: tabInFront == .notes),
-                        subject: Text(record.title)
-                    )
+                ToolbarItem(placement: .topBarTrailing) {
                     let isCopied = model.copied == id
                     Menu(isCopied ? "Copied" : "More", systemImage: isCopied ? "checkmark" : "ellipsis") {
+                        ShareLink(
+                            shown(record) == .notes ? "Share Notes…" : "Share Transcript…",
+                            item: record.sharedText(notes: shown(record) == .notes),
+                            subject: Text(record.title)
+                        )
                         MeetingActions(model: model, record: record, naming: $naming, showsDetails: $showsDetails, editsNotes: $editsNotes) { dismiss() }
                     }
                     .contentTransition(.symbolEffect(.replace))
@@ -117,39 +104,63 @@ struct MeetingView: View {
         hasNotes(record) ? tab : .transcript
     }
 
-    private func page(
-        _ record: TranscriptRecord?,
-        _ job: ProcessingJob?,
-        isShown: Bool,
-        @ViewBuilder content: () -> some View
-    ) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                if record != nil || job != nil {
-                    // The transcript is saved before the meeting has a name.
-                    // Until then it keeps the one it had.
-                    heading(
-                        job?.title ?? record?.title ?? "",
-                        [
-                            record?.folder,
-                            (record?.startedAt ?? job?.session.startedAt).map(Self.when),
-                            record.flatMap { MeetingLength.text($0.duration) },
-                        ].compactMap { $0 }.joined(separator: " · "),
-                        dot: record?.folder.map { FolderLook($0, among: model.folders).color }
-                    )
+    private func heading(_ title: String, _ record: TranscriptRecord?, _ job: ProcessingJob?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .pageTitle()
+                .contentTransition(.opacity)
+                .textSelection(.enabled)
+            Text(
+                [
+                    (record?.startedAt ?? job?.session.startedAt).map(Self.when),
+                    record.flatMap { MeetingLength.text($0.duration) },
+                    record?.folder,
+                ].compactMap { $0 }.joined(separator: " · ")
+            )
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .contentTransition(.opacity)
+            .padding(.top, 5)
+            if let record, hasNotes(record) {
+                Picker("Show", selection: $tab) {
+                    ForEach(Tab.allCases, id: \.self) { Text($0.rawValue) }
                 }
-                content()
-                    .transition(.opacity)
+                .pickerStyle(.segmented)
+                .padding(.top, 18)
             }
-            .frame(maxWidth: 640, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity)
         }
-        .opacity(isShown ? 1 : 0)
-        .animation(nil, value: isShown)
-        .allowsHitTesting(isShown)
-        .accessibilityHidden(!isShown)
+        .padding(.horizontal, 20)
+    }
+
+    private static func when(_ date: Date) -> String {
+        "\(MeetingFeed.day(date)), \(date.formatted(date: .omitted, time: .shortened))"
+    }
+
+    @ViewBuilder
+    private func content(_ record: TranscriptRecord?, _ job: ProcessingJob?) -> some View {
+        if let record {
+            if shown(record) == .notes {
+                VStack(alignment: .leading, spacing: 26) {
+                    notes(record)
+                    if let text = record.ownNotes { OwnNotes(text: text) }
+                }
+                .padding(.top, 26)
+                .padding(.horizontal, 20)
+            } else {
+                PhoneTranscriptView(text: record.text, player: player) { seconds in
+                    player.seek(to: seconds / player.duration)
+                    if model.recorderState == .idle { player.play(ifAllowed: model.recorder.allowPlaying) }
+                }
+                .padding(.top, 12)
+            }
+        } else if let job {
+            VStack(alignment: .leading, spacing: 26) {
+                unfinished(job)
+                if let text = job.ownNotes { OwnNotes(text: text) }
+            }
+            .padding(.top, 26)
+            .padding(.horizontal, 20)
+        }
     }
 
     // MARK: - Finished
@@ -157,17 +168,12 @@ struct MeetingView: View {
     @ViewBuilder
     private func notes(_ record: TranscriptRecord) -> some View {
         if model.isWritingNotes(for: record.id) {
-            StatusCard {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text("Writing notes…")
-                        .foregroundStyle(.secondary)
-                }
+            NotesSection("Summary") {
+                Text("Writing notes…")
+                    .foregroundStyle(.secondary)
             }
         } else if case let .failed(failure) = record.notesState {
-            StatusCard {
-                Text("No notes yet")
-                    .font(.headline)
+            NotesSection("No notes yet") {
                 Text("\(failure.reason). The transcript is ready.")
                     .foregroundStyle(.secondary)
                 ButtonRow {
@@ -189,9 +195,7 @@ struct MeetingView: View {
     private func unfinished(_ job: ProcessingJob) -> some View {
         let status = UnfinishedMeeting(job, hasAPIKey: model.hasAPIKey)
         return VStack(alignment: .leading, spacing: 20) {
-            StatusCard {
-                Text(status.headline)
-                    .font(.headline)
+            NotesSection(status.headline + (job.failure == nil ? "…" : "")) {
                 if let progress = status.progress {
                     ProgressView(value: progress)
                         .tint(.primary)
@@ -214,31 +218,6 @@ struct MeetingView: View {
             if job.failure != nil, let recording = job.audioURL {
                 ShareLink("Share Recording", item: recording)
             }
-        }
-    }
-
-    private static func when(_ date: Date) -> String {
-        "\(MeetingFeed.day(date)), \(date.formatted(date: .omitted, time: .shortened))"
-    }
-
-    private func heading(_ title: String, _ detail: String, dot: Color?) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .pageTitle()
-                .contentTransition(.opacity)
-                .textSelection(.enabled)
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                if let dot {
-                    Circle()
-                        .fill(dot)
-                        .frame(width: 8, height: 8)
-                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
-                }
-                Text(detail)
-                    .foregroundStyle(.secondary)
-                    .contentTransition(.opacity)
-            }
-            .font(.subheadline)
         }
     }
 
@@ -271,29 +250,24 @@ private struct ButtonRow<Content: View>: View {
     }
 }
 
-private struct StatusCard<Content: View>: View {
+// A heading and what belongs to it, on the page itself.
+private struct NotesSection<Content: View>: View {
+    let title: String
     @ViewBuilder let content: Content
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) { content }
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .raised()
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
     }
-}
-
-// A fine line separates what belongs together.
-private struct PlainSection<Content: View>: View {
-    var hasLine = true
-    @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) { content }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, hasLine ? 18 : 0)
-            .overlay(alignment: .top) {
-                if hasLine { Divider() }
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -306,55 +280,29 @@ private struct PhoneNotesView: View {
     var body: some View {
         let sections = NotesDocument(markdown: record.analysis ?? "").sectionsToRead
 
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 26) {
             ForEach(Array(sections.enumerated()), id: \.offset) { index, blocks in
-                // The first one is what the meeting was about. It is read first
-                // and needs no name.
-                if index == 0 {
-                    lead(blocks)
+                if case let .heading(text) = blocks.first {
+                    NotesSection(InlineMarkdown.plain(text)) { rows(Array(blocks.dropFirst())) }
                 } else {
-                    PlainSection { rows(blocks) }
+                    NotesSection(index == 0 ? "Summary" : "") { rows(blocks) }
                 }
             }
         }
         .textSelection(.enabled)
     }
 
-    private func lead(_ blocks: [NotesDocument.Block]) -> some View {
-        var blocks = blocks
-        if case let .heading(text) = blocks.first, blocks.count > 1, text.lowercased() == "summary" { blocks.removeFirst() }
-        return VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
-                if index == 0, case let .paragraph(text) = block {
-                    line(text).font(.title3)
-                } else {
-                    row(block)
-                }
-            }
-        }
-    }
-
     private func rows(_ blocks: [NotesDocument.Block]) -> some View {
-        let areQuestions = NotesDocument.isAboutQuestions(blocks)
-        return VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                if areQuestions, case let .bullet(text, 0) = block {
-                    QuestionRow(text: InlineMarkdown.plain(text))
-                        .padding(.vertical, -6)
-                } else {
-                    row(block)
-                }
-            }
+        VStack(alignment: .leading, spacing: 11) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in row(block) }
         }
     }
 
     @ViewBuilder
     private func row(_ block: NotesDocument.Block) -> some View {
         switch block {
-        case let .heading(text):
-            Text(inline(text))
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
+        case .heading:
+            EmptyView()
         case let .paragraph(text):
             line(text)
         case let .bullet(text, level):
@@ -374,7 +322,7 @@ private struct PhoneNotesView: View {
             rows(of: table)
         case let .task(task, level):
             TaskRow(model: model, record: record, task: task)
-                .padding(.vertical, -6)
+                .padding(.vertical, -4)
                 .padding(.leading, CGFloat(level) * 18)
         }
     }
@@ -401,7 +349,7 @@ private struct PhoneNotesView: View {
             }
         }
         .padding(16)
-        .background(.fill.tertiary, in: .rect(cornerRadius: 20))
+        .background(Color.card, in: .rect(cornerRadius: 16, style: .continuous))
     }
 
     private func item(_ text: String, mark: String, level: Int) -> some View {
@@ -430,13 +378,9 @@ private struct PhoneNotesView: View {
 // As they were typed.
 private struct OwnNotes: View {
     let text: String
-    let isFirst: Bool
 
     var body: some View {
-        PlainSection(hasLine: !isFirst) {
-            Text("My notes")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
+        NotesSection("My notes") {
             Text(text)
                 .lineSpacing(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -445,36 +389,88 @@ private struct OwnNotes: View {
     }
 }
 
+// Each passage says when it was. Where the sound was kept, a tap plays it from
+// there.
 private struct PhoneTranscriptView: View {
     let text: String
+    let player: RecordingPlayer
+    let play: (TimeInterval) -> Void
+    @State private var current: Int?
+
+    private struct Passage: Identifiable {
+        let id: Int
+        let block: TranscriptDocument.Block
+        let start: TimeInterval?
+    }
 
     var body: some View {
-        let blocks = TranscriptDocument(markdown: text).blocks
+        let passages = TranscriptDocument(markdown: text).blocks.enumerated().map {
+            Passage(id: $0, block: $1, start: $1.time)
+        }
+        let starts = passages.map(\.start)
 
         // An hour of talk is a lot of text to lay out at once.
-        LazyVStack(alignment: .leading, spacing: 16) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                VStack(alignment: .leading, spacing: 3) {
-                    if let speaker = block.speaker {
-                        HStack(spacing: 6) {
-                            Text(speaker)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(speaker == "Me" ? .primary : .secondary)
-                            if let timestamp = block.timestamp {
-                                Text(timestamp)
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(passages) { passage in
+                if player.isReady, let start = passage.start, start < player.duration {
+                    Button { play(start) } label: { row(passage.block) }
+                        .buttonStyle(PressedStyle(scale: 0.99))
+                        .background {
+                            if passage.id == current {
+                                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.card)
                             }
                         }
-                        .font(.footnote)
-                    }
-                    Text(block.text)
-                        .lineSpacing(3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityHint("Plays the recording from here")
+                        .accessibilityAddTraits(passage.id == current ? .isSelected : [])
+                        // A button's text can't be selected.
+                        .contextMenu {
+                            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = passage.block.text }
+                        }
+                } else {
+                    row(passage.block)
+                        .textSelection(.enabled)
                 }
             }
         }
-        .textSelection(.enabled)
+        .padding(.horizontal, 8)
+        .onChange(of: player.position, initial: true) { mark(starts) }
+        .task(id: player.isPlaying) {
+            while player.isPlaying, !Task.isCancelled {
+                mark(starts)
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+    }
+
+    // The passage that is heard. None before anything was played.
+    private func mark(_ starts: [TimeInterval?]) {
+        let time = player.time
+        let heard = player.isPlaying || time > 0
+            // What is played from a passage begins a hair before it.
+            ? starts.lastIndex { $0.map { $0 <= time + 0.1 } ?? false }
+            : nil
+        if heard != current { current = heard }
+    }
+
+    private func row(_ block: TranscriptDocument.Block) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if block.speaker != nil || block.timestamp != nil {
+                HStack(spacing: 6) {
+                    if let speaker = block.speaker { Text(speaker).fontWeight(.semibold) }
+                    if let timestamp = block.timestamp { Text(timestamp).monospacedDigit() }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+            Text(block.text)
+                .foregroundStyle(.primary)
+                .lineSpacing(3)
+                .multilineTextAlignment(.leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .contentShape(.rect)
     }
 }
 
@@ -484,55 +480,60 @@ private struct PhoneTranscriptView: View {
 private struct PlayerBar: View {
     let player: RecordingPlayer
     let recorder: PhoneRecorder
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 13) {
+        HStack(spacing: 10) {
             Button { player.isPlaying ? player.pause() : player.play(ifAllowed: recorder.allowPlaying) } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 24))
                     .contentTransition(.symbolEffect(.replace))
-                    .foregroundStyle(Color(.systemBackground))
-                    .frame(width: 48, height: 48)
-                    .background(.primary, in: .circle)
-                    .contentShape(.circle)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
             }
             .buttonStyle(PressedStyle())
             .accessibilityLabel(player.isPlaying ? "Pause Recording" : "Play Recording")
             TimelineView(.periodic(from: .now, by: player.isPlaying ? 0.1 : 3600)) { _ in
                 let time = player.time
-                HStack(spacing: 13) {
-                    bars(until: time / player.duration)
-                    Text(ElapsedTime.text(time > 0 ? time : player.duration))
-                        .font(.footnote.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                HStack(spacing: 12) {
+                    digits(ElapsedTime.text(time))
+                    track(until: time / player.duration)
+                    digits("-" + ElapsedTime.text(player.duration - time))
                 }
             }
         }
         .padding(.leading, 12)
-        .padding(.trailing, 18)
-        .frame(height: 72)
-        // Glass would turn the button and the bars grey.
-        .background { RaisedSurface(outline: .rect(cornerRadius: 24, style: .continuous)) }
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 4)
+        .padding(.trailing, 20)
+        .padding(.vertical, 9)
+        .frame(maxWidth: 640)
+        .frame(maxWidth: .infinity)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
-    private func bars(until fraction: Double) -> some View {
+    private func digits(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize()
+            .accessibilityHidden(true)
+    }
+
+    private func track(until fraction: Double) -> some View {
         GeometryReader { space in
-            HStack(spacing: 2) {
-                ForEach(Array(player.levels.enumerated()), id: \.offset) { index, level in
-                    Capsule()
-                        .fill(.primary.opacity(Double(index) < fraction * Double(player.levels.count) ? 1 : 0.22))
-                        .frame(height: 4 + CGFloat(level) * 30)
+            Capsule()
+                .fill(.fill.secondary)
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(.primary)
+                        .frame(width: space.size.width * min(max(fraction, 0), 1))
                 }
-            }
-            .frame(maxHeight: .infinity)
-            .contentShape(.rect)
-            .gesture(DragGesture(minimumDistance: 0).onChanged { player.seek(to: $0.location.x / space.size.width) })
+                .clipShape(.capsule)
+                .frame(height: 6)
+                .frame(maxHeight: .infinity)
+                .contentShape(.rect)
+                .gesture(DragGesture(minimumDistance: 0).onChanged { player.seek(to: $0.location.x / space.size.width) })
         }
+        .frame(height: 44)
         .accessibilityElement()
         .accessibilityLabel("Position")
         .accessibilityValue("\(ElapsedTime.text(player.time)) of \(ElapsedTime.text(player.duration))")
@@ -674,24 +675,5 @@ private struct TaskRow: View {
         .accessibilityLabel(InlineMarkdown.plain(task.text))
         .accessibilityValue(task.isDone ? "Done" : "Not done")
         .accessibilityAddTraits(task.isDone ? .isSelected : [])
-    }
-}
-
-private struct QuestionRow: View {
-    let text: String
-    @ScaledMetric(relativeTo: .body) private var side = 21
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 11) {
-            Image(systemName: "questionmark.circle")
-                .font(.system(size: side))
-                .foregroundStyle(.orange)
-                .accessibilityLabel("Open question")
-            Text(text)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.vertical, 11)
-        .contentShape(.rect)
     }
 }

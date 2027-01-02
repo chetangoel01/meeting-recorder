@@ -95,8 +95,8 @@ The iPhone app looks and works like the Mac's library, with a red button that re
 - Transcribes and writes notes with the same OpenRouter models and instructions as the Mac. It finishes in the background when iOS allows it, and otherwise the next time it is opened.
 - Names recordings after calendar events, once **Use My Calendar** is on.
 - Imports audio, video and transcripts from Files or another app's share sheet.
-- Lists the meetings by day, each with its time and length. The three dots show one folder. Action items can be ticked in a meeting, and the change is written to the note's file.
-- Shows every day with its meetings at their hours, and plays recordings whose audio was kept.
+- Lists the meetings by day, each with its time and length, and searches their names, notes and transcripts. The three dots show one folder, or a calendar. Action items can be ticked in a meeting, and the change is written to the note's file.
+- Plays recordings whose audio was kept. A tap on a passage of the transcript plays it from there, if the transcription model returns times.
 - Keeps notes in iCloud Drive from the start. Recordings, the queue and the OpenRouter key never leave the iPhone, except for the audio and transcript sent to OpenRouter.
 
 A recording that iOS cuts off, or a crash, loses nothing that was said until then: the next launch finds the file and goes on with it.

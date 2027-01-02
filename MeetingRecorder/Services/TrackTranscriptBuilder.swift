@@ -50,6 +50,22 @@ struct TrackTranscriptBuilder {
             .joined(separator: "\n\n")
     }
 
+    // One microphone heard everyone, so nobody has a name. Each paragraph says
+    // when it was, and is short enough to be found by listening to it.
+    static func markdown(room: [TimedTranscriptChunk], paragraphLength: TimeInterval = 30) -> String {
+        var paragraphs: [(offset: TimeInterval, text: String, isOpen: Bool)] = []
+        for chunk in room where !chunk.text.isEmpty {
+            if let last = paragraphs.last, last.isOpen, chunk.joinsInline, chunk.offset - last.offset < paragraphLength {
+                paragraphs[paragraphs.count - 1].text += " " + chunk.text
+            } else {
+                paragraphs.append((chunk.offset, chunk.text, chunk.joinsInline))
+            }
+        }
+        return paragraphs
+            .map { "**[\(timestamp($0.offset))]**\n\($0.text)" }
+            .joined(separator: "\n\n")
+    }
+
     static func timestamp(_ offset: TimeInterval) -> String {
         let total = max(0, Int(offset.rounded()))
         let hours = total / 3600

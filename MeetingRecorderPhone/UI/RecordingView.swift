@@ -17,8 +17,9 @@ struct RecordingView: View {
 
         NavigationStack {
             page(face, isOver: isOver)
-                .background(Color.card.ignoresSafeArea())
-                .navigationTitle(face.recording?.name ?? "New Meeting")
+                .background(Color.page.ignoresSafeArea())
+                // Only the calendar knows one before it is over.
+                .navigationTitle(face.recording?.name ?? "")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -41,34 +42,31 @@ struct RecordingView: View {
         }
     }
 
-    // Large text leaves no room for more than the notes and the panel.
-    @ViewBuilder
+    // The keyboard takes the room of the large time, and then it is beside
+    // Stop, as on every other screen. So it is with the largest text.
     private func page(_ face: RecordingFace, isOver: Bool) -> some View {
-        let editor = OwnNotesEditor(text: isOver ? .constant(last.notes) : $model.ownNotes, isTyping: $isTyping)
-            // What is typed after Stop would reach nobody.
-            .disabled(model.activeRecording == nil)
+        let showsStage = !isTyping && !typeSize.isAccessibilitySize
 
-        if typeSize.isAccessibilitySize {
-            editor.recordingPanel(of: model, opensNotes: false)
-        } else {
-            VStack(alignment: .leading, spacing: 0) {
-                if !isTyping {
-                    RecordingStage(face: face)
-                        .padding(.top, 26)
-                        .padding(.bottom, 24)
-                        .transition(.opacity)
-                    Divider()
-                        .padding(.horizontal, 20)
-                        .transition(.opacity)
-                }
-                editor
-                    .padding(.top, 8)
+        return VStack(alignment: .leading, spacing: 0) {
+            if showsStage {
+                RecordingStage(face: face)
+                    .padding(.bottom, 24)
+                    .transition(.opacity)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                RecordingControls(face: face, isCompact: isTyping)
-            }
-            .animation(.recording(reduceMotion: reduceMotion), value: isTyping)
+            Text("My notes")
+                .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 20)
+            OwnNotesEditor(text: isOver ? .constant(last.notes) : $model.ownNotes, isTyping: $isTyping)
+                // What is typed after Stop would reach nobody.
+                .disabled(model.activeRecording == nil)
         }
+        .padding(.top, 8)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            RecordArea(face: face, showsTime: !showsStage)
+                .background { Color.page.ignoresSafeArea(edges: .bottom) }
+        }
+        .animation(.recording(reduceMotion: reduceMotion), value: isTyping)
     }
 }
 
@@ -108,7 +106,6 @@ struct OwnNotesSheet: View {
 private struct OwnNotesEditor: View {
     @Binding var text: String
     let isTyping: FocusState<Bool>.Binding
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         TextEditor(text: $text)
@@ -118,9 +115,7 @@ private struct OwnNotesEditor: View {
             .accessibilityLabel("My notes")
             .overlay(alignment: .topLeading) {
                 if text.isEmpty {
-                    Text("Write down what matters to you."
-                        // Above the keyboard there is no room for more.
-                        + (typeSize.isAccessibilitySize ? "" : " The summary takes it into account."))
+                    Text("Write something down")
                         .foregroundStyle(.placeholder)
                         .fixedSize(horizontal: false, vertical: true)
                         // Where the editor puts its first line.

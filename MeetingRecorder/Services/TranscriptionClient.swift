@@ -103,24 +103,32 @@ struct TranscriptionClient: Sendable {
         try failures.throwIfNothingTranscribed(chunkCount: chunks.count)
 
         var transcriptParts: [String] = []
+        var segments: [TimedTranscriptChunk] = []
+        var isTimed = true
         var totalCost: Double = 0
         var receivedCost = false
         for (chunk, result) in zip(chunks, results) {
             switch result {
             case let .success(transcription):
                 transcriptParts.append(transcription.text)
+                segments += transcription.segments.map {
+                    TimedTranscriptChunk(offset: chunk.offset + $0.offset, text: $0.text, joinsInline: $0.joinsInline)
+                }
+                if transcription.segments.isEmpty, !transcription.text.isEmpty { isTimed = false }
                 if let cost = transcription.cost {
                     totalCost += cost
                     receivedCost = true
                 }
             case let .failure(error):
-                transcriptParts.append(Self.failureMarker(for: chunk, error: error))
+                let marker = Self.failureMarker(for: chunk, error: error)
+                transcriptParts.append(marker)
+                segments.append(TimedTranscriptChunk(offset: chunk.offset, text: marker))
             }
         }
 
         let text = transcriptParts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw TranscriptionError.emptyTranscript }
-        return TranscriptionResult(text: text, cost: receivedCost ? totalCost : nil)
+        return TranscriptionResult(text: text, cost: receivedCost ? totalCost : nil, segments: isTimed ? segments : [])
     }
 
     // Transcribes the Me and Them tracks as independent timed chunks. Silent

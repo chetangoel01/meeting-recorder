@@ -1,48 +1,32 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum HomeTab {
-    case meetings, days
+// Everything that opens from the list.
+enum Place: Hashable {
+    case folder(LibraryScope)
+    case calendar
+    case meeting(UUID)
 }
 
-// The app's one screen: the meetings, with Record at the bottom. Days is the
-// other side of it, for when something was recorded.
+// The app's one screen: the meetings, with Record at the bottom.
 struct MeetingsView: View {
     @Bindable var model: PhoneModel
-    @State private var path: [UUID] = []
-    @State private var tab = HomeTab.meetings
-    @State private var day = Calendar.current.startOfDay(for: .now)
-    @State private var scope = LibraryScope.all
-    @State private var search = ""
-    @State private var isSearching = false
+    @State private var path: [Place] = []
     @State private var isImporting = false
     @State private var naming: Naming?
-    // The large title has left the screen.
-    @State private var isTitleAway = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack(path: $path) {
-            // Both stay, so the list is where it was scrolled to.
-            ZStack {
-                MeetingRows(model: model, scope: $scope, search: search, naming: $naming, isTitleAway: $isTitleAway)
-                    .opacity(tab == .meetings ? 1 : 0)
-                    .allowsHitTesting(tab == .meetings)
-                    .accessibilityHidden(tab != .meetings)
-                if tab == .days {
-                    DaysView(model: model, day: $day) { path.append($0) }
-                        .transition(.opacity)
+            MeetingsPage(model: model, scope: .all, path: $path, naming: $naming, isImporting: $isImporting)
+                .navigationDestination(for: Place.self) { place in
+                    switch place {
+                    case let .folder(scope):
+                        MeetingsPage(model: model, scope: scope, path: $path, naming: $naming, isImporting: $isImporting)
+                            .id(scope)
+                    case .calendar: CalendarView(model: model)
+                    case let .meeting(id): MeetingView(model: model, id: id, naming: $naming)
+                    }
                 }
-            }
-            .animation(.easeOut(duration: 0.2), value: tab)
-            .recordingPanel(of: model, tab: $tab, search: ListSearch(text: $search, isOpen: $isSearching))
-            .scrollDismissesKeyboard(.immediately)
-            .navigationTitle(title)
-            .toolbarTitleDisplayMode(.inline)
-            // Small in the bar, once the PageTitle has scrolled away.
-            .toolbar(removing: showsSmallTitle ? nil : .title)
-            .navigationDestination(for: UUID.self) { MeetingView(model: model, id: $0, naming: $naming) }
-            .toolbar { toolbar }
         }
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
@@ -64,57 +48,65 @@ struct MeetingsView: View {
             guard let id = model.requestedMeeting else { return }
             model.requestedMeeting = nil
             model.sheet = nil
-            path = [id]
+            path = [.meeting(id)]
         }
         .onChange(of: model.folders) {
-            if case let .folder(name) = scope, !model.folders.contains(name) { scope = .all }
+            guard case let .folder(.folder(name)) = path.first, !model.folders.contains(name) else { return }
+            path = []
         }
-        // Opened again the next morning, Days begins with that morning.
-        .onChange(of: tab) { if tab == .days { day = Calendar.current.startOfDay(for: .now) } }
-        .modifier(RecordingResponses(model: model, search: ListSearch(text: $search, isOpen: $isSearching)))
+        .modifier(RecordingResponses(model: model) { path = [] })
     }
 
-    // MARK: - Toolbar
-
-    private var showsSmallTitle: Bool { tab == .meetings && isTitleAway }
-
-    private var title: String {
-        guard tab == .meetings else { return DaysView.title(day) }
-        return scope == .all ? "Meetings" : scope.title
-    }
-
-    @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
-        if tab == .days {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("Week Before", systemImage: "chevron.left") { day = DaysView.moved(day, byWeeks: -1) }
-                Button("Week After", systemImage: "chevron.right") { day = DaysView.moved(day, byWeeks: 1) }
-                    .disabled(DaysView.isInThisWeek(day))
-            }
-        } else {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Search", systemImage: "magnifyingglass") {
-                    withAnimation(.recording(reduceMotion: reduceMotion)) { isSearching = true }
-                }
-                // Its field comes where the recording is.
-                .disabled(model.recorderState != .idle || isSearching)
-            }
-            ToolbarItem(placement: .topBarTrailing) { more }
+    private func name(_ thing: Naming, _ name: String) {
+        switch thing {
+        case let .meeting(record):
+            model.rename(record, to: name)
+        case let .newFolder(record):
+            guard let folder = model.createFolder(name) else { return }
+            if let record { model.move(record, toFolder: folder) } else { path = [.folder(.folder(folder))] }
+        case let .folder(old):
+            if let folder = model.renameFolder(old, to: name) { path = [.folder(.folder(folder))] }
         }
     }
+}
+
+// All meetings, or those of a folder.
+private struct MeetingsPage: View {
+    let model: PhoneModel
+    let scope: LibraryScope
+    @Binding var path: [Place]
+    @Binding var naming: Naming?
+    @Binding var isImporting: Bool
+    @State private var search = ""
+    @State private var isSearching = false
+
+    var body: some View {
+        MeetingRows(model: model, scope: scope, search: isSearching ? search : "", naming: $naming)
+            // Nobody starts a recording in the middle of a search, and the
+            // keyboard needs the room. One that runs stays in reach.
+            .recordArea(of: model, isHidden: isSearching)
+            .searchable(text: $search, isPresented: $isSearching, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
+            .autocorrectionDisabled()
+            .scrollDismissesKeyboard(.immediately)
+            .modifier(EndsSearch(model: model, search: $search, isSearching: $isSearching))
+            .navigationTitle(scope == .all ? "Meetings" : scope.title)
+            .toolbarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { more }
+            }
+    }
+
+    // MARK: - Everything else
 
     private var more: some View {
         Menu("More", systemImage: "ellipsis") {
             Section {
-                Button("Settings", systemImage: "gear") { model.sheet = .settings }
+                Button("Calendar", systemImage: "calendar") { path.append(.calendar) }
+                Menu("Folders", systemImage: "folder") { folders }
                 Button("Import…", systemImage: "square.and.arrow.down") { isImporting = true }
             }
-            Section {
-                if !model.folders.isEmpty {
-                    Menu("Folders", systemImage: "folder") { FolderPicker(folders: model.folders, scope: $scope) }
-                }
-                Button("New Folder…", systemImage: "folder.badge.plus") { naming = .newFolder(for: nil) }
-                if case let .folder(name) = scope {
+            if case let .folder(name) = scope {
+                Section {
                     Button("Rename “\(name)”…", systemImage: "pencil") { naming = .folder(name) }
                     // Asked once more, like for a meeting.
                     Menu("Delete “\(name)”", systemImage: "trash") {
@@ -124,7 +116,27 @@ struct MeetingsView: View {
                     }
                 }
             }
+            Section {
+                Button("Settings", systemImage: "gear") { model.sheet = .settings }
+            }
         }
+    }
+
+    @ViewBuilder
+    private var folders: some View {
+        if !model.folders.isEmpty {
+            Picker("Folder", selection: Binding(
+                get: { scope },
+                set: { path = $0 == .all ? [] : [.folder($0)] }
+            )) {
+                ForEach([.all] + model.folders.map(LibraryScope.folder) + [.unfiled], id: \.self) { scope in
+                    Text(scope.title).tag(scope)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        }
+        Button("New Folder…", systemImage: "folder.badge.plus") { naming = .newFolder(for: nil) }
     }
 
     private static func afterDeleting(meetings: Int) -> String {
@@ -134,85 +146,46 @@ struct MeetingsView: View {
         default: "Its \(meetings) meetings stay and become unfiled."
         }
     }
-
-    private func name(_ thing: Naming, _ name: String) {
-        switch thing {
-        case let .meeting(record):
-            model.rename(record, to: name)
-        case let .newFolder(record):
-            guard let folder = model.createFolder(name) else { return }
-            if let record { model.move(record, toFolder: folder) } else { scope = .folder(folder) }
-        case let .folder(old):
-            if let folder = model.renameFolder(old, to: name) { scope = .folder(folder) }
-        }
-    }
-}
-
-// What the screen shows, large and below the buttons, so that it has the room
-// above it that every other app has.
-struct PageTitle: View {
-    let text: String
-
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text)
-            .font(.largeTitle.bold())
-            .tracking(-0.9)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            .accessibilityAddTraits(.isHeader)
-    }
-}
-
-private struct FolderPicker: View {
-    let folders: [String]
-    @Binding var scope: LibraryScope
-
-    var body: some View {
-        Picker("Folder", selection: $scope) {
-            ForEach([.all] + folders.map(LibraryScope.folder) + [.unfiled], id: \.self) { scope in
-                Text(scope.title).tag(scope)
-            }
-        }
-        .pickerStyle(.inline)
-        .labelsHidden()
-    }
 }
 
 // The list itself. A view of its own, so that it is only worked out again when
 // a meeting, the folder or the search changes, and not for every sheet.
 private struct MeetingRows: View {
     let model: PhoneModel
-    @Binding var scope: LibraryScope
+    let scope: LibraryScope
     let search: String
     @Binding var naming: Naming?
-    @Binding var isTitleAway: Bool
+    // With rows in it from the start, iOS opens the app with the small title:
+    // it only makes room for the large one above a search field that always
+    // shows while the list is empty.
+    @State private var isLaidOut = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let list = MeetingList(records: model.transcripts, queue: model.queue, scope: scope, search: search)
-        List {
-            Section { title }
-            if !list.needsAttention.isEmpty {
-                Section { unfinished(list.needsAttention) } header: { GroupHeader(title: "Needs Attention") }
+        ScrollViewReader { proxy in
+            List {
+                if !isLaidOut {
+                    EmptyView()
+                } else if search.isEmpty {
+                    ForEach(Self.sections(of: list)) { section in
+                        Section { rows(section.entries) } header: { GroupHeader(title: section.title) }
+                    }
+                } else {
+                    // What was found needs no headings, but each its day.
+                    Section {
+                        rows((list.needsAttention + list.inProgress).map(Entry.unfinished) + list.groups().flatMap(\.records).map(Entry.finished))
+                    }
+                }
             }
-            if !list.inProgress.isEmpty {
-                Section { unfinished(list.inProgress) } header: { GroupHeader(title: "In Progress") }
-            }
-            ForEach(list.groups()) { group in
-                Section { finished(group.records) } header: { GroupHeader(title: group.title) }
-            }
+            .cardList()
+            .modifier(ScrollsToNewest(model: model, proxy: proxy, first: Self.sections(of: list).first?.entries.first?.id))
         }
-        // Unlike in a plain list, the headings scroll along.
-        .listStyle(.grouped)
-        .listSectionSpacing(0)
-        .contentMargins(.top, 0, for: .scrollContent)
-        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 44 } action: { isTitleAway = $1 }
-        .scrollContentBackground(.hidden)
-        .background(Color.page.ignoresSafeArea())
+        // Not in onAppear, which comes before the title and the field have a place.
+        .onScrollGeometryChange(for: Bool.self) { $0.contentInsets.top > 0 } action: { _, hasBar in
+            if hasBar { isLaidOut = true }
+        }
         // Meetings that come, move and go, but not what a search leaves.
         .animation(.recording(reduceMotion: reduceMotion), value: Arrangement(model))
         .overlay {
@@ -221,70 +194,84 @@ private struct MeetingRows: View {
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollDisabled(false)
             } else if list.isEmpty {
-                // In the middle of the screen, so it stays where it is
-                // whatever is at the bottom.
-                nothing.ignoresSafeArea(.container, edges: .bottom)
+                nothing
             }
         }
         // Pulled down, the title would leave the words in the middle behind.
         .scrollDisabled(list.isEmpty)
     }
 
+    // MARK: - Sections
+
+    private enum Entry: Identifiable {
+        case unfinished(ProcessingJob)
+        case finished(TranscriptRecord)
+
+        var id: UUID {
+            switch self {
+            case let .unfinished(job): job.id
+            case let .finished(record): record.id
+            }
+        }
+    }
+
+    private struct Part: Identifiable {
+        let title: String
+        var entries: [Entry]
+        var id: String { title }
+    }
+
+    // What was just recorded is on top of today's meetings from the start, and
+    // stays there when its notes are done. Older ones, from a file or from
+    // before a crash, wait above all the others.
+    private static func sections(of list: MeetingList) -> [Part] {
+        let today = list.inProgress.filter { Calendar.current.isDateInToday($0.session.startedAt) }
+            .sorted { $0.session.startedAt > $1.session.startedAt }
+        let others = list.inProgress.filter { !Calendar.current.isDateInToday($0.session.startedAt) }
+        var groups = list.groups().map { Part(title: $0.title, entries: $0.records.map(Entry.finished)) }
+        if !today.isEmpty {
+            if groups.first?.title != "Today" { groups.insert(Part(title: "Today", entries: []), at: 0) }
+            groups[0].entries.insert(contentsOf: today.map(Entry.unfinished), at: 0)
+        }
+        return [
+            Part(title: "Needs Attention", entries: list.needsAttention.map(Entry.unfinished)),
+            Part(title: "In Progress", entries: others.map(Entry.unfinished)),
+        ].filter { !$0.entries.isEmpty } + groups
+    }
+
     // MARK: - Rows
 
-    // A folder's name opens the other folders.
-    private var title: some View {
-        Group {
-            if scope == .all {
-                PageTitle("Meetings")
-            } else {
-                Menu { FolderPicker(folders: model.folders, scope: $scope) } label: {
-                    HStack(spacing: 8) {
-                        PageTitle(scope.title)
-                        Image(systemName: "chevron.down")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .contentShape(.rect)
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .accessibilityLabel(scope.title)
-                .accessibilityHint("Shows the folders")
-                .accessibilityAddTraits(.isHeader)
+    private func rows(_ entries: [Entry]) -> some View {
+        ForEach(entries) { entry in
+            switch entry {
+            case let .finished(record): finished(record)
+            case let .unfinished(job): unfinished(job)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 2, trailing: 20))
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
     }
 
-    private func finished(_ records: [TranscriptRecord]) -> some View {
-        ForEach(records) { record in
-            NavigationLink(value: record.id) {
-                MeetingRow(
-                    record: record,
-                    isNew: model.newMeetings.contains(record.id),
-                    isCopied: model.copied == record.id
-                )
-            }
+    private func finished(_ record: TranscriptRecord) -> some View {
+        NavigationLink(value: Place.meeting(record.id)) {
+            MeetingRow(
+                record: record,
+                when: search.isEmpty ? .inList : .anywhere,
+                isNew: model.newMeetings.contains(record.id),
+                isCopied: model.copied == record.id
+            )
+        }
+        .navigationLinkIndicatorVisibility(.hidden)
+        .modifier(CardRow())
+        .swipeActions { DeleteButton { model.delete(record) } }
+        .contextMenu { MeetingActions(model: model, record: record, naming: $naming) }
+    }
+
+    private func unfinished(_ job: ProcessingJob) -> some View {
+        NavigationLink(value: Place.meeting(job.id)) { UnfinishedRow(job: job) }
             .navigationLinkIndicatorVisibility(.hidden)
             .modifier(CardRow())
-            .swipeActions { DeleteButton { model.delete(record) } }
-            .contextMenu { MeetingActions(model: model, record: record, naming: $naming) }
-        }
-    }
-
-    private func unfinished(_ jobs: [ProcessingJob]) -> some View {
-        ForEach(jobs) { job in
-            NavigationLink(value: job.id) { UnfinishedRow(job: job) }
-                .navigationLinkIndicatorVisibility(.hidden)
-                .modifier(CardRow())
-                .swipeActions {
-                    if model.queue.canRemove(job.id) { DeleteButton { model.delete(job) } }
-                }
-        }
+            .swipeActions {
+                if model.queue.canRemove(job.id) { DeleteButton { model.delete(job) } }
+            }
     }
 
     // MARK: - An empty list
@@ -311,18 +298,17 @@ private struct MeetingRows: View {
     }
 }
 
-// What a recording does besides its panel. In a view of its own, because the
-// whole list would otherwise be worked out again each time, while it moves.
+// What a recording does besides its time and buttons. In views of their own,
+// because the whole list would otherwise be worked out again each time.
 private struct RecordingResponses: ViewModifier {
     let model: PhoneModel
-    let search: ListSearch
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    // Where the recording goes.
+    let showList: () -> Void
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: model.recorderState == .idle) { _, isIdle in
-                // Without its field, a search couldn't be ended.
-                if !isIdle, search.isOpen { search.close(reduceMotion: reduceMotion) }
+            .onChange(of: model.recorderState) { old, new in
+                if case .saving = old, new == .idle, model.alert == nil { showList() }
             }
             .sensoryFeedback(trigger: model.recorderState) { old, new in
                 switch (old, new) {
@@ -337,16 +323,43 @@ private struct RecordingResponses: ViewModifier {
     }
 }
 
+// The new meeting wouldn't be among what was found.
+private struct EndsSearch: ViewModifier {
+    let model: PhoneModel
+    @Binding var search: String
+    @Binding var isSearching: Bool
+
+    func body(content: Content) -> some View {
+        content.onChange(of: model.recorderState == .idle) { _, isIdle in
+            guard isIdle, isSearching else { return }
+            search = ""
+            isSearching = false
+        }
+    }
+}
+
+private struct ScrollsToNewest: ViewModifier {
+    let model: PhoneModel
+    let proxy: ScrollViewProxy
+    let first: UUID?
+
+    func body(content: Content) -> some View {
+        content.onChange(of: model.recorderState == .idle) { _, isIdle in
+            if isIdle, let first { withAnimation { proxy.scrollTo(first, anchor: .bottom) } }
+        }
+    }
+}
+
 private struct NoMeetings: View {
     let model: PhoneModel
 
     var body: some View {
         ContentUnavailableView {
-            Label("No Meetings Yet", systemImage: "waveform")
+            Text("No Meetings Yet")
         } description: {
             Text((model.recorderState == .idle
-                ? "Record a meeting, and its transcript and notes appear here."
-                : "The transcript and notes of this recording appear here after it ends.")
+                ? "Press the red button to record one. Its notes appear here."
+                : "The notes of this recording appear here after it ends.")
                 + (model.hasAPIKey ? "" : " For those, sign in to OpenRouter."))
                 .contentTransition(.opacity)
                 .animation(.easeOut(duration: 0.2), value: model.recorderState == .idle)
@@ -375,22 +388,38 @@ private struct Arrangement: Equatable {
 
 // MARK: - Rows
 
+extension View {
+    // Cards on the page, and headings that scroll along.
+    func cardList() -> some View {
+        listStyle(.grouped)
+            .listSectionSpacing(0)
+            .contentMargins(.top, 0, for: .scrollContent)
+            .scrollContentBackground(.hidden)
+            .background(Color.page.ignoresSafeArea())
+    }
+}
+
 // One kind of row: a card.
-private struct CardRow: ViewModifier {
+struct CardRow: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .listRowInsets(EdgeInsets(top: 22, leading: 32, bottom: 22, trailing: 32))
-            .listRowBackground(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.card)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 5)
-            )
+            .listRowInsets(EdgeInsets(top: 22, leading: 36, bottom: 22, trailing: 36))
+            .listRowBackground(CardBackground())
             .listRowSeparator(.hidden)
     }
 }
 
-private struct GroupHeader: View {
+struct CardBackground: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .fill(Color.card)
+            // In line with the title and the search field.
+            .padding(.horizontal, 20)
+            .padding(.vertical, 5)
+    }
+}
+
+struct GroupHeader: View {
     let title: String
 
     var body: some View {
@@ -408,10 +437,14 @@ private struct GroupHeader: View {
 }
 
 // What it was, when, and for how long. What came out of it is one tap away.
-private struct MeetingRow: View {
+struct MeetingRow: View {
+    // What is around it says the rest of the date.
+    enum When { case inList, onItsDay, anywhere }
+
     let record: TranscriptRecord
-    let isNew: Bool
-    let isCopied: Bool
+    let when: When
+    var isNew = false
+    var isCopied = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -432,9 +465,16 @@ private struct MeetingRow: View {
     }
 
     private var detail: String {
-        let isLastWeek = Date.now.timeIntervalSince(record.startedAt) < 7 * 24 * 3600
+        let time = record.startedAt.formatted(date: .omitted, time: .shortened)
+        let when = switch self.when {
+        case .onItsDay: time
+        case .anywhere: "\(MeetingFeed.day(record.startedAt)), \(time)"
         // Further back, the year is only said when it isn't clear.
-        let when = isLastWeek ? MeetingList.when(record) : MeetingFeed.day(record.startedAt)
+        case .inList:
+            Date.now.timeIntervalSince(record.startedAt) < 7 * 24 * 3600
+                ? MeetingList.when(record)
+                : MeetingFeed.day(record.startedAt)
+        }
         // Why, and what to do about it, is inside.
         let problem: String? = if case .failed = record.notesState { "No notes" } else { nil }
         return [when, MeetingList.extent(of: record, showsFolder: false), problem]
@@ -459,19 +499,11 @@ private struct UnfinishedRow: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                         .accessibilityHidden(true)
-                } else if case let .transcribing(progress) = job.state {
-                    ProgressView(value: progress)
-                        .tint(.primary)
-                        .animation(.easeOut(duration: 0.3), value: progress)
-                        .frame(width: 60)
-                        .accessibilityHidden(true)
-                } else if job.state.isRunning {
-                    ProgressView()
-                        .controlSize(.mini)
                 }
-                Text(UnfinishedMeeting.shortStatus(job))
-                    .monospacedDigit()
+                // How far it is stands inside.
+                Text(job.state.isRunning ? UnfinishedMeeting(job).headline + "…" : UnfinishedMeeting.shortStatus(job))
                     .foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
             }
             .font(.subheadline)
         }
