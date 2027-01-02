@@ -76,4 +76,20 @@ final class CallSilencePolicyTests: XCTestCase {
         policy.heardSound(at: at(38))
         XCTAssertTrue(policy.isDeaf)
     }
+
+    // Seen on GitHub's Macs: a second of the call after the headset came, and
+    // then nothing for as long as it stayed.
+    func testANewTapThatFallsSilentAgainIsTestedSoon() {
+        var policy = CallSilencePolicy(start: start)
+        policy.reopened(at: at(100))
+        policy.heardSound(at: at(102))
+        XCTAssertFalse(policy.isTestDue(at: at(104)))
+        XCTAssertTrue(policy.isTestDue(at: at(105)))
+        policy.tested(heard: true, at: at(107))
+        XCTAssertFalse(policy.isTestDue(at: at(112)), "it was just a pause")
+        // Once it has worked for a while, people are only pausing.
+        policy.heardSound(at: at(130))
+        XCTAssertFalse(policy.isTestDue(at: at(189)))
+        XCTAssertTrue(policy.isTestDue(at: at(190)))
+    }
 }
